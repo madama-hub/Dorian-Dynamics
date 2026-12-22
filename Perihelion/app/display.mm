@@ -66,9 +66,16 @@ void text(NSString* s, double x, double y, double size, Color color,
 }
 
 void symbol(NSString* name, double x, double y, double size, Color c) {
-    NSImage* image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
-    auto config = [NSImageSymbolConfiguration configurationWithPaletteColors:@[ink(c)]];
-    image = [image imageWithSymbolConfiguration:config];
+    static NSCache<NSString*,NSImage*>* symbols=[[NSCache alloc] init];
+    NSString* key=[NSString stringWithFormat:@"%@-%x",name,c];
+    NSImage* image=[symbols objectForKey:key];
+    if (!image) {
+        auto source=[NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+        auto config=[NSImageSymbolConfiguration configurationWithPaletteColors:@[ink(c)]];
+        image=[source imageWithSymbolConfiguration:config];
+        if (!image) return;
+        [symbols setObject:image forKey:key];
+    }
     double k = size/std::max(image.size.width,image.size.height);
     double w = image.size.width*k, h = image.size.height*k;
     [image drawInRect:NSMakeRect(x-w/2,y-h/2,w,h)];
@@ -81,9 +88,26 @@ void glow(double x, double y, double radius, Color c, double alpha) {
 }
 
 void skyDome(const View& view, NSSize size) {
-    [ink(sky) setFill];
-    NSRectFill(NSMakeRect(0,0,size.width,size.height));
-    glow(size.width*.53,size.height*.52,size.width*.63,0x243450,.26);
+    // The full-window gradient depends only on the viewport shape. Rasterize
+    // it once at 1x, even on Retina. The camera-dependent stars stay sharp.
+    static NSBitmapImageRep* backdrop=nil;
+    const auto w=NSInteger(std::ceil(size.width)), h=NSInteger(std::ceil(size.height));
+    if (!backdrop || backdrop.pixelsWide!=w || backdrop.pixelsHigh!=h) {
+        backdrop=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:w pixelsHigh:h
+            bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+            colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:backdrop];
+        [ink(sky) setFill];
+        NSRectFill(NSMakeRect(0,0,w,h));
+        glow(w*.53,h*.52,w*.63,0x243450,.26);
+        [NSGraphicsContext restoreGraphicsState];
+    }
+    const auto g=context();
+    CGContextSaveGState(g);
+    CGContextSetBlendMode(g,kCGBlendModeCopy);
+    CGContextDrawImage(g,CGRectMake(0,0,w,h),backdrop.CGImage);
+    CGContextRestoreGState(g);
     // Directions live on a unit sky sphere. Panning and distance do not move the stars.
     static const auto stars = [] {
         std::mt19937 gen(731);
@@ -139,14 +163,21 @@ void paths(const Playback& clock, const View& view, NSSize size) {
     }
 }
 
-void drawBody(const View& view, const Globe& b, Vec3 point, NSSize size) {
+} // namespace
+
+void drawing::drawBody(const View& view, const Globe& b, Vec3 point, NSSize size) {
     auto [x,y,z] = b.center;
     const double r = b.size;
     if (!r || x < -2*r || x > size.width+2*r || y < -2*r || y > size.height+2*r) return;
-    glow(x,y,r*3.1,tint[b.index],.14);
-    glow(x,y,r*1.35,tint[b.index],.31);
+    const Color color=b.surface==Surface::moon ? 0xdddbea :
+                      b.surface==Surface::earth ? 0x3989ef : tint[b.index];
+    glow(x,y,r*3.1,color,.14);
+    glow(x,y,r*1.35,color,.31);
     const double half = r*1.43;
-    const int side = std::clamp(int(half*4.5), 32, 512);
+    // Match the sampling budget to output pixels for the enlarged lunar view.
+    const double samples=b.surface==Surface::sandbox ? 2.25 :
+        std::clamp(std::abs(CGContextGetCTM(context()).a)*1.25,1.25,1.8);
+    const int side = std::clamp(int(half*2*samples), 32, 512);
     std::vector<std::uint8_t> pixels(4*side*side);
     shade(view,b,point,half,pixels.data(),side);
     auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -159,6 +190,7 @@ void drawBody(const View& view, const Globe& b, Vec3 point, NSSize size) {
     CGColorSpaceRelease(space);
 }
 
+namespace {
 // Project a direction through the current perspective. Arrow lengths are fixed
 // for readability. The caption carries the physical 3D magnitude.
 void gravityArrow(const View& view, const Globe& b, Vec3 acceleration) {
@@ -746,6 +778,11 @@ void Display::perform(Action action) {
             default: return;
         }
         if (settings.valid()) setPreview(settings);
+        return;
+    }
+    if (action==Action::lunar || action==Action::inner || action==Action::full) {
+        perform(Action::atlas);
+        atlas->perform(action);
         return;
     }
     if (action>=Action::primary && action<=Action::ninth) {

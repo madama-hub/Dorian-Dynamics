@@ -2,6 +2,7 @@
 
 #include "perihelion/binary.hpp"
 #include <array>
+#include <span>
 
 namespace solar {
 // One immutable epoch. Keep the requested mass ID distinct from the number on
@@ -14,6 +15,8 @@ struct Entry {
 
 inline constexpr double jdTDB = 2451545.0;
 inline constexpr double auMeters = 149597870700.;
-extern const std::array<Entry,9> initial;
-perihelion::Bodies initialState();
+enum class Model { resolved, baseline };
+extern const std::array<Entry,10> initial;
+std::span<const Entry> catalogue(Model model);
+perihelion::Bodies initialState(Model model = Model::resolved);
 } // namespace solar

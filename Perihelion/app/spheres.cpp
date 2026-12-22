@@ -23,6 +23,24 @@ double noise(Vec3 p) {
     return mix(slice(z),slice(z+1),w);
 }
 
+// Procedural colors for orientation only. No map, spin or terrain data.
+Vec3 planetary(Vec3 n, Surface surface, double facing, Vec3 sun) {
+    const double light = std::sqrt(std::max(0.,dot(n,sun)));
+    const double edge = (1-facing)*(1-facing);
+    const double relief = .55*noise(4*n)+.30*noise(9*n)+.15*noise(23*n);
+    if (surface==Surface::moon) {
+        const double rock = 106+124*relief+36*noise(56*n);
+        return (rock*(.24+1.02*light)+21*edge)*Vec3{1.,.98,.93};
+    }
+    const double land = smooth(std::clamp((relief-.48)*24.,0.,1.));
+    const Vec3 ocean = {10,72,162}, coast = {68,145,120};
+    const double cloud = .66*noise({6*n.x,6*n.y,12*n.z+3*relief})+.34*noise(25*n);
+    const double cover = smooth(std::clamp(4.5*(cloud-.48),0.,1.));
+    const Vec3 base = ocean+land*(coast-ocean);
+    return (.17+1.04*light)*(base+cover*(Vec3{246,251,255}-base))
+           + edge*(.55+.58*light)*Vec3{60,161,242};
+}
+
 Vec3 material(Vec3 n, int index, double facing, Vec3 sun) {
     double clouds = .52*noise(4*n)+.27*noise(9*n)+.14*noise(19*n)+.07*noise(55*n);
     double bands = std::sin(35*n.z + 11*clouds + 1.8*std::sin(8*n.x));
@@ -58,7 +76,7 @@ void shade(const View& view, const Globe& body, Vec3 point, double halfWidth,
     const double r = body.radius;
     const double increment = 2*halfWidth/side;
     // Stylized distant light from the upper left of the view.
-    const Vec3 sun = (-.70)*view.right + .52*view.up - .49*view.forward;
+    const Vec3 sun = body.surface!=Surface::sandbox ? body.sunlight : (-.70)*view.right + .52*view.up - .49*view.forward;
     for (int j = 0; j < side; ++j) {
         const double y = body.center.y + halfWidth - (j+.5)*increment;
         for (int i = 0; i < side; ++i) {
@@ -70,7 +88,8 @@ void shade(const View& view, const Globe& body, Vec3 point, double halfWidth,
             if (discriminant <= 0 || along <= 0) continue;
             const double chord = std::sqrt(discriminant);
             const Vec3 normal = (1/r)*(perpendicular - chord*d);
-            const Vec3 c = material(normal,body.index,chord/r,sun);
+            const Vec3 c = body.surface==Surface::sandbox ? material(normal,body.index,chord/r,sun)
+                : planetary(normal,body.surface,chord/r,sun);
             auto* p = pixels + 4*(j*side+i);
             p[0] = std::uint8_t(std::clamp(c.x,0.,255.));
             p[1] = std::uint8_t(std::clamp(c.y,0.,255.));

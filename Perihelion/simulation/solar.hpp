@@ -10,7 +10,7 @@ inline constexpr std::uint64_t day = 86400;
 // immutable catalogue, never from a camera or a number of objects on screen.
 class Run {
 public:
-    explicit Run(std::uint32_t stepsPerDay);
+    explicit Run(std::uint32_t stepsPerDay, Model model = Model::resolved);
     void advanceTo(std::uint64_t step);
     const perihelion::Simulation& state() const { return current_; }
     std::uint32_t stepsPerDay() const { return perDay_; }

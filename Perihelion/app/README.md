@@ -1,4 +1,4 @@
-# Perihelion 0.7 · From orbital mechanics to a Mac window
+# Perihelion 0.8 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
@@ -6,7 +6,9 @@ In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.ap
 
 ## Explore the moving Solar System
 
-[Starting positions and velocities](../experiments/01-solar-system/EPOCH.md) come from JPL. The C++ engine advances the Sun and eight planetary system barycenters together. [Learn how the clock and integration work](../experiments/01-solar-system/SOLAR.md).
+The [Earth and Moon](../experiments/01-solar-system/LUNAR.md) move around a common center of mass. Watch the blue dot orbit the Sun in the left panel. The main view travels with that dot. The numbers give the true center-to-center distance and relative speed. The markers are enlarged and use illustrative surface colors. The gold arrow points toward the Sun projected onto the camera plane. The scale bar applies at the depth of the pair’s center.
+
+Try **M**, then **E**. The components describe how the Moon moves relative to Earth. Press **H** to see its much faster motion relative to the Sun. Both measurements use the same inertial axes. Press **G** to bring back the overview.
 
 | Action | Solar System control |
 | --- | --- |
@@ -17,14 +19,14 @@ In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.ap
 | Step backward or forward | , / . |
 | Clear the solar timeline and restart at noon on 1 January 2000 | Return |
 | Select | Click a marker or list entry, or use 1–9 |
-| Fit inner planets or full system | I / 0 |
+| Frame Earth and select Moon, fit inner planets or full system | M / I / 0 |
 | Open or close live position and velocity | G |
-| Set vector origin to the Solar System barycenter or Sun | B / H |
+| Set vector origin to the Solar System barycenter, Sun or Earth (in Moon view) | B / H / E |
 | Toggle orbital guides and past arcs | T |
 | Rotate, zoom, pan or reset the camera | Drag, scroll, Shift-drag or R |
 | Switch to the sandbox | P or Escape |
 
-The clock starts at 8 simulated days per wall second and ranges from 0.125 to 512 d/s. The timeline spans the period from the epoch to the furthest time reached. Its handle stays at the right edge while history grows. The two runs have separate cameras and clocks. Solar history stays in memory. The rest of this guide describes the synthetic sandbox. Press **P** there to resume the Solar System.
+The clock starts at 2 simulated days per wall second. Switching views preserves time and rate. Return restarts at 2 d/s in Moon view or 8 d/s in Inner and Full. Rates range from 0.125 to 512 d/s. The timeline spans the period from the epoch to the furthest time reached. Its handle stays at the right edge while history grows. The two runs have separate cameras and clocks. Solar history stays in memory. The rest of this guide describes the synthetic sandbox. Press **P** there to resume the Solar System.
 
 ## Add a body
 

@@ -1,13 +1,13 @@
 # Perihelion
 
-**0.7 · Interactive Solar System for macOS**
+**0.8 · Earth and the Moon for macOS**
 
-Double-click **Perihelion.app** in this folder. The planets are already moving. The run starts from [JPL data](experiments/01-solar-system/EPOCH.md) at noon TDB on 1 January 2000. It works offline.
+Double-click **Perihelion.app** in this folder. The Moon starts moving at two simulated days per second from noon TDB on 1 January 2000. Watch the blue dot in the left panel as the Moon moves across the main view. The dot shows their shared center of mass orbiting the Sun. Perihelion runs offline.
 
-- **F / S** speed up or slow down. **J** rewinds. **Space** pauses or resumes. Drag the timeline to inspect history. Return restarts from the epoch.
-- **0** fits the full system. **I** fits the inner planets. Drag to rotate, Shift-drag to pan, scroll to zoom and press **R** to reset the camera.
-- Use **1–9** or click a planet to select it. Press **G** for live position and velocity, **B** for the barycentric origin and **H** for the Sun. **T** toggles the thin orbital guides and bright past trajectories.
-- The [year-long comparison](experiments/01-solar-system/SOLAR.md) explains the 28.125 s integration step, daily checkpoints and all 54 comparisons with JPL. Earth and its Moon share one marker and mass.
+- Press **M** to frame the pair and select the Moon. **E** shows its position and velocity relative to Earth. **G** restores the overview. **4** selects Earth.
+- Press **I** to see the inner planets and **0** for the full system. **1–9** select the Sun and planets. Drag to rotate, Shift-drag to pan and scroll to zoom. **R** resets the camera and **T** toggles the guides.
+- **F / S** speed up or slow down. **J** rewinds. **Space** pauses or resumes. Drag the timeline to inspect history. **Return** clears history and restarts in the current view.
+- Read [the Earth–Moon walkthrough](experiments/01-solar-system/LUNAR.md) for the physics, enlarged markers and year-long measurements. The [nine-body baseline](experiments/01-solar-system/SOLAR.md) is available for comparison with `--baseline`.
 
 ## Orbit sandbox
 
@@ -42,7 +42,7 @@ open Perihelion/Perihelion.app
 
 CMake builds a local app bundle and gives it an ad hoc signature. The install step copies it from `build/` to this folder. It stays local to the project. This version uses Apple's AppKit and Core Graphics for the Mac interface and C++ for the solver, camera and sphere shading.
 
-All 24 tests passed on this Mac. Run `cmake --build Perihelion/build --target solar_report` for the solar comparisons. Run `Perihelion/build/epoch01` to inspect the SI catalogue and `ctest --test-dir Perihelion/build -R solar_ -V` to repeat the import and map checks. Run `Perihelion/build/nbody_tests` for the triangle and four-body checks, then `Perihelion/build/scene_tests many` for the insertion and replay tests. Run `Perihelion/build/ellipse_tests` for the numerical comparisons and `Perihelion/build/scene_tests elements` for snapshot compatibility and replay. The rendering tests write sample views including `insertion.png` and `gravity.png` into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
+All 27 tests passed on this Mac. Run `cmake --build Perihelion/build --target solar_report` for the solar comparisons. Run `Perihelion/build/epoch01` to inspect the SI catalogue and `ctest --test-dir Perihelion/build -R 'lunar_|solar_' -V` to repeat the import and map checks. Run `Perihelion/build/nbody_tests` for the triangle and four-body checks, then `Perihelion/build/scene_tests many` for the insertion and replay tests. Run `Perihelion/build/ellipse_tests` for the numerical comparisons and `Perihelion/build/scene_tests elements` for snapshot compatibility and replay. The rendering tests write sample views including `lunar.png`, `insertion.png` and `gravity.png` into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
 
 ```sh
 cmake --build Perihelion/build --target demo01

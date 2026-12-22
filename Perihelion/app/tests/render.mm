@@ -1,9 +1,13 @@
 #include "display.hpp"
+#include "lunar.hpp"
 #include "catalogue.hpp"
 #include "snapshot_file.hpp"
 
 #include <iostream>
 #include <stdexcept>
+#include <thread>
+#include <numbers>
+#include <sys/resource.h>
 
 using namespace viewer;
 
@@ -74,7 +78,10 @@ static void capture(Display& display, NSString* name, int width, int height) {
     [NSGraphicsContext saveGraphicsState];
     NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
     const auto before = display.playback.simulation().bodies();
+    const auto solarBefore = display.atlas ? display.atlas->bodies() : perihelion::Bodies{};
     display.draw(NSMakeSize(width,height));
+    if (display.atlas && display.atlas->bodies()!=solarBefore)
+        throw std::runtime_error("Draw mutated solar state");
     [NSGraphicsContext restoreGraphicsState];
     if (display.playback.simulation().bodies() != before) throw std::runtime_error("Draw mutated state");
     auto data = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
@@ -211,6 +218,121 @@ static void addBodies() {
     std::cout << "Add, adjust, cancel, apply, follow, save, restart and return to binary passed\n";
 }
 
+// Timed separately from CTest. One minute of paced playback, offscreen at 1x.
+// Include stepping, projection, stars, shading, text and UI, exclude PNG export.
+static void lunarBenchmark() {
+    using namespace std::chrono;
+    Display d;
+    d.perform(Action::atlas);
+    auto& a=*d.atlas;
+    const auto home=a.camera;
+    constexpr int frames=3600;
+    auto bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:1920
+        pixelsHigh:1080 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+        colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+    d.draw({1920,1080}); // warm caches
+    std::vector<double> cost;
+    cost.reserve(frames);
+    const auto start=steady_clock::now();
+    for (long long k=0;k<frames;++k) {
+        const auto instant=[](long long frame) { return nanoseconds(1'000'000'000LL*frame/60); };
+        std::this_thread::sleep_until(start+instant(k));
+        const auto tick=steady_clock::now();
+        @autoreleasepool {
+            const double angle=2*std::numbers::pi*k/frames;
+            a.camera.azimuth=home.azimuth+angle;
+            a.camera.elevation=home.elevation+.29*std::sin(2*angle);
+            a.camera.distance=home.distance*(1+.12*std::sin(3*angle));
+            a.time.advance(instant(k+1)-instant(k));
+            d.draw({1920,1080});
+        }
+        cost.push_back(duration<double,std::milli>(steady_clock::now()-tick).count());
+    }
+    std::this_thread::sleep_until(start+seconds(60));
+    const auto elapsed=duration<double>(steady_clock::now()-start).count();
+    [NSGraphicsContext restoreGraphicsState];
+    std::sort(cost.begin(),cost.end());
+    rusage usage{};
+    getrusage(RUSAGE_SELF,&usage);
+    std::cout << "1920x1080 offscreen, " << frames << " frames in " << elapsed << " s, "
+              << a.time.days() << " days, " << a.time.days()/elapsed << " d/s, p50 "
+              << cost[frames/2-1] << " ms, p95 " << cost[frames*95/100-1] << " ms, max "
+              << cost.back() << " ms, peak RSS " << usage.ru_maxrss/1048576. << " MiB\n";
+}
+
+static void lunarAtlas() {
+    using namespace std::chrono;
+    using namespace lunarView;
+    Display d;
+    d.perform(Action::atlas);
+    auto& a=*d.atlas;
+    auto& t=a.time;
+    const auto size=NSMakeSize(1280,800);
+    if (!a.lunar || t.rate()!=2 || a.selected!=moon || a.bodies().size()!=10 ||
+        solar::initial[moon].id!=301 || solar::initial[earth].id!=399)
+        throw std::runtime_error("Initial lunar view");
+    auto verify=[&] {
+        const auto& b=a.bodies();
+        const auto view=d.projection(size);
+        const auto p=view.project(lunarView::center(b).position);
+        if (std::hypot(p.x-view.cx,p.y-view.cy)>.001)
+            throw std::runtime_error("Camera lost moving barycenter");
+        for (auto i: {earth,moon}) {
+            const auto body=view.project(b[i].position);
+            const auto hit=d.pick({body.x,body.y},size);
+            if (hit!=(i==earth?Action::fourth:Action::moon))
+                throw std::runtime_error("Selecting a lunar view marker");
+            d.perform(hit);
+            if (a.selected!=i || !a.lunar) throw std::runtime_error("Lost lunar frame");
+        }
+    };
+    verify();
+    capture(d,@"lunar-start.png",1280,800);
+    const auto initial=a.bodies();
+    const auto first=initial[moon].position-initial[earth].position;
+    const auto annual=lunarView::center(initial).position-initial[0].position;
+    t.advance(milliseconds(3500));
+    verify();
+    const auto week=a.bodies();
+    auto q=week[moon].position-week[earth].position;
+    auto r=lunarView::center(week).position-week[0].position;
+    if (t.days()!=7 || std::abs(dot(unit(q),unit(first)))>.3 ||
+        norm(unit(r)-unit(annual))<.10 || norm(q)<3.5e8 || norm(q)>4.1e8)
+        throw std::runtime_error("Both orbits should move in seven days");
+    capture(d,@"lunar.png",1280,800);
+    capture(d,@"lunar-compact.png",800,540);
+    d.perform(Action::vectors);
+    d.perform(d.pick({211,624},size));
+    if (!a.details || !a.relativeToEarth || ![a.description() containsString:@"Earth origin"])
+        throw std::runtime_error("Geocentric readout");
+    capture(d,@"lunar-vectors.png",800,540);
+    d.perform(Action::vectors);
+    d.activeCamera().orbit(-191,44);
+    d.activeCamera().zoom(.1);
+    capture(d,@"lunar-camera.png",1280,800);
+    d.perform(Action::fit);
+    d.perform(follow(5));
+    if (a.lunar || !a.inner || a.selected!=4 || a.relativeToEarth)
+        throw std::runtime_error("Selecting Mars from lunar view");
+    d.perform(Action::full);
+    d.perform(d.pick({310,480},NSMakeSize(800,540)));
+    if (!a.lunar || a.bodies()!=week || t.rate()!=2 || t.days()!=7)
+        throw std::runtime_error("Scale changed the simulation");
+    for (int day=8;day<=32;++day) { t.advance(milliseconds(500)); verify(); }
+    d.perform(Action::rewind);
+    t.advance(milliseconds(12500));
+    if (a.bodies()!=week || !t.reversing()) throw std::runtime_error("Lunar replay");
+    d.perform(Action::forward);
+    d.perform(Action::faster);
+    t.advance(milliseconds(1250));
+    if (t.days()!=12 || t.rate()!=4) throw std::runtime_error("Lunar speed");
+    d.perform(Action::reset);
+    if (a.bodies()!=initial || t.rate()!=2) throw std::runtime_error("Lunar restart");
+    std::cout << "Both orbital scales, tracking, vectors, picking and rewind passed\n";
+}
+
 static void solarAtlas() {
     Display d;
     const auto size=NSMakeSize(1280,800);
@@ -223,7 +345,10 @@ static void solarAtlas() {
     const auto saved=Snapshot::encode(d.playback,d.camera);
     const auto original=solar::initialState();
     click(135,515);
-    if (!d.atlas || !d.atlas->inner || d.atlas->selected!=3)
+    if (!d.atlas || !d.atlas->lunar) throw std::runtime_error("Solar System button");
+    d.perform(Action::inner);
+    d.perform(Action::reset);
+    if (!d.atlas->inner || d.atlas->selected!=3)
         throw std::runtime_error("Solar System button");
     capture(d,@"solar.png",1280,800);
     capture(d,@"solar-compact.png",800,540);
@@ -247,7 +372,7 @@ static void solarAtlas() {
         throw std::runtime_error("Changing origin moved the map");
     capture(d,@"solar-vectors.png",800,540);
     click(140,90);
-    click(412,737);
+    click(490,737);
     if (d.atlas->inner) throw std::runtime_error("Full view");
     for (int i=0;i<9;++i) {
         click(120,635-i*38);
@@ -273,7 +398,7 @@ static void solarAtlas() {
     click(657,62);
     d.perform(Action::add);
     if (d.preview || d.atlas->selected!=8) throw std::runtime_error("Edited the catalogue");
-    click(320,738);
+    click(410,738);
     d.perform(Action::ssb);
     if (!d.atlas->inner || d.atlas->relativeToSun) throw std::runtime_error("Inner or SSB");
     d.perform(follow(7));
@@ -296,6 +421,8 @@ int main(int argc, char** argv) {
             if (std::string_view(argv[1])=="edit") editOrbit();
             else if (std::string_view(argv[1])=="add") addBodies();
             else if (std::string_view(argv[1])=="atlas") solarAtlas();
+            else if (std::string_view(argv[1])=="lunar") lunarAtlas();
+            else if (std::string_view(argv[1])=="lunar-benchmark") lunarBenchmark();
             else fileTest();
             return 0;
         }

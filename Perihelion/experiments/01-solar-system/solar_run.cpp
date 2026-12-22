@@ -28,13 +28,16 @@ struct Totals {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 2) return 2;
+    const bool baseline = argc==3 && std::string_view(argv[2])=="--baseline";
+    if (argc != 2 && !baseline) return 2;
+    const auto model = baseline ? solar::Model::baseline : solar::Model::resolved;
+    const auto entries = solar::catalogue(model);
     std::string_view input(argv[1]);
     unsigned n{};
     const auto end = input.data()+input.size();
     auto result = std::from_chars(input.data(),end,n);
     if (result.ec!=std::errc{} || result.ptr!=end || !n || n>86400) return 2;
-    solar::Run run(n);
+    solar::Run run(n,model);
     const Totals initial(run.state().bodies());
     std::cout << std::setprecision(17)
               << "day,id,x_m,y_m,z_m,vx_m_s,vy_m_s,vz_m_s,steps,force_calls,"
@@ -46,7 +49,7 @@ int main(int argc, char** argv) {
         const auto drift = now.center.position-initial.center.position-s.time_seconds()*initial.center.velocity;
         for (std::size_t i=0; i<s.bodies().size(); ++i) {
             const auto& [mu,r,v] = s.bodies()[i];
-            std::cout << d << ',' << solar::initial[i].id << ','
+            std::cout << d << ',' << entries[i].id << ','
                       << r.x << ',' << r.y << ',' << r.z << ','
                       << v.x << ',' << v.y << ',' << v.z << ','
                       << s.steps() << ',' << s.steps()+1 << ','

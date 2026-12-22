@@ -11,7 +11,7 @@ enum class Action {
     center, primary, secondary, third, fourth, fifth, sixth, seventh, eighth, ninth, fit, zoomIn, zoomOut, hide,
     edit, cancel, apply, eccentricity, inclination, lessE, moreE, lessI, moreI, circle, example, panel,
     add, vectors, mass, radius, angle, speed, tilt, previousField, nextField, decrease, increase,
-    atlas, inner, full, ssb, sun
+    atlas, inner, full, ssb, sun, lunar, moon, earthOrigin
 };
 
 constexpr Action follow(int number) {
@@ -27,7 +27,8 @@ struct Atlas {
     Camera camera;
     solar::Timeline time;
     const perihelion::Bodies& bodies() const { return time.run().state().bodies(); }
-    int selected = 3; // row index for Earth-Moon
+    int selected = 3; // Earth in the ten-body catalogue
+    bool lunar = false, relativeToEarth = false;
     bool inner = true, relativeToSun = false, details = false, guides = true;
     Atlas();
     void fit();

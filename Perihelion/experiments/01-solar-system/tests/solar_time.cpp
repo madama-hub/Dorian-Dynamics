@@ -107,6 +107,6 @@ int main(int argc, char** argv) {
     while (direct.steps() < day16.steps()+Timeline::perDay/8) direct.step();
     requireSame(t,direct);
     check(solar::initialState()==initial, "mutated starting catalogue");
-    std::cout << "Calendar, all nine sources, 24/60/120 Hz, 0.125 to 512 d/s, "
+    std::cout << "Calendar, all ten sources, 24/60/120 Hz, 0.125 to 512 d/s, "
                  "checkpoint replay and step boundaries passed\n";
 }

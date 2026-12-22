@@ -10,11 +10,13 @@ from pathlib import Path
 import re
 import sys
 
-from sources import GM_URL, IDS, request
+from sources import GM_URL, IDS, PAIR, request
 
 ARCHIVE = Path(__file__).parent / "jd2451545-v1"
+LUNAR = ARCHIVE.parent / "earth-moon-v1"
+RESOLVED = tuple(399 if key == 3 else key for key in IDS) + (301,)
 NAMES = {10: "Sun", 1: "Mercury", 2: "Venus", 3: "Earth-Moon", 4: "Mars",
-         5: "Jupiter", 6: "Saturn", 7: "Uranus", 8: "Neptune"}
+         5: "Jupiter", 6: "Saturn", 7: "Uranus", 8: "Neptune", 399: "Earth", 301: "Moon"}
 # Horizons returns the center number for these two satellite-free systems.
 REPORTED = {1: 199, 2: 299}
 CALENDAR = "A.D. 2000-Jan-01 12:00:00.0000"
@@ -58,7 +60,7 @@ def vectors(raw, target, center, dates):
     require(raw.count("$$SOE") == raw.count("$$EOE") == 1, "expected one data block")
     header, data = raw.split("$$SOE")
     header = [" ".join(line.split()) for line in header.splitlines()]
-    name = NAMES[target] + ("" if target == 10 else " Barycenter")
+    name = NAMES[target] + ("" if target in (10, *PAIR) else " Barycenter")
     number = REPORTED.get(target, target)
     origin = {0: "Solar System Barycenter (0)", 10: "Sun (10)"}[center]
     for field in (
@@ -91,17 +93,30 @@ def vector(raw, target, center=0):
     return vectors(raw, target, center, [("2451545.000000000", CALENDAR)])[0]
 
 
-def catalogue(directory=ARCHIVE):
+def catalogue(directory=ARCHIVE, lunar=None):
     # This edition has a closed roster. In particular 3 already contains 399 and 301.
     expected = {f"{i}.json" for i in IDS} | {"gm.json"}
     require({p.name for p in directory.glob("*.json")} == expected,
             "incomplete or overlapping mass roster")
     gm = gravitational_parameters(read_source(directory / "gm.json", GM_URL))
+    ids = IDS
+    states = {key: vector(read_source(directory / f"{key}.json", request(key)), key)
+              for key in IDS}
+    if lunar is not None:
+        require({p.name for p in lunar.glob("*.json")} == {f"{i}.json" for i in PAIR},
+                "incomplete or overlapping lunar roster")
+        for key in PAIR:
+            states[key] = vector(read_source(lunar / f"{key}.json", request(key)), key)
+        # Compare all six coordinates before rounding. Never propagate the aggregate too.
+        for j, value in enumerate(states[3]):
+            center = sum(gm[i]*states[i][j] for i in PAIR) / sum(gm[i] for i in PAIR)
+            require(abs(center-value) < Decimal("1e-7" if j < 3 else "1e-10"),
+                    "inconsistent Earth-Moon barycenter")
+        ids = RESOLVED
     output = []
     seen_positions = set()
-    for key in IDS:
-        raw = read_source(directory / f"{key}.json", request(key))
-        state = vector(raw, key)
+    for key in ids:
+        state = states[key]
         # Scale the decimal source first, then round to binary64 exactly once.
         mu = float(gm[key] * 10**9)
         xyz = [float(x * 1000) for x in state]
@@ -117,6 +132,7 @@ def catalogue(directory=ARCHIVE):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: python3 import_epoch.py OUTPUT.inc")
+    if len(sys.argv) != 3:
+        sys.exit("usage: python3 import_epoch.py BASELINE.inc LUNAR.inc")
     Path(sys.argv[1]).write_text(catalogue(), encoding="ascii")
+    Path(sys.argv[2]).write_text(catalogue(lunar=LUNAR), encoding="ascii")

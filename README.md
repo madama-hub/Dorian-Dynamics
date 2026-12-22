@@ -2,7 +2,7 @@
 
 Perihelion is growing into a [scientific spaceflight game](Perihelion/DESIGN.md#how-missions-should-play) set in our Solar System. The goal is to design spacecraft, plan and fly missions, then replay a flight to understand how each decision changed the outcome.
 
-[Perihelion 0.7](Perihelion/README.md) opens a moving 3D Solar System. The Sun and eight planetary systems pull on one another. Explore the map, change time speed and rewind. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/SOLAR.md).
+[Perihelion 0.8](Perihelion/README.md) opens a live 3D view of Earth and the Moon. Watch their orbit together with a Sun-centered overview. All ten bodies pull on each other. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/LUNAR.md).
 
 ## Getting started on your Mac
 
@@ -14,7 +14,7 @@ The repository contains source code. On a fresh checkout, follow the [environmen
 | [Vector](Vector/README.md) | Booster flight and tower catches |
 | [Aether](Aether/README.md) | Computational fluid dynamics and wind tunnel experiments |
 
-### Open Perihelion 0.7
+### Open Perihelion 0.8
 
 After building, open **Perihelion** and double-click **Perihelion.app**. You can also launch it from this folder in Terminal.
 
@@ -22,7 +22,7 @@ After building, open **Perihelion** and double-click **Perihelion.app**. You can
 open Perihelion/Perihelion.app
 ```
 
-The Solar System starts on 1 January 2000 at 12:00 TDB. Press `0` for the full system, `I` for the inner planets and `1`–`9` to select. Use `F` and `S` for speed, `J` to rewind, Space to pause or resume and `G` for position and velocity. Drag to rotate and scroll to zoom.
+The Solar System starts on 1 January 2000 at 12:00 TDB. Press `M` for the Earth–Moon view, `0` for the full system, `I` for the inner planets and `1`–`9` to select. Use `F` and `S` for speed, `J` to rewind, Space to pause or resume and `G` for position and velocity. Drag to rotate and scroll to zoom.
 
 Press `P` to switch to the [synthetic gravity sandbox](Perihelion/experiments/01-solar-system/MUTUAL-GRAVITY.md) and back. The two runs keep independent histories while the app stays open. Editing and file snapshots below apply to the sandbox.
 

@@ -29,7 +29,7 @@ using Clock = std::chrono::steady_clock;
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString*)accessibilityRole { return NSAccessibilityGroupRole; }
 - (NSString*)accessibilityLabel {
-    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, I for inner, 0 for full, G for vectors. P opens the sandbox.";
+    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, M for Earth and Moon, I for inner, 0 for full, G for vectors. P opens the sandbox.";
     if (display.insertion) return @"Add body preview. Up and down select a field. Left and right adjust. Return adds and runs, Escape cancels.";
     return display.preview ? @"Orbit preview. Left and right change eccentricity, up and down change inclination. Return starts a new timeline, Escape cancels." :
                              @"Press B to add a body, E to configure a binary, G for gravity arrows or question mark for controls"; }
@@ -228,6 +228,8 @@ using Clock = std::chrono::steady_clock;
         switch ([key characterAtIndex:0]) {
             case 27: case 'p': action=Action::cancel; break;
             case 'i': action=Action::inner; break;
+            case 'm': action=Action::lunar; break;
+            case 'e': action=Action::earthOrigin; break;
             case '0': action=Action::full; break;
             case ' ': action=Action::play; break;
             case 'j': action=Action::rewind; break;
@@ -343,6 +345,9 @@ using Clock = std::chrono::steady_clock;
         entry.target = self;
     };
     item(@"Switch Solar System / Sandbox",Action::atlas);
+    item(@"Earth and Moon",Action::lunar);
+    item(@"Inner Planets",Action::inner);
+    item(@"Full Solar System",Action::full);
     item(@"Add Body…",Action::add);
     item(@"Edit Binary Orbit…",Action::edit);
     item(@"Toggle Vectors",Action::vectors);

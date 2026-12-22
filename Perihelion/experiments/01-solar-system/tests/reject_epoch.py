@@ -8,12 +8,12 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "worlds" / "solar-system"))
-from import_epoch import ARCHIVE, catalogue
+from import_epoch import ARCHIVE, LUNAR, catalogue
 
 
-def rejects(directory, reason):
+def rejects(directory, reason, lunar=None):
     try:
-        catalogue(directory)
+        catalogue(directory, lunar)
     except ValueError as error:
         if reason not in str(error):
             raise AssertionError(f"expected {reason!r}, got {error}") from error
@@ -66,4 +66,22 @@ with TemporaryDirectory() as tmp:
         other.unlink()
     path.unlink()
     rejects(directory,"mass roster")
-print(f"{len(cases)+6} incompatible or corrupt catalogues rejected")
+    lunar = Path(tmp) / "lunar"
+    copytree(LUNAR, lunar)
+    extra = lunar / "3.json"
+    extra.write_text(original)
+    rejects(ARCHIVE,"lunar roster",lunar)
+    extra.unlink()
+    moon = lunar / "301.json"
+    data = json.loads(moon.read_text())
+    lines = data["lines"]
+    index = lines.index("$$SOE\n")+1
+    row = lines[index].split(",")
+    row[2] = "0.0"
+    lines[index] = ",".join(row)
+    data["sha256"] = sha256("".join(lines).encode("ascii")).hexdigest()
+    moon.write_text(json.dumps(data))
+    rejects(ARCHIVE,"inconsistent Earth-Moon",lunar)
+    moon.unlink()
+    rejects(ARCHIVE,"lunar roster",lunar)
+print(f"{len(cases)+9} incompatible or corrupt catalogues rejected")

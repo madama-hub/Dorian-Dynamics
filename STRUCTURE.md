@@ -4,7 +4,7 @@
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.7 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.8 belong to episode 01.
 
 ```text
 Dorian Dynamics/
@@ -36,7 +36,8 @@ Perihelion/
 │   └── tests/                Checks for reusable numerical behavior
 ├── simulation/               Solar timeline, playback speed and daily checkpoints
 ├── worlds/solar-system/      Shared JPL epoch, import script and C++ catalogue
-│   └── jd2451545-v1/         Archived JPL requests and responses with checksums
+│   ├── jd2451545-v1/         Starting system and shared DE440 gravity parameters
+│   └── earth-moon-v1/        Earth and Moon separately at the same epoch
 ├── app/                      Desktop viewer, camera and user controls
 │   └── tests/                Camera, clock, selection and rendering tests
 ├── experiments/              The scientific questions and their evidence
@@ -72,7 +73,7 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 
 ### The world catalogue defines the starting state
 
-[`worlds/solar-system`](Perihelion/worlds/solar-system) holds a single versioned starting epoch. `sources.py` can explicitly download a separate archive. During the build, `import_epoch.py` validates the local files and writes the SI table into the build directory. `catalogue.cpp` compiles that table into a read-only array shared by the app and `epoch01`. The Sun-relative control stays in the experiment's [reference folder](Perihelion/experiments/01-solar-system/reference). Only the tests read it. The [epoch walkthrough](Perihelion/experiments/01-solar-system/EPOCH.md) follows one vector through those steps.
+[`worlds/solar-system`](Perihelion/worlds/solar-system) holds a single versioned starting epoch. `sources.py` can explicitly download a separate archive. During the build, `import_epoch.py` validates the local files and writes two SI tables into the build directory. `catalogue.cpp` compiles these read-only starting states. The app and `epoch01` use the ten-body model. `epoch01 --baseline` and `solar01 3072 --baseline` retain the original nine bodies. Each run copies only one roster, so the aggregate mass never appears together with Earth and the Moon. The Sun-relative control stays in the experiment's [reference folder](Perihelion/experiments/01-solar-system/reference). Only the tests read it. The [epoch walkthrough](Perihelion/experiments/01-solar-system/EPOCH.md) follows one vector through those steps.
 
 ### Experiment 01 knows which question we are asking
 
@@ -85,6 +86,7 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 
 ### The app knows how to present the experiment
 
+- [`lunar.hpp`](Perihelion/app/lunar.hpp) derives the shared center of mass and local ellipse from the current state. [`lunar.mm`](Perihelion/app/lunar.mm) draws the 3D pair, its path, Sun direction, scale and Sun-centered inset. [`spheres.cpp`](Perihelion/app/spheres.cpp) shades the enlarged markers with light from the current solar position.
 - [`atlas.mm`](Perihelion/app/atlas.mm) draws the moving Solar System from the latest whole step, with instantaneous ellipses and arcs of past motion. [`drawing.hpp`](Perihelion/app/drawing.hpp) declares drawing functions shared with the simulation.
 
 - [`main.mm`](Perihelion/app/main.mm) is the desktop entry point. It opens the window, installs the menu and routes timer ticks, keys, drags and gestures. `.mm` means Objective-C++. The same file can call Apple's AppKit methods and C++ objects directly.
@@ -121,7 +123,9 @@ Each path creates its own simulation from the same starting data. The live app d
 
 **When you drag**, `OrbitView::mouseDragged` reads pointer movement. `Camera::orbit` changes two angles. `Camera::view` constructs three perpendicular axes. `View::project` maps each body onto the window. `Display::draw` presents the result. The drag handler never calls `Simulation::step`. Try this while paused to isolate the camera's effect.
 
-**When time passes**, `updateClock` reads a monotonic clock. `Playback::advance` converts elapsed time into whole steps. `Simulation::step` applies gravity and velocity Verlet. `Playback::positions` interpolates a display sample for the unfinished fraction. Draw operations use that sample without feeding it back into the authoritative state.
+**When you press M**, the camera follows the changing center of mass. Every past point on the Moon’s trail uses the center at that past instant. Using the current center for all those points would leave a large displacement from the pair’s trip around the Sun. Press **E** to subtract Earth’s position and velocity from the Moon’s for inspection. None of those operations changes the ten bodies in the solver. [Work through the equations](Perihelion/experiments/01-solar-system/LUNAR.md).
+
+**When time passes in the sandbox**, `updateClock` reads a monotonic clock. `Playback::advance` converts elapsed time into whole steps. `Simulation::step` applies gravity and velocity Verlet. `Playback::positions` interpolates a display sample for the unfinished fraction. Draw operations use that sample without feeding it back into the authoritative state.
 
 **When you edit**, `Display` holds the existing timeline and a separate preview. Changing a slider constructs the candidate orbit from `Elements`. The preview camera stays independent while you inspect it. Start orbit moves the preview into the live session. Cancel discards the preview. Neither action modifies files on disk.
 
@@ -153,8 +157,8 @@ Each path creates its own simulation from the same starting data. The live app d
 | `solar_catalogue` | Checks local JPL inputs, converts them to SI and builds the C++ table. |
 | `solar_session` | Advances dated states, stores daily checkpoints and supports rewind. |
 | `solar01` | Emits a full year of daily states and invariant diagnostics for the chosen steps per day. |
-| `solar_report` | Verifies refinement, DOP853 and the 54 held-out comparisons. |
-| `epoch01` | Prints the nine initial states as CSV for inspection and validation. |
+| `solar_report` | Verifies refinement, DOP853 and 72 comparisons for 0.8 alongside 54 for the 0.7 control. |
+| `epoch01` | Prints the ten initial states (nine with `--baseline`) as CSV for inspection and validation. |
 | `orbit01` | Links the engine to the experiment's command-line entry point. |
 | `orbital_scene` | Links the engine to the C++ camera and playback code. |
 | `mac_map` | Adds native drawing and sphere shading to the scene on macOS. |

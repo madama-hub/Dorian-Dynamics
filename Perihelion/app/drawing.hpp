@@ -1,7 +1,7 @@
 #pragma once
 
 #import <AppKit/AppKit.h>
-#include "scene.hpp"
+#include "spheres.hpp"
 
 namespace viewer::drawing {
 using Color = unsigned;
@@ -15,5 +15,6 @@ void text(NSString* s, double x, double y, double size, Color color,
           double align = 0, bool mono = false, double spacing = 0, bool bold = false);
 void symbol(NSString* name, double x, double y, double size, Color c);
 void glow(double x, double y, double radius, Color c, double alpha);
+void drawBody(const View& view, const Globe& b, Vec3 point, NSSize size);
 void skyDome(const View& view, NSSize size);
 } // namespace viewer::drawing

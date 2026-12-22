@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.7 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.8 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -22,7 +22,9 @@
 
 **Implemented in 0.7.** The [moving Solar System](experiments/01-solar-system/SOLAR.md) advances the Sun and eight planetary systems from the validated epoch. A dated session shared with the headless runner provides daily checkpoints. The 28.125 s grid passed the stage 6 criteria. The other six dates are inputs to the analysis alone.
 
-**Next study.** Replace the Earth–Moon barycenter with two bodies. Compare the reconstructed barycenter and the individual trajectories.
+**Implemented in 0.8.** [Earth and the Moon](experiments/01-solar-system/LUNAR.md) are separate gravitating bodies with one timeline. The close-up tracks their shared center of mass. A synchronized overview shows that center orbiting the moving Sun. The first 365 days passed the stage 7 numerical checks. The day 365 barycenter discrepancy increased from 56.23 km to 60.77 km. The Moon relative to Earth differed from Horizons by 19.45 km.
+
+**Next study.** Measure frame delivery in a live window and test a complete exploration and replay session before adding a mission. Keep the C++20 engine, native Mac viewer and independent Python validation for this stage. Revisit graphics and CPU libraries with a measured workload.
 
 ## The machine and the tools
 
@@ -40,7 +42,7 @@ Local inspection found an arm64 MacBook Pro with an M1 Pro, six performance and 
 
 The [solar session](simulation/solar.hpp) gives the mission-free world its own dated clock and explicit frame. The sandbox retains its original clock. Later, keep massive sources and small spacecraft separate. Plan a flight on a copy and send timed commands to the live session. The [detailed design](engine/ARCHITECTURE.md) covers future resource routing, event ordering and replay.
 
-This diagram shows the target application. Version 0.7 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
+This diagram shows the target application. Version 0.8 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
 
 ```text
       Interactive map                  Batch runner
@@ -79,7 +81,7 @@ A 24 fps and a 60 fps replay should use the same trajectory file. Changing the c
 
 ### Folder map
 
-The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.7. The map below also includes future directories. The solar session handles time and checkpoints independently of the sandbox. A general mission layer is future work.
+The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.8. The map below also includes future directories. The solar session handles time and checkpoints independently of the sandbox. A general mission layer is future work.
 
 ```text
 Perihelion/
@@ -125,7 +127,7 @@ $$
 
 The cube in the denominator includes one power for direction. The result has units of $\mathrm{m/s^2}$. For each pair compute $\mathbf s=\mathbf d_{ij}/r_{ij}^3$ once. Add $\mu_j\mathbf s$ to $\mathbf a_i$ and subtract $\mu_i\mathbf s$ from $\mathbf a_j$. The forces are equal and opposite in exact arithmetic. The accelerations generally differ. Computing all accelerations before moving any body prevents a mixture of old and new positions.
 
-A direct evaluation uses $N(N-1)/2$ pairs, $O(N^2)$ work and $O(N)$ storage. The Sun and eight planetary systems require just **36 pairs** per evaluation. Approximate tree methods would introduce another error source with little motivation here. A million independent transfers would be a different workload from a million mutually gravitating bodies.
+A direct evaluation uses $N(N-1)/2$ pairs, $O(N^2)$ work and $O(N)$ storage. The 0.7 baseline requires **36 pairs** per evaluation. Splitting Earth and the Moon gives ten bodies and **45 pairs**. Approximate tree methods would introduce another error source with little motivation here. A million independent transfers would be a different workload from a million mutually gravitating bodies.
 
 ### Conservation checks
 
@@ -183,7 +185,7 @@ Compare methods by error against wall time and force evaluations at a common end
 
 ## Roadmap
 
-The stage 1 and 2 binary checks passed in 0.1. The stage 3 [Kepler and energy checks](experiments/01-solar-system/ELLIPSE.md) passed in 0.4. A lone-body test and the stage 4 [rotating triangle and four-body checks](experiments/01-solar-system/MUTUAL-GRAVITY.md) passed in 0.5. The stage 5 [input checks](experiments/01-solar-system/EPOCH.md) passed for all nine bodies in 0.6. The [stage 6 refinement, DOP853 check and six-date comparison](experiments/01-solar-system/SOLAR.md) passed in 0.7. Output sampling independence passed. In 0.2, three synthetic display schedules also passed. Sustained frame times remain unmeasured. Remaining thresholds are proposed engineering targets.
+The stage 1 and 2 binary checks passed in 0.1. The stage 3 [Kepler and energy checks](experiments/01-solar-system/ELLIPSE.md) passed in 0.4. A lone-body test and the stage 4 [rotating triangle and four-body checks](experiments/01-solar-system/MUTUAL-GRAVITY.md) passed in 0.5. The stage 5 [input checks](experiments/01-solar-system/EPOCH.md) passed for all nine bodies in 0.6. The [stage 6 refinement, DOP853 check and six-date comparison](experiments/01-solar-system/SOLAR.md) passed in 0.7. Output sampling independence passed. In 0.2, three synthetic display schedules also passed. The [0.8 study](experiments/01-solar-system/LUNAR.md) measures sustained offscreen rendering. Live window timing remains open. Remaining thresholds are proposed engineering targets.
 
 **Interactive milestones alongside the physics tests**
 
@@ -217,7 +219,7 @@ The nine-body catalogue is complete for the declared Sun-plus-eight-system model
 
 ### How missions should play
 
-These are design goals for future missions. The synthetic sandbox and the Solar System both run independently in 0.7.
+These are design goals for future missions. The synthetic sandbox and the Solar System both run independently in 0.8.
 
 Consider a player trying to reach Mars. They choose a vehicle and departure date, then drag a planned burn along the orbit. As they adjust its direction and duration, the map updates the predicted closest approach, arrival speed and propellant remaining. A flyby and an arrival with enough fuel to enter orbit are different achievements.
 

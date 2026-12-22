@@ -2,6 +2,8 @@
 
 [Mac controls](../../app/README.md) · [Archived inputs](../../worlds/solar-system/jd2451545-v1) · [Importer](../../worlds/solar-system/import_epoch.py) · [Tests](tests/epoch.py)
 
+**For 0.8** see [the Earth–Moon study](LUNAR.md). Run `Perihelion/build/epoch01 --baseline` to inspect the historical combined entry.
+
 **For 0.7** open the [moving Solar System](SOLAR.md), click **Start**, select **4** and press **G** to see this exact epoch. The instructions below describe the historical 0.6 map.
 
 ## An experiment in version 0.6
@@ -69,7 +71,7 @@ From Dorian Dynamics after [setting up the project](README.md#run-on-this-mac), 
 source Perihelion/.venv/bin/activate
 cmake -S Perihelion -B Perihelion/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Perihelion/build --parallel
-Perihelion/build/epoch01
+Perihelion/build/epoch01 --baseline
 ctest --test-dir Perihelion/build -R 'solar_' -V
 ```
 

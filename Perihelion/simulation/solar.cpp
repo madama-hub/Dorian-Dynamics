@@ -3,9 +3,9 @@
 #include <algorithm>
 
 namespace solar {
-Run::Run(std::uint32_t stepsPerDay)
+Run::Run(std::uint32_t stepsPerDay, Model model)
     : perDay_(stepsPerDay),
-      current_(initialState(), stepsPerDay ? double(day)/stepsPerDay : 0.),
+      current_(initialState(model), stepsPerDay ? double(day)/stepsPerDay : 0.),
       daily_{current_.bodies()} {}
 
 void Run::advanceTo(std::uint64_t step) {

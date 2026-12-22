@@ -2,6 +2,8 @@
 
 [Map controls](../../app/README.md) · [Starting data](EPOCH.md) · [Stage 6 protocol](../../DESIGN.md#a-reproducible-solar-system-comparison) · [Repeat the checks](#repeat-on-macos)
 
+**Replaying this study in 0.8.** The app now starts in [Moon view](LUNAR.md). Press **I** and **Return** to see the inner planets at 8 d/s with Earth and the Moon simulated separately. The original nine-body calculation remains available from the command line. The controls below describe 0.7.
+
 Open Perihelion. Watch Mercury and Earth–Moon for a few seconds. Both feel the Sun's gravity. Mercury is closer and travels around a shorter orbit at a higher speed. Press **F** twice to change the requested rate from 8 to 32 simulated days per second. Press **J** to rewind, then **Space** to pause. Drag the playhead and use **,** and **.** to inspect individual steps. **Start** pauses at noon on 1 January 2000. **Return** clears this history and starts over at 8 d/s.
 
 Try **0** for the full system, **9** for Neptune and **F** several times. Use **I** to come back to the inner planets. **G** opens the selected system's position and velocity. Select the Sun with **1** and switch between **B** for the Solar System barycenter and **H** for the Sun. One set of numbers moves while the other stays zero. Why?
@@ -111,4 +113,4 @@ cmake --build Perihelion/build --target solar_report
 Perihelion/build/solar_time_tests limit
 ```
 
-The last command is a separate long replay test. The report writes eight daily histories and `comparison.csv` in `experiments/01-solar-system/outputs/solar/`. To isolate the integrator, run `Perihelion/build/solar01 3072` for a daily CSV, or give [the evaluator](analysis/solar.py) the paths to `solar01` and `epoch01` followed by `--numerical-only`. All these checks run offline. To obtain a separate archive for inspection, run `python Perihelion/experiments/01-solar-system/analysis/checkpoints.py NEW_DIRECTORY`. No download is needed to reproduce this study.
+The last command is a separate long replay test. The report writes eight daily histories and `comparison.csv` in `experiments/01-solar-system/outputs/solar/`. To isolate the integrator, run `Perihelion/build/solar01 3072 --baseline` for a daily CSV, or give [the evaluator](analysis/solar.py) the paths to `solar01` and `epoch01` followed by `--baseline --numerical-only`. All these checks run offline. To obtain a separate archive for inspection, run `python Perihelion/experiments/01-solar-system/analysis/checkpoints.py NEW_DIRECTORY`. No download is needed to reproduce this study.

@@ -2,9 +2,13 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.8 · Two orbital scales
+
+**M** opens the [Earth–Moon view](LUNAR.md) with a simultaneous Sun-centered overview. **E** shows Earth-relative vectors. The ten-body solution recovers the starting barycenter within 0.033 mm. At day 365 the Moon relative to Earth differs from Horizons by 19.45 km. The combined center differs by 60.77 km, compared with 56.23 km in 0.7. [Reproduce the two runs](LUNAR.md#repeat-on-macos).
+
 ## Perihelion 0.7 · One year of motion
 
-The Mac app opens on the inner planets at 8 days per second. Press **0** for the whole system, **F** and **S** to change speed, **J** to rewind, **Space** to pause and **G** for live vectors. The largest change on halving the step to 28.125 s was 760.35 m at the six comparison dates. At day 365 the Earth–Moon barycenter was 56.23 km from JPL. [See every result and repeat the study](SOLAR.md).
+The 0.7 app opened on the inner planets at 8 days per second. Press **0** for the whole system, **F** and **S** to change speed, **J** to rewind, **Space** to pause and **G** for live vectors. The largest change on halving the step to 28.125 s was 760.35 m at the six comparison dates. At day 365 the Earth–Moon barycenter was 56.23 km from JPL. [See every result and repeat the study](SOLAR.md).
 
 ## Perihelion 0.6 · The first JPL epoch
 
@@ -90,16 +94,10 @@ All six original CTest cases passed in 0.1, including paired runs with interleav
 
 ## Limits
 
-The tables cover one idealized circular period. The 0.3 test adds a separate 100-period endpoint check. The 0.4 study checks selected bound ellipses separately. The 0.5 checks cover selected many-body cases. The 0.7 checks cover six later dates up to 365 days. Close encounters beyond the fixed-step resolution, accuracy after the first year and sustained interactive display rates remain unvalidated. Gravity rejects coincident point masses at evaluated states. It does not detect all collisions between steps. Exports used binary64 round-trip precision. Different compilers or hardware can change the last digits.
+The tables cover one idealized circular period. The 0.3 test adds a separate 100-period endpoint check. The 0.4 study checks selected bound ellipses separately. The 0.5 checks cover selected many-body cases. The 0.7 and 0.8 checks cover six later dates up to 365 days. Close encounters beyond the fixed-step resolution, accuracy after the first year and sustained interactive display rates remain unvalidated. Gravity rejects coincident point masses at evaluated states. It does not detect all collisions between steps. Exports used binary64 round-trip precision. Different compilers or hardware can change the last digits.
 
 ## From the first orbit to the interactive Solar System
 
 The 0.2 build passed all nine tests. Driving the viewer with simulated 24, 60 and 120 Hz callbacks gave exactly the same positions and velocities as the headless simulation at step 4,000. A fresh 0.2 build also reproduced the seven 0.1 CSVs byte for byte. These comparisons test the separation of playback from physics. They do not measure screen performance.
 
-We now have a moving mission-free Solar System. Next replace the single Earth–Moon mass by two individual states and gravitational parameters at the same epoch. Compare both trajectories and their reconstructed barycenter against independent [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/app.html) estimates.
-
-Before adding the Roadster, demonstrate the Solar System with no mission loaded. Follow Earth and the Moon, select Mars, rewind from a saved state and resume. See the [interactive milestones](../../DESIGN.md#roadmap).
-
-**Opening shot** — Two nearly overlapping orbits fill the screen. Zoom in on the closing gap, halve the time step and repeat.
-
-[Back to Perihelion](../../README.md) · [Full series](../../../README.md)
+The mission-free map now supports Earth and Moon, Mars selection and rewind. The next check is sustained performance in a live window during a repeatable camera path. Solar file snapshots and missions remain future work. See the [interactive milestones](../../DESIGN.md#roadmap).

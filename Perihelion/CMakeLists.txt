@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Perihelion VERSION 0.7.0 LANGUAGES CXX)
+project(Perihelion VERSION 0.8.0 LANGUAGES CXX)
 include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -25,13 +25,14 @@ find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 # stay outside this target, so the app receives only the single starting epoch.
 set(world "${CMAKE_CURRENT_SOURCE_DIR}/worlds/solar-system")
 set(epoch_include "${CMAKE_CURRENT_BINARY_DIR}/jd2451545.inc")
-file(GLOB epoch_sources CONFIGURE_DEPENDS "${world}/jd2451545-v1/*.json")
-add_custom_command(OUTPUT "${epoch_include}"
-  COMMAND "${Python3_EXECUTABLE}" "${world}/import_epoch.py" "${epoch_include}"
+set(lunar_include "${CMAKE_CURRENT_BINARY_DIR}/lunar.inc")
+file(GLOB epoch_sources CONFIGURE_DEPENDS "${world}/jd2451545-v1/*.json" "${world}/earth-moon-v1/*.json")
+add_custom_command(OUTPUT "${epoch_include}" "${lunar_include}"
+  COMMAND "${Python3_EXECUTABLE}" "${world}/import_epoch.py" "${epoch_include}" "${lunar_include}"
   DEPENDS "${world}/import_epoch.py" "${world}/sources.py" ${epoch_sources}
   COMMENT "Checking JPL metadata and compiling geometric ICRF vectors in SI"
   VERBATIM)
-add_library(solar_catalogue "${world}/catalogue.cpp" "${epoch_include}")
+add_library(solar_catalogue "${world}/catalogue.cpp" "${epoch_include}" "${lunar_include}")
 target_include_directories(solar_catalogue PUBLIC "${world}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(solar_catalogue PUBLIC perihelion)
 add_executable(epoch01 "${study}/epoch.cpp")
@@ -43,14 +44,18 @@ add_executable(solar01 "${study}/solar_run.cpp")
 target_link_libraries(solar01 PRIVATE solar_session)
 
 if(BUILD_TESTING)
-  add_test(NAME solar_epoch COMMAND "${Python3_EXECUTABLE}" "${study}/tests/epoch.py"
+  add_test(NAME lunar_epoch COMMAND "${Python3_EXECUTABLE}" "${study}/tests/epoch.py"
            $<TARGET_FILE:epoch01>)
+  add_test(NAME solar_epoch COMMAND "${Python3_EXECUTABLE}" "${study}/tests/epoch.py"
+           $<TARGET_FILE:epoch01> --baseline)
   add_test(NAME solar_input_rejection COMMAND "${Python3_EXECUTABLE}" "${study}/tests/reject_epoch.py")
   add_executable(solar_time_tests "${study}/tests/solar_time.cpp")
   target_link_libraries(solar_time_tests PRIVATE solar_session)
   add_test(NAME solar_playback COMMAND solar_time_tests)
-  add_test(NAME solar_year COMMAND "${Python3_EXECUTABLE}" "${study}/analysis/solar.py"
+  add_test(NAME lunar_year COMMAND "${Python3_EXECUTABLE}" "${study}/analysis/solar.py"
            $<TARGET_FILE:solar01> $<TARGET_FILE:epoch01>)
+  add_test(NAME solar_year COMMAND "${Python3_EXECUTABLE}" "${study}/analysis/solar.py"
+           $<TARGET_FILE:solar01> $<TARGET_FILE:epoch01> --baseline)
   add_executable(ellipse_tests "${study}/tests/ellipse.cpp")
   target_include_directories(ellipse_tests PRIVATE "${study}")
   target_link_libraries(ellipse_tests PRIVATE perihelion)
@@ -83,7 +88,9 @@ endif()
 
 add_custom_target(solar_report
   COMMAND "${Python3_EXECUTABLE}" "${study}/analysis/solar.py"
-          $<TARGET_FILE:solar01> $<TARGET_FILE:epoch01> --output "${study}/outputs/solar"
+          $<TARGET_FILE:solar01> $<TARGET_FILE:epoch01> --baseline --output "${study}/outputs/solar"
+  COMMAND "${Python3_EXECUTABLE}" "${study}/analysis/solar.py"
+          $<TARGET_FILE:solar01> $<TARGET_FILE:epoch01> --output "${study}/outputs/lunar"
   DEPENDS solar01 epoch01
   VERBATIM)
 
@@ -98,7 +105,7 @@ if(APPLE)
   enable_language(OBJCXX)
   set(CMAKE_OBJCXX_STANDARD 20)
   set(CMAKE_OBJCXX_STANDARD_REQUIRED YES)
-  add_library(mac_map app/display.mm app/atlas.mm app/spheres.cpp app/snapshot_file.mm)
+  add_library(mac_map app/display.mm app/atlas.mm app/lunar.mm app/spheres.cpp app/snapshot_file.mm)
   target_link_libraries(mac_map PUBLIC orbital_scene solar_session "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework CoreGraphics")
   target_compile_options(mac_map PUBLIC -Wall -Wextra "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
   if(BUILD_TESTING)
@@ -107,6 +114,7 @@ if(APPLE)
     add_test(NAME map_render COMMAND render_tests)
     add_test(NAME orbit_editor COMMAND render_tests edit)
     add_test(NAME body_editor COMMAND render_tests add)
+    add_test(NAME lunar_map COMMAND render_tests lunar)
     add_test(NAME solar_map COMMAND render_tests atlas)
     add_test(NAME snapshot_file COMMAND render_tests file)
   endif()

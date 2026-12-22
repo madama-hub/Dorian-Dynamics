@@ -9,6 +9,7 @@ import sys
 from urllib.parse import urlencode
 
 IDS = (10, 1, 2, 3, 4, 5, 6, 7, 8)
+PAIR = (399, 301)
 GM_URL = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/gm_de440.tpc"
 
 
@@ -35,13 +36,16 @@ def record(path, url):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: python3 sources.py NEW_DIRECTORY")
+    lunar = sys.argv[2:] == ["--lunar"]
+    if len(sys.argv) != 2 and not lunar:
+        sys.exit("usage: python3 sources.py NEW_DIRECTORY [--lunar]")
     directory = Path(sys.argv[1])
     directory.mkdir()
     # Horizons accepts one API request at a time.
-    for target in IDS:
+    for target in PAIR if lunar else IDS:
         record(directory / f"{target}.json", request(target))
+    if lunar:
+        sys.exit(0)  # Reuse the pinned kernel from the baseline archive.
     record(directory / "gm.json", GM_URL)
     # This independent origin check belongs only in the experiment's tests.
     record(directory / "check-3-from-sun.json", request(3, 10))
