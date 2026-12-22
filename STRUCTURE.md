@@ -4,7 +4,7 @@
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.3 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.4 belong to episode 01.
 
 ```text
 Dorian Dynamics/
@@ -65,6 +65,7 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 ### Experiment 01 knows which question we are asking
 
 - [`circle.hpp`](Perihelion/experiments/01-solar-system/circle.hpp) owns the synthetic 4:1 scenario. Both executables call `initial_state()`. The camera currently uses fixed weights 0.8 and 0.2 for the center of mass, and the overlay names that ratio. If the masses change, derive the weights and label from the new fixture too.
+- [`ellipse.hpp`](Perihelion/experiments/01-solar-system/ellipse.hpp) converts eccentricity and inclination into a starting pair and chooses a fixed step. [`tests/ellipse.cpp`](Perihelion/experiments/01-solar-system/tests/ellipse.cpp) independently solves Kepler’s equation. [`ELLIPSE.md`](Perihelion/experiments/01-solar-system/ELLIPSE.md) explains the math and measurements.
 - [`main.cpp`](Perihelion/experiments/01-solar-system/main.cpp) is the entry point of `orbit01`, the command-line experiment. It runs the three step sizes, writes SI data and records run metadata.
 - [`measure.py`](Perihelion/experiments/01-solar-system/analysis/measure.py) independently evaluates the analytical circle at matching times. It calculates invariants, position error and convergence. It checks the input against the declared benchmark, so changing the scenario requires deliberate new reference calculations.
 - [`plot.py`](Perihelion/experiments/01-solar-system/analysis/plot.py) draws the scientific plots. It cannot change the path it reads. [`tests/initial.cpp`](Perihelion/experiments/01-solar-system/tests/initial.cpp), [`recording.py`](Perihelion/experiments/01-solar-system/tests/recording.py) and [`accuracy.py`](Perihelion/experiments/01-solar-system/tests/accuracy.py) check the starting state, output schedule and full benchmark.
@@ -104,6 +105,8 @@ Each path creates its own simulation from the same starting data. The live app d
 
 **When time passes**, `updateClock` reads a monotonic clock. `Playback::advance` converts elapsed time into whole steps. `Simulation::step` applies gravity and velocity Verlet. `Playback::positions` interpolates a display sample for the unfinished fraction. Draw operations use that sample without feeding it back into the authoritative state.
 
+**When you edit**, `Display` holds the existing timeline and a separate preview. Changing a slider constructs the candidate orbit from `Elements`. The preview camera stays independent while you inspect it. Start orbit moves the preview into the live session. Cancel discards the preview. Neither action modifies files on disk.
+
 **When you rewind**, [`Playback::moveTo`](Perihelion/app/scene.cpp) restores the checkpoint at the start of the target orbit and runs forward to the requested step. The [timeline tutorial](Perihelion/app/TIMELINE.md) works through a fractional step and a 100-orbit test.
 
 ## 5. Where would I make a change?
@@ -135,4 +138,4 @@ Each path creates its own simulation from the same starting data. The live app d
 
 CTest runs the registered checks. If a number looks wrong in the viewer, compare it with `orbit01` at the same whole step. Agreement narrows the search to the shared physics, the inputs or your reference. If only the image looks wrong, pause and test the camera and rendering separately.
 
-The Mac build has 13 registered tests. [Build and launch instructions](Perihelion/README.md#build-and-test-on-this-mac) include the command to refresh the Finder copy.
+The Mac build has 16 registered tests. [Build and launch instructions](Perihelion/README.md#build-and-test-on-this-mac) include the command to refresh the Finder copy.

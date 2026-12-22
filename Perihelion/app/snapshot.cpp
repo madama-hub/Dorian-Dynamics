@@ -10,6 +10,8 @@
 namespace viewer {
 namespace {
 constexpr std::string_view header =
+    "Perihelion 2 | binary-4-to-1 | barycentric SI | velocity Verlet\n";
+constexpr std::string_view legacy =
     "Perihelion 1 | circular-4-to-1 | barycentric SI | velocity Verlet\n";
 
 // FNV-1a is a file corruption check only.
@@ -38,18 +40,22 @@ void writePair(std::ostream& out, const Pair& pair) {
     }
     out << '\n';
 }
-Pair readPair(std::istream& in) {
+Pair readPair(std::istream& in, Elements settings) {
     auto pair = circle::initial_state();
     for (auto& b : pair) {
         get(in,b.position);
         get(in,b.velocity);
     }
-    // Only the original circular binary is supported by this format.
+    // Energy and the angular momentum vector remain meaningful at any phase.
     const Vec3 r = pair[1].position-pair[0].position;
     const Vec3 v = pair[1].velocity-pair[0].velocity;
-    require(std::abs(norm(r)/circle::separation-1) < .001 &&
-            std::abs(norm(v)/circle::speed-1) < .001 &&
-            std::abs(dot(r,v)) < .001*circle::separation*circle::speed &&
+    const Vec3 L{r.y*v.z-r.z*v.y,r.z*v.x-r.x*v.z,r.x*v.y-r.y*v.x};
+    const double e = settings.eccentricity(), i = settings.inclination();
+    const double scale = std::sqrt(circle::mu*Elements::a*(1-e*e));
+    const auto expected = scale*Vec3{0,-std::sin(i),std::cos(i)};
+    const double energy = .5*dot(v,v)-circle::mu/norm(r);
+    require(std::abs(energy/(-circle::mu/(2*Elements::a))-1) < .001 &&
+            norm(L-expected) < .001*scale &&
             norm(4*pair[0].position+pair[1].position) < 1 &&
             norm(4*pair[0].velocity+pair[1].velocity) < .001);
     return pair;
@@ -62,7 +68,8 @@ std::string Snapshot::encode(const Playback& p, const Camera& c) {
     out << std::setprecision(std::numeric_limits<double>::max_digits10);
     out << header << "model " << circle::mu1 << ' ' << circle::mu2 << ' '
         << p.sim_.step_seconds() << '\n';
-    out << "clock " << p.sim_.steps() << ' ' << p.now_%Playback::tick << ' '
+    out << "elements " << p.elements_.hundredths << ' ' << p.elements_.degrees << '\n';
+    out << "clock " << p.sim_.steps() << ' ' << p.now_%p.stepTicks() << ' '
         << Playback::rates[p.speed_] << '\n';
     out << "camera " << c.target << ' ' << c.azimuth << ' ' << c.elevation
         << ' ' << c.roll << ' ' << c.distance;
@@ -80,7 +87,8 @@ std::string Snapshot::encode(const Playback& p, const Camera& c) {
 }
 
 Snapshot Snapshot::decode(std::string_view data) {
-    require(data.size() <= maxBytes && data.starts_with(header));
+    const bool version1 = data.starts_with(legacy);
+    require(data.size() <= maxBytes && (version1 || data.starts_with(header)));
     const auto footer = data.rfind("check ");
     require(footer != data.npos && data.size()-footer <= 28);
     const auto payload = data.substr(0,footer);
@@ -89,18 +97,24 @@ Snapshot Snapshot::decode(std::string_view data) {
     Snapshot loaded;
     auto& p = loaded.playback;
     auto& c = loaded.camera;
-    std::istringstream in{std::string(payload.substr(header.size()))};
+    std::istringstream in{std::string(payload.substr(version1 ? legacy.size() : header.size()))};
     in.imbue(std::locale::classic());
     expect(in,"model");
     double one,two,h;
-    require(bool(in >> one >> two >> h) && one==circle::mu1 && two==circle::mu2 &&
-            h==p.sim_.step_seconds());
+    require(bool(in >> one >> two >> h) && one==circle::mu1 && two==circle::mu2);
+    if (!version1) {
+        expect(in,"elements");
+        Elements settings;
+        require(bool(in >> settings.hundredths >> settings.degrees) && settings.valid());
+        p = Playback(settings);
+    }
+    require(h==p.sim_.step_seconds());
     expect(in,"clock");
     Playback::Ticks step, fraction;
     int rate;
-    require(bool(in >> step >> fraction >> rate) && step <= Playback::limit/Playback::tick &&
-            fraction < Playback::tick);
-    const auto now = step*Playback::tick + fraction;
+    require(bool(in >> step >> fraction >> rate) && step <= Playback::limit/p.stepTicks() &&
+            fraction < p.stepTicks());
+    const auto now = step*p.stepTicks() + fraction;
     require(now <= Playback::limit);
     const auto& rates = Playback::rates;
     const auto found = std::find(rates.begin(),rates.end(),rate);
@@ -113,14 +127,14 @@ Snapshot Snapshot::decode(std::string_view data) {
             std::abs(c.elevation)<=std::numbers::pi/2 && c.distance>=2e7 && c.distance<=1.5e9 &&
             norm(c.offset) < 1e16);
     expect(in,"state");
-    const auto saved = readPair(in);
+    const auto saved = readPair(in,p.elements_);
     for (std::size_t i=0; i<=now/Playback::orbit; ++i) {
         expect(in,"orbit");
         std::size_t index;
         require(bool(in >> index) && index==i);
-        const auto bodies = readPair(in);
-        if (!i) require(bodies == circle::initial_state());
-        else p.history_.emplace_back(bodies,h,i*Playback::stepsPerOrbit);
+        const auto bodies = readPair(in,p.elements_);
+        if (!i) require(bodies == p.history_.front().bodies());
+        else p.history_.emplace_back(bodies,h,i*p.stepsPerOrbit());
     }
     in >> std::ws;
     require(in.eof());

@@ -1,6 +1,8 @@
-# Perihelion 0.3 · Rewinding an orbit
+# Rewinding an orbit · Perihelion 0.3 and 0.4
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+**For 0.4** the timing examples below describe the original circle. Each nominal period takes 128 billion playhead ticks. Divide by the [steps per orbit](../experiments/01-solar-system/ELLIPSE.md) for your eccentricity to get ticks per step. Checkpoints remain one nominal period apart. Restoring from the closest earlier checkpoint requires at most one period minus one step of integration.
 
 ## 1. What changes when you press F?
 
@@ -44,7 +46,8 @@ A checkpoint helps the live program seek. A **snapshot** is a persistent, versio
 
 | Record | Meaning |
 | --- | --- |
-| Header and `model` | Format 1, circular 4:1 binary, barycentric inertial SI frame, velocity Verlet, both $GM$ values in m³/s² and step in seconds. The epoch is elapsed time zero. No random seed is needed. |
+| Header and `model` | Format 2, 4:1 binary, barycentric inertial SI frame, velocity Verlet, both $GM$ values in m³/s² and step in seconds. The epoch is elapsed time zero. No random seed is needed. |
+| `elements` | Format 2 adds eccentricity in hundredths and inclination in degrees. Version 1 defaults to 0 and 0°. |
 | `clock` | Whole steps, remainder ticks, speed in quarter multiples. The number 16 means 4×. |
 | `camera` | Focus ID, azimuth, elevation and roll in radians, distance and pan offset in meters. |
 | `state` | Position in meters and velocity in m/s for each body, at the whole step. |
@@ -53,7 +56,7 @@ A checkpoint helps the live program seek. A **snapshot** is a persistent, versio
 
 [`Snapshot::encode`](snapshot.cpp) uses 17 significant decimal digits to round-trip binary64. Gravity depends only on positions and fixed gravitational parameters, so [the engine](../engine/src/binary.cpp) can reconstruct the cached acceleration. Loading checks the format, bounds and model, then replays from the last checkpoint and compares the resulting state with the saved pair. Only a successful load replaces the live simulation. The [Mac file layer](snapshot_file.mm) uses atomic writes and accepts files up to 64 MiB. Keep files you care about outside the generated `build/` and `outputs/` directories.
 
-This format supports this binary and solver. Cross-platform floating-point differences could lead to a rejected file. Display toggles and window dimensions are local preferences. There are no scheduled maneuvers or stochastic forces in this world. Those would require additional saved state in future missions.
+Perihelion 0.4 reads both formats and writes format 2. Version 0.3 reads only format 1. The loader checks specific energy and the angular momentum vector for consistency with the declared binary. Cross-platform floating-point differences could lead to a rejected file. Display toggles and window dimensions are local preferences. There are no scheduled maneuvers or stochastic forces in this world. Those would require additional saved state in future missions.
 
 ## 4. Can a perfect replay still be wrong?
 
@@ -68,7 +71,7 @@ The longer check saved 100 periods in 18,014 bytes, sought to 61.3 periods and c
 | 4,000 | 51,677.076 m |
 | 8,000 | 12,919.303 m |
 
-Halving $h$ reduced the error by almost four, as predicted by the second-order method. Moving the playback slider reproduces the same discretization error. Refining the physics step changes that error. The viewer stays at 4,000 steps per period.
+Halving $h$ reduced the error by almost four, as predicted by the second-order method. Moving the playback slider reproduces the same discretization error. Refining the physics step changes that error. The viewer uses 4,000 steps per period for circles.
 
 After the [Release build](../README.md#build-and-test-on-this-mac), repeat the checks from Dorian Dynamics.
 

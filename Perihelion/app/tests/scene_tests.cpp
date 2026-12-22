@@ -121,11 +121,11 @@ void longReplay() {
     same(p,q);
     auto start = circle::initial_state();
     const auto exact = start[1].position-start[0].position;
-    for (int n : {Playback::stepsPerOrbit, 2*Playback::stepsPerOrbit}) {
+    for (int n : {p.stepsPerOrbit(), 2*p.stepsPerOrbit()}) {
         perihelion::Simulation uninterrupted(start,circle::period/n);
         for (int k=0;k<100*n;k++) uninterrupted.step();
         const auto& b = uninterrupted.bodies();
-        if (n==Playback::stepsPerOrbit)
+        if (n==p.stepsPerOrbit())
             check(b==q.simulation().bodies(),"Replay disagreed after 100 orbits");
         const auto error = norm((b[1].position-b[0].position)-exact);
         std::cout << n << " steps/orbit, 100-orbit relative position error "
@@ -175,6 +175,51 @@ void snapshots() {
               << ", replay through step " << q.simulation().steps() << " matches uninterrupted run\n";
 }
 
+void editedReplay() {
+    // A real 0.3 render-test save, recorded before the format upgrade.
+    constexpr auto legacy = R"snapshot(Perihelion 1 | circular-4-to-1 | barycentric SI | velocity Verlet
+model 80000000000000 20000000000000 157.07963267948963
+clock 8140 12000000 4
+camera 1 -0.46000000000000002 0.56999999999999995 0.17000000000000001 60000000 0 0 0
+state -19518380.23468937 -4362664.8849556195 0 43.626621289388154 -195.18380241823371 0 78073520.938757479 17450659.539822478 0 -174.50648515755262 780.73520967293484 0
+orbit 0 -20000000 -0 -0 -0 -200 -0 80000000 0 0 0 800 0
+orbit 1 -19999999.999733225 103.35416157485088 0 -0.0010335414518140573 -199.9999999973283 0 79999999.998932898 -413.41664629940351 0 0.0041341658072562293 799.99999998931321 0
+orbit 2 -19999999.998932246 206.70832458834775 0 -0.0020670829206700103 -199.99999998931565 0 79999999.995728984 -826.833298353391 0 0.0082683316826800413 799.99999995726262 0
+check 9555730405160218035
+)snapshot";
+    auto old = Snapshot::decode(legacy);
+    Playback original;
+    original.advance(65123ms);
+    same(original,old.playback);
+    for (auto settings : {Elements{0,180}, Elements{50,30}, Elements{65,90}, Elements{80,147}}) {
+        Playback p(settings);
+        p.advance(73211ms);
+        auto loaded = Snapshot::decode(Snapshot::encode(p,Camera{}));
+        auto& next = loaded.playback;
+        check(next.elements()==settings && next.paused(),"Lost elements on load");
+        same(p,next);
+        next.seek(0);
+        next.toggle();
+        next.advance(73211ms);
+        same(p,next);
+        next.rewind();
+        next.advance(50s);
+        Playback first(settings);
+        first.advance(23211ms);
+        same(first,next);
+        next.singleStep(-1);
+        next.singleStep();
+        check(next.simulation().steps()==first.simulation().steps()+1,"Wrong step duration");
+        next.seek(1);
+        same(p,next);
+        next.playForward();
+        next.advance(31s);
+        p.advance(31s);
+        same(p,next);
+    }
+    std::cout << "Legacy 0.3 file, polar, retrograde and eccentric replay passed\n";
+}
+
 void projection() {
     Playback p;
     const auto bodies = p.positions();
@@ -210,6 +255,7 @@ void projection() {
 int main(int argc, char** argv) try {
     if (argc != 2) return 2;
     if (std::string_view(argv[1]) == "camera") projection();
+    else if (std::string_view(argv[1]) == "elements") editedReplay();
     else if (std::string_view(argv[1]) == "long") longReplay();
     else if (std::string_view(argv[1]) == "timeline") timeline();
     else if (std::string_view(argv[1]) == "snapshot") snapshots();

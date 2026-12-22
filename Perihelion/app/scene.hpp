@@ -1,12 +1,13 @@
 #pragma once
 
-#include "perihelion/binary.hpp"
+#include "ellipse.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <vector>
 
 namespace viewer {
+using binary_orbit::Elements;
 using perihelion::Pair;
 using perihelion::Vec3;
 using Points = std::array<Vec3, 2>;
@@ -16,14 +17,14 @@ using Points = std::array<Vec3, 2>;
 class Playback {
 public:
     using Ticks = std::uint64_t;
-    static constexpr int stepsPerOrbit = 4000;
-    static constexpr int guideStride = 5;
     static constexpr std::array rates{1, 2, 4, 8, 16, 32, 64, 128, 256, 512};
-    static constexpr Ticks tick = 32'000'000; // 8 ms per whole step at 1x
-    static constexpr Ticks orbit = tick * stepsPerOrbit;
+    static constexpr Ticks orbit = 128'000'000'000; // 32 wall seconds at 1x
     static constexpr Ticks limit = orbit * 100'000; // Bound checkpoint memory and file size.
 
-    Playback();
+    explicit Playback(Elements elements = {});
+    Elements elements() const { return elements_; }
+    int stepsPerOrbit() const { return elements_.stepsPerOrbit(); }
+    Ticks stepTicks() const { return orbit/stepsPerOrbit(); }
     void advance(std::chrono::nanoseconds elapsed);
     void singleStep(int direction = 1);
     void seek(double fraction);
@@ -37,7 +38,7 @@ public:
     Ticks current() const { return now_; }
     Ticks latest() const { return latest_; }
     double fraction() const { return latest_ ? double(now_)/latest_ : 0; }
-    double displayedStep() const { return double(now_)/tick; }
+    double displayedStep() const { return double(now_)/stepTicks(); }
     double seconds() const { return displayedStep()*sim_.step_seconds(); }
     const perihelion::Simulation& simulation() const { return sim_; }
     const std::vector<Points>& guide() const { return guide_; }
@@ -45,6 +46,7 @@ public:
 
 private:
     friend struct Snapshot;
+    Elements elements_;
     perihelion::Simulation sim_;
     std::vector<perihelion::Simulation> history_;
     std::vector<Points> guide_;

@@ -28,16 +28,19 @@ using Clock = std::chrono::steady_clock;
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString*)accessibilityRole { return NSAccessibilityGroupRole; }
-- (NSString*)accessibilityLabel { return @"Binary orbit, press question mark for controls"; }
+- (NSString*)accessibilityLabel { return display.preview ? @"Orbit preview. Left and right change eccentricity, up and down change inclination. Return starts a new timeline, Escape cancels." :
+                             @"Binary orbit, press E to edit or question mark for controls"; }
 - (NSString*)accessibilityValue {
-    auto& c = display.camera;
+    auto& c = display.activeCamera();
+    const auto elements=display.visible().elements();
     NSString *focus = c.target == 0 ? @"Barycenter" : c.target == 1 ? @"Primary" : @"Secondary";
     return [NSString stringWithFormat:@"%@, %@, azimuth %.1f degrees, elevation %.1f degrees, "
-            @"distance %.0f km, %.3g times playback, step %llu, latest step %llu, %@",
-            focus,display.playback.paused() ? @"paused" : display.playback.reversing() ? @"rewinding" : @"running",
+            @"distance %.0f km, %.3g times playback, step %llu, latest step %llu, eccentricity %.2f, inclination %d degrees, %@",
+            focus,display.preview ? @"orbit preview" : display.playback.paused() ? @"paused" : display.playback.reversing() ? @"rewinding" : @"running",
             c.azimuth*180/std::numbers::pi,c.elevation*180/std::numbers::pi,c.distance/1000,
             display.playback.speed(),(unsigned long long)display.playback.simulation().steps(),
-            (unsigned long long)(display.playback.latest()/Playback::tick),display.notice ?: @""];
+            (unsigned long long)(display.playback.latest()/display.playback.stepTicks()),
+            elements.eccentricity(),elements.degrees,display.notice ?: @""];
 }
 
 - (void)viewDidMoveToWindow {
@@ -61,7 +64,7 @@ using Clock = std::chrono::steady_clock;
         display.notice = nil;
         self.needsDisplay = YES;
     }
-    if (display.playback.paused() || self.window.miniaturized ||
+    if (display.preview || display.playback.paused() || self.window.miniaturized ||
         !(self.window.occlusionState & NSWindowOcclusionStateVisible)) return;
     // Do not simulate hours of laptop sleep on wake.
     if (elapsed <= std::chrono::seconds(2)) display.playback.advance(elapsed);
@@ -109,7 +112,10 @@ using Clock = std::chrono::steady_clock;
 - (void)control:(Action)action {
     if (choosingFile) return;
     [self updateClock];
-    if (action == Action::save || action == Action::open) [self chooseSnapshot:action==Action::save];
+    if (action == Action::save || action == Action::open) {
+        if (display.preview) NSBeep();
+        else [self chooseSnapshot:action==Action::save];
+    }
     else display.perform(action);
     self.needsDisplay = YES;
 }
@@ -132,6 +138,10 @@ using Clock = std::chrono::steady_clock;
     previous = start = [self point:event];
     pressed = display.pick(start,self.bounds.size);
     dragged = NO;
+    if (pressed==Action::eccentricity || pressed==Action::inclination) {
+        display.slide(pressed,start.x);
+        self.needsDisplay = YES;
+    }
     if (pressed==Action::scrub) {
         [self updateClock];
         display.scrub(start.x,self.bounds.size);
@@ -143,6 +153,12 @@ using Clock = std::chrono::steady_clock;
 - (void)mouseDragged:(NSEvent*)event {
     if (display.help) return;
     const auto p = [self point:event];
+    if (pressed==Action::eccentricity || pressed==Action::inclination) {
+        display.slide(pressed,p.x);
+        self.needsDisplay = YES;
+        return;
+    }
+    if (display.preview && pressed!=Action::none) return;
     if (pressed==Action::scrub) {
         display.scrub(p.x,self.bounds.size);
         self.needsDisplay = YES;
@@ -153,8 +169,8 @@ using Clock = std::chrono::steady_clock;
     [NSCursor.closedHandCursor set];
     double dx = p.x-previous.x, dy = p.y-previous.y;
     if (event.buttonNumber == 1 || (event.modifierFlags & NSEventModifierFlagShift))
-        display.camera.pan(dx,dy,display.projection(self.bounds.size));
-    else display.camera.orbit(dx,dy);
+        display.activeCamera().pan(dx,dy,display.projection(self.bounds.size));
+    else display.activeCamera().orbit(dx,dy);
     previous = p;
     self.needsDisplay = YES;
 }
@@ -171,17 +187,17 @@ using Clock = std::chrono::steady_clock;
 - (void)scrollWheel:(NSEvent*)event {
     if (display.help) return;
     const auto dy = event.scrollingDeltaY*(event.hasPreciseScrollingDeltas ? .006 : .10);
-    display.camera.zoom(std::clamp(-dy,-.38,.38));
+    display.activeCamera().zoom(std::clamp(-dy,-.38,.38));
     self.needsDisplay = YES;
 }
 - (void)magnifyWithEvent:(NSEvent*)event {
     if (display.help) return;
-    display.camera.zoom(-event.magnification*1.35);
+    display.activeCamera().zoom(-event.magnification*1.35);
     self.needsDisplay = YES;
 }
 - (void)rotateWithEvent:(NSEvent*)event {
     if (display.help) return;
-    display.camera.roll += event.rotation*.017453292519943;
+    display.activeCamera().roll += event.rotation*.017453292519943;
     self.needsDisplay = YES;
 }
 
@@ -189,7 +205,24 @@ using Clock = std::chrono::steady_clock;
     NSString* key = event.charactersIgnoringModifiers.lowercaseString;
     if (!key.length) return;
     Action action = Action::none;
+    if (display.preview) {
+        switch ([key characterAtIndex:0]) {
+            case 27: case 'e': action=Action::cancel; break;
+            case '\r': action=Action::apply; break;
+            case NSLeftArrowFunctionKey: action=Action::lessE; break;
+            case NSRightArrowFunctionKey: action=Action::moreE; break;
+            case NSDownArrowFunctionKey: action=Action::lessI; break;
+            case NSUpArrowFunctionKey: action=Action::moreI; break;
+            case 'r': action=Action::fit; break;
+            case '-': action=Action::zoomOut; break;
+            case '=': case '+': action=Action::zoomIn; break;
+            default: return;
+        }
+        [self control:action];
+        return;
+    }
     switch ([key characterAtIndex:0]) {
+        case 'e': action=Action::edit; break;
         case ' ': action=Action::play; break;
         case '.': action=Action::step; break;
         case ',': action=Action::back; break;
@@ -214,10 +247,10 @@ using Clock = std::chrono::steady_clock;
             else if (display.hidden) action=Action::hide;
             else { [super keyDown:event]; return; }
             break;
-        case NSLeftArrowFunctionKey: display.camera.orbit(-14,0); break;
-        case NSRightArrowFunctionKey: display.camera.orbit(14,0); break;
-        case NSUpArrowFunctionKey: display.camera.orbit(0,-14); break;
-        case NSDownArrowFunctionKey: display.camera.orbit(0,14); break;
+        case NSLeftArrowFunctionKey: display.activeCamera().orbit(-14,0); break;
+        case NSRightArrowFunctionKey: display.activeCamera().orbit(14,0); break;
+        case NSUpArrowFunctionKey: display.activeCamera().orbit(0,-14); break;
+        case NSDownArrowFunctionKey: display.activeCamera().orbit(0,14); break;
         default: [super keyDown:event]; return;
     }
     [self control:action];
@@ -255,6 +288,7 @@ using Clock = std::chrono::steady_clock;
         entry.tag = NSInteger(action);
         entry.target = self;
     };
+    item(@"Edit Orbit",Action::edit);
     item(@"Pause or Resume",Action::play);
     item(@"Rewind or Pause",Action::rewind);
     item(@"Step Backward",Action::back);

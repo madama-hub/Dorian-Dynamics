@@ -1,6 +1,6 @@
 # Dorian Dynamics
 
-The first goal is an interactive Solar System. Explore it freely, then use the same application to run aerospace missions, compare results and produce short films. [Perihelion 0.3](Perihelion/README.md) opens a live 3D view of two bodies orbiting their shared center of mass. The first experiment measures the error against an exact circular orbit.
+The first goal is an interactive Solar System. Explore it freely, then use the same application to run aerospace missions, compare results and produce short films. [Perihelion 0.4](Perihelion/README.md) opens a live 3D view of two bodies orbiting their shared center of mass. Explore circular and inclined elliptical orbits, then measure how closely the numerical solution follows Kepler’s equations.
 
 ## Getting started on your Mac
 
@@ -12,13 +12,15 @@ The repository contains source code. On a fresh checkout, follow the [environmen
 | [Vector](Vector/README.md) | Booster flight and tower catches |
 | [Aether](Aether/README.md) | Computational fluid dynamics and wind tunnel experiments |
 
-### Open Perihelion 0.3
+### Open Perihelion 0.4
 
 After building, open **Perihelion** and double-click **Perihelion.app**. You can also launch it from this folder in Terminal.
 
 ```sh
 open Perihelion/Perihelion.app
 ```
+
+Click **Edit orbit** or press `E`. Set eccentricity and inclination or try the **0.50 / 30°** preset. **Start orbit** replaces the timeline. Save your run first with ⌘S if you want to keep it. [Learn how the editor and Kepler check work](Perihelion/experiments/01-solar-system/ELLIPSE.md).
 
 Drag to orbit the camera, scroll to zoom, click either body to follow it and press Space to pause. Press `F` to accelerate, `S` to slow down and `J` to rewind. Drag the timeline to inspect history. Save with ⌘S and reopen a `.perihelion` snapshot with ⌘O. Press `R` to reset the camera or `?` for all controls.
 

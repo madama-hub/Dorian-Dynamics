@@ -96,7 +96,7 @@ void skyDome(const View& view, NSSize size) {
 
 void paths(const Playback& clock, const View& view, NSSize size) {
     const auto& guide = clock.guide();
-    double phase = std::fmod(clock.displayedStep()/Playback::stepsPerOrbit,1.0);
+    double phase = std::fmod(clock.displayedStep()/clock.stepsPerOrbit(),1.0);
     for (int i=0; i<2; ++i) {
         auto a = view.project(guide.front()[i]);
         for (std::size_t k=1; k<guide.size(); ++k) {
@@ -145,7 +145,7 @@ void bodyName(const Globe& b, NSSize size, Pixel center, double speed) {
     NSRect caption = NSMakeRect(side<0 ? X-87 : X-4,Y-26,92,38);
     if (NSPointInRect(NSMakePoint(center.x,center.y), NSInsetRect(caption,-8,-8)) ||
         NSMaxX(caption)>size.width-12 || NSMinX(caption)<10 ||
-        ((NSMaxY(caption)>size.height-145 && NSMinX(caption)<248) || (NSMaxX(caption)>size.width-244 && NSMaxY(caption)>size.height-171)) ||
+        ((NSMaxY(caption)>size.height-185 && NSMinX(caption)<268) || (NSMaxX(caption)>size.width-244 && NSMaxY(caption)>size.height-171)) ||
         (NSMaxX(caption)>size.width-76 && NSMinY(caption)<255)) return;
     line(x+.85*side*b.size,y+std::copysign(.79*b.size,Y-y),X-8*side,Y,tint[b.index],.52);
     dotAt(X-8*side,Y,1.6,tint[b.index],1);
@@ -184,12 +184,118 @@ NSRect fileButton(NSSize size, Action a) {
     return NSMakeRect(size.width-(a==Action::save ? 207 : 115),size.height-157,82,30);
 }
 
+NSRect editButton(NSSize size) {
+    return NSMakeRect(32,size.height-174,223,36);
+}
+
+struct EditorButton { Action action; NSRect rect; NSString *name; };
+
+std::array<EditorButton,8> editorButtons(NSSize size) {
+    const double top = size.height-136;
+    return {{
+        {Action::lessE,NSMakeRect(44,top-76,26,26),@"−"},
+        {Action::moreE,NSMakeRect(238,top-76,26,26),@"+"},
+        {Action::lessI,NSMakeRect(44,top-158,26,26),@"−"},
+        {Action::moreI,NSMakeRect(238,top-158,26,26),@"+"},
+        {Action::circle,NSMakeRect(46,top-210,89,29),@"Circle"},
+        {Action::example,NSMakeRect(143,top-210,119,29),@"0.50   /   30°"},
+        {Action::cancel,NSMakeRect(46,top-356,78,35),@"Cancel"},
+        {Action::apply,NSMakeRect(132,top-356,130,35),@"Start orbit"}
+    }};
+}
+
+constexpr double trackLeft=82, trackWidth=144;
+double trackY(NSSize size,Action action) {
+    return size.height-(action==Action::eccentricity ? 199 : 281);
+}
+
+void editorControls(const Display& display, NSSize size) {
+    const auto settings = display.preview->elements();
+    const double w=size.width, h=size.height, top=h-136;
+    text(@"ORBIT PREVIEW",w-33,h-55,11,cyan,1,true,1.3,true);
+    text(@"At periapsis",w-33,h-82,17,white,1,false,0,true);
+    for (int j=0;j<4;j++) line(w-190+8*j,h-109,w-186+8*j,h-109,dim,.8,1);
+    text(@"XY reference circle",w-33,h-109,12,dim,1);
+    box(NSMakeRect(28,top-375,252,375),18,0x0d1724,.97,.16);
+    for (auto action : {Action::eccentricity,Action::inclination}) {
+        const double y=trackY(size,action);
+        const bool e=action==Action::eccentricity;
+        const double fraction=e ? settings.hundredths/double(Elements::maxE) :
+                                  settings.degrees/double(Elements::maxI);
+        const Color color=e ? cyan : tint[0];
+        text(e ? @"Eccentricity" : @"Inclination",47,y+35,14,white,0,false,0,true);
+        NSString *value=e ? [NSString stringWithFormat:@"%.2f",settings.eccentricity()] :
+                            [NSString stringWithFormat:@"%d°",settings.degrees];
+        text(value,261,y+35,16,color,1,true,0,true);
+        const double x=trackLeft+fraction*trackWidth;
+        line(trackLeft,y,trackLeft+trackWidth,y,dim,.35,4);
+        line(trackLeft,y,x,y,color,.95,4);
+        dotAt(x,y,display.hovered==action ? 11 : 9,color,.24);
+        dotAt(x,y,6,color,1);
+        text(@"0",trackLeft,y-16,9,dim,.5,true);
+        text(e ? @"0.80" : @"180°",trackLeft+trackWidth,y-16,9,dim,.5,true);
+    }
+    for (auto button : editorButtons(size)) {
+        const bool apply=button.action==Action::apply;
+        const bool hover=button.action==display.hovered;
+        const bool small=button.rect.size.width<30;
+        box(button.rect,8,apply ? (hover?white:cyan) : (hover?0x2a4359:0x172637),1,.10);
+        text(button.name,NSMidX(button.rect),NSMidY(button.rect),small?17:12,apply?sky:white,.5,false,0,true);
+    }
+    text(@"BODY SEPARATION",47,top-233,10,dim,0,true,1,true);
+    text(@"Periapsis",47,top-254,12,white);
+    text(@"Apoapsis",47,top-275,12,white);
+    // On this editor grid each change in e moves an apsis by 1,000 km.
+    auto distance=[](double meters) {
+        return [NSString stringWithFormat:@"%.0f,000 km",meters/1e6];
+    };
+    text(distance(settings.periapsis()),261,top-254,12,cyan,1,true);
+    text(distance(settings.apoapsis()),261,top-275,12,cyan,1,true);
+    text(@"Starting replaces this timeline.",154,top-303,11,dim,.5);
+    text(@"← →  Eccentricity     ↑ ↓  Inclination     /     Drag to rotate",w/2+130,39,12,dim,.5);
+}
+
+// The dashed circle stays in the original plane when the orbit tilts.
+// Direction markers come from successive integrated positions on the guide.
+void referencePlane(const Playback& draft, const View& view) {
+    for (int k=0;k<240;k+=2) {
+        auto point = [&](int j) {
+            double theta=j*std::numbers::pi/120;
+            return view.project((.8*Elements::a)*Vec3{std::cos(theta),std::sin(theta),0});
+        };
+        auto a=point(k),b=point(k+1);
+        if (a.depth>1e5 && b.depth>1e5) line(a.x,a.y,b.x,b.y,dim,.65,1);
+    }
+    const auto& g=draft.guide();
+    for (int body : {0,1}) for (int part : {1,5}) {
+        const auto k=(g.size()-1)*part/8;
+        auto a=view.project(g[k-1][body]), b=view.project(g[k][body]);
+        double dx=b.x-a.x,dy=b.y-a.y,len=std::hypot(dx,dy);
+        if (a.depth<=1e5 || b.depth<=1e5 || len<.01) continue;
+        dx/=len;
+        dy/=len;
+        for (double side : {-1.,1.})
+            line(b.x,b.y,b.x-8*dx+side*4*dy,b.y-8*dy-side*4*dx,tint[body],.98,1.8);
+    }
+}
+
 void controls(const Display& display, NSSize size) {
     const double w = size.width, h = size.height, x = w/2;
     const auto& clock = display.playback;
     text(@"P E R I H E L I O N",34,h-54,12,cyan,0,false,.6,true);
     text(@"Binary orbit",32,h-88,28,white,0,false,0,true);
-    text(@"Idealized system    /    4 : 1 mass ratio",34,h-119,12,dim);
+    text(@"4 : 1 mass ratio   /   a = 100,000 km",34,h-117,12,dim);
+    if (display.preview) {
+        editorControls(display,size);
+        return;
+    }
+    const auto elements=clock.elements();
+    const auto button=editButton(size);
+    box(button,10,display.hovered==Action::edit?0x244054:0x101924,.96,.2);
+    symbol(@"slider.horizontal.3",51,NSMidY(button),17,cyan);
+    text(@"Edit orbit",68,NSMidY(button),13,white,0,false,0,true);
+    text([NSString stringWithFormat:@"e %.2f   i %d°",elements.eccentricity(),elements.degrees],
+         242,NSMidY(button),11,cyan,1,true);
     long t = long(clock.seconds());
     const auto status = clock.current()==Playback::limit ? @"LIMIT" : clock.paused() ? @"PAUSED" : clock.reversing() ? @"REWINDING" : @"SIMULATING";
     const auto accent = clock.paused() ? tint[0] : clock.reversing() ? cyan : 0x67e3ba;
@@ -259,12 +365,12 @@ void controls(const Display& display, NSSize size) {
         NSArray* names = @[@"Orbit the camera",@"Pan",@"Zoom",@"Follow a body",
             @"Center on the system",@"Restore view",@"Play forward / pause",@"Rewind / pause",
             @"Step back / forward",@"Slower / faster",@"Seek through history",
-            @"Save / open snapshot",@"Paths / labels",@"Hide interface",@"Restart orbit"];
+            @"Save / open snapshot",@"Paths / labels",@"Hide interface",@"Restart orbit",@"Edit orbit"];
         NSArray* keys = @[@"Drag  /  arrows",@"Shift-drag  /  right drag",@"Scroll  /  pinch  /  + −",
             @"Click  /  1  2",@"0",@"R",@"Space",@"J",@",  /  .",@"S  /  F",@"Drag timeline",
-            @"⌘ S  /  ⌘ O",@"T  /  L",@"H",@"Return"];
+            @"⌘ S  /  ⌘ O",@"T  /  L",@"H",@"Return",@"E"];
         for (NSUInteger i=0;i<names.count;++i) {
-            const double y=cy+139-i*23;
+            const double y=cy+139-i*22;
             text(names[i],cx-190,y,13,white);
             text(keys[i],cx+190,y,12,dim,1,true);
         }
@@ -273,28 +379,34 @@ void controls(const Display& display, NSSize size) {
 } // namespace
 
 View Display::projection(NSSize size) const {
-    return camera.view(size.width,size.height,playback.positions());
+    if (!preview) return camera.view(size.width,size.height,playback.positions());
+    auto v=previewCamera.view(size.width-280,size.height,preview->positions());
+    v.cx+=280;
+    v.cy=size.height*.5;
+    return v;
 }
 
 void Display::draw(NSSize size) const {
-    auto positions = playback.positions();
-    const auto view = camera.view(size.width,size.height,positions);
+    const auto& run = visible();
+    auto positions = run.positions();
+    const auto view = projection(size);
     CGContextSetLineCap(context(),kCGLineCapRound);
     skyDome(view,size);
-    if (trails) paths(playback,view,size);
+    if (preview) referencePlane(run,view);
+    if (trails || preview) paths(run,view,size);
     auto center = view.project(.8*positions[0]+.2*positions[1]);
-    if (!hidden && labels && center.depth>1e5) {
+    if ((preview || (!hidden && labels)) && center.depth>1e5) {
         line(center.x-5,center.y,center.x+5,center.y,white,.75);
         line(center.x,center.y-5,center.x,center.y+5,white,.75);
     }
     Globe spheres[2] = {globe(view,positions[0],0,size.height),globe(view,positions[1],1,size.height)};
     if (spheres[0].center.depth<spheres[1].center.depth) std::swap(spheres[0],spheres[1]);
     for (auto b : spheres) drawBody(view,b,positions[b.index],size);
-    if (!hidden && labels) {
+    if (preview || (!hidden && labels)) {
         const auto a = spheres[0].center, b = spheres[1].center;
         if (std::hypot(a.x-b.x,a.y-b.y)>spheres[0].size+spheres[1].size+40) {
             for (auto sphere : spheres) {
-                auto speed = norm(playback.simulation().bodies()[sphere.index].velocity);
+                auto speed = norm(run.simulation().bodies()[sphere.index].velocity);
                 bodyName(sphere,size,center,speed);
             }
         }
@@ -304,7 +416,15 @@ void Display::draw(NSSize size) const {
 
 Action Display::pick(NSPoint point, NSSize size) const {
     if (help) return Action::help;
+    if (preview) {
+        for (auto b:editorButtons(size)) if (NSPointInRect(point,b.rect)) return b.action;
+        for (auto slider : {Action::eccentricity,Action::inclination})
+            if (point.x>=trackLeft-11 && point.x<=trackLeft+trackWidth+11 &&
+                std::abs(point.y-trackY(size,slider))<14) return slider;
+        return NSPointInRect(point,NSMakeRect(28,size.height-511,252,375)) ? Action::panel : Action::none;
+    }
     if (!hidden) {
+        if (NSPointInRect(point,editButton(size))) return Action::edit;
         for (auto a : {Action::save,Action::open})
             if (NSPointInRect(point,fileButton(size,a))) return a;
         for (auto b : buttons(size)) if (NSPointInRect(point,b.rect)) {
@@ -338,8 +458,58 @@ void Display::scrub(double x, NSSize size) {
     playback.seek(.5+(x-size.width/2)/(2*rail));
 }
 
+void Display::setPreview(Elements settings) {
+    if (preview && preview->elements()==settings) return;
+    preview.emplace(settings);
+}
+
+void Display::slide(Action slider, double x) {
+    if (!preview) return;
+    const auto fraction=std::clamp((x-trackLeft)/trackWidth,0.,1.);
+    auto settings=preview->elements();
+    if (slider==Action::eccentricity) settings.hundredths=std::lround(Elements::maxE*fraction);
+    if (slider==Action::inclination) settings.degrees=std::lround(Elements::maxI*fraction);
+    setPreview(settings);
+}
+
 void Display::perform(Action action) {
+    if (preview) {
+        auto settings=preview->elements();
+        switch (action) {
+            case Action::cancel:
+            case Action::edit: preview.reset(); return;
+            case Action::apply:
+                playback=std::move(*preview);
+                preview.reset();
+                camera=previewCamera;
+                return;
+            case Action::lessE: --settings.hundredths; break;
+            case Action::moreE: ++settings.hundredths; break;
+            case Action::lessI: --settings.degrees; break;
+            case Action::moreI: ++settings.degrees; break;
+            case Action::circle: settings={}; break;
+            case Action::example: settings={50,30}; break;
+            case Action::fit: previewCamera=Camera{}; previewCamera.distance=3.65e8; return;
+            case Action::zoomIn: previewCamera.zoom(-.17); return;
+            case Action::zoomOut: previewCamera.zoom(.17); return;
+            default: return;
+        }
+        if (settings.valid()) setPreview(settings);
+        return;
+    }
     switch (action) {
+        case Action::edit:
+            hidden=help=false;
+            notice=nil;
+            previewCamera=camera;
+            previewCamera.focus(0);
+            previewCamera.distance=3.65e8;
+            setPreview(playback.elements());
+            break;
+        case Action::cancel: case Action::apply: case Action::eccentricity:
+        case Action::inclination: case Action::lessE: case Action::moreE:
+        case Action::lessI: case Action::moreI: case Action::circle:
+        case Action::example: case Action::panel: break;
         case Action::play: playback.toggle(); break;
         case Action::forward: playback.playForward(); break;
         case Action::start: playback.seek(0); break;
@@ -349,14 +519,17 @@ void Display::perform(Action action) {
         case Action::step: playback.singleStep(); break;
         case Action::slower: playback.changeSpeed(-1); break;
         case Action::faster: playback.changeSpeed(1); break;
-        case Action::reset: playback = Playback{}; break;
+        case Action::reset: playback = Playback(playback.elements()); break;
         case Action::labels: labels = !labels; break;
         case Action::trails: trails = !trails; break;
         case Action::help: hidden = false; help = !help; break;
-        case Action::center: camera.focus(0); break;
+        case Action::center:
+            camera.focus(0);
+            camera.distance *= 1 + .9*playback.elements().eccentricity();
+            break;
         case Action::primary: camera.focus(1); break;
         case Action::secondary: camera.focus(2); break;
-        case Action::fit: camera = Camera{}; break;
+        case Action::fit: camera = Camera{}; perform(Action::center); break;
         case Action::zoomIn: camera.zoom(-.17); break;
         case Action::zoomOut: camera.zoom(.17); break;
         case Action::hide: hidden = !hidden; help = false; break;

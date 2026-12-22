@@ -80,10 +80,62 @@ static void capture(Display& display, NSString* name, int width, int height) {
     if (![data writeToFile:name atomically:YES]) throw std::runtime_error("PNG export failed");
 }
 
-int main(int argc, char**) {
+static void editOrbit() {
+    Display d;
+    const auto size=NSMakeSize(1280,800);
+    auto click=[&](double x,double y) { d.perform(d.pick(NSMakePoint(x,y),size)); };
+    d.playback.advance(std::chrono::seconds(43));
+    d.perform(Action::secondary);
+    d.perform(Action::play);
+    const auto before=Snapshot::encode(d.playback,d.camera);
+    click(135,644);
+    if (!d.preview) throw std::runtime_error("Missed edit button");
+    auto e=d.pick({124,601},size), i=d.pick({124,519},size);
+    if (e!=Action::eccentricity || i!=Action::inclination)
+        throw std::runtime_error("Editor slider hit test");
+    d.slide(e,1000);
+    d.slide(i,1000);
+    click(251,601);
+    click(251,519);
+    if (d.preview->elements()!=Elements{80,180}) throw std::runtime_error("Slider upper bounds");
+    capture(d,@"retrograde.png",800,540);
+    d.slide(e,-100);
+    d.slide(i,-100);
+    click(57,601);
+    click(57,519);
+    if (d.preview->elements()!=Elements{}) throw std::runtime_error("Slider lower bounds");
+    d.slide(e,172);
+    d.slide(i,106);
+    click(251,601);
+    click(57,519);
+    if (d.preview->elements()!=Elements{51,29}) throw std::runtime_error("Slider rounding or nudge");
+    click(85,326);
+    if (d.preview || before!=Snapshot::encode(d.playback,d.camera) || !d.playback.paused())
+        throw std::runtime_error("Cancel changed session");
+    click(130,644);
+    click(205,468);
+    if (d.visible().elements()!=Elements{50,30}) throw std::runtime_error("Example preset");
+    capture(d,@"editor.png",1280,800);
+    click(193,326);
+    if (d.preview || d.playback.current()!=0 || d.playback.latest()!=0 || d.playback.paused() ||
+        d.playback.elements()!=Elements{50,30}) throw std::runtime_error("Start orbit");
+    d.playback.advance(std::chrono::seconds(8));
+    capture(d,@"inclined.png",1280,800);
+    d.perform(Action::reset);
+    if (d.playback.elements()!=Elements{50,30} || d.playback.current()!=0)
+        throw std::runtime_error("Return lost elements");
+    d.perform(Action::edit);
+    click(90,468);
+    click(195,326);
+    if (d.playback.elements()!=Elements{}) throw std::runtime_error("Circle preset");
+    std::cout << "Orbit preview, limits, nudge, presets, cancel, apply and restart passed\n";
+}
+
+int main(int argc, char** argv) {
     @autoreleasepool {
         if (argc>1) {
-            fileTest();
+            if (std::string_view(argv[1])=="edit") editOrbit();
+            else fileTest();
             return 0;
         }
         checkControls();

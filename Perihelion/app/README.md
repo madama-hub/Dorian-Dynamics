@@ -1,8 +1,23 @@
-# Perihelion 0.3 · From orbital mechanics to a Mac window
+# Perihelion 0.4 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
 In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. The orbit starts automatically. The application is self-contained on this Mac.
+
+## Change the orbit
+
+Choose **Edit orbit** in the top left or press `E`. The original simulation waits while the preview shows the new starting state at periapsis. The dashed circle stays in the original XY plane. The colored curves show the numerical prediction and the arrows show forward motion.
+
+| Action in the editor | Control |
+| --- | --- |
+| Change eccentricity by 0.01 between 0 and 0.80 | Top slider, minus / plus, left / right arrows |
+| Change inclination by 1° between 0° and 180° | Lower slider, minus / plus, down / up arrows |
+| Choose a preset | Circle or 0.50 / 30° |
+| Inspect the plane | Drag to rotate, scroll to zoom, R to reset the preview camera |
+| Replace the current history and play from periapsis at 1× | Start orbit or Return |
+| Leave the original time, speed and camera intact | Cancel, Escape or E |
+
+Use ⌘S **before editing** to preserve your current timeline. After starting, ⌘S stores the new orbital settings. Return in the main view restarts the selected orbit. For an experiment, set inclination to 90°, then 180°. See the [inclined ellipse guide](../experiments/01-solar-system/ELLIPSE.md) to predict what should change.
 
 ## Try the timeline
 
@@ -44,7 +59,7 @@ In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.ap
 
 ## 1. Four different times
 
-The C++ solver still advances the two point masses from [`circle.hpp`](../experiments/01-solar-system/circle.hpp) with the same [Velocity Verlet step](../engine/src/binary.cpp) as 0.1. Its inputs are SI values. Camera motion supplies no forces.
+The numbers below describe the default circle. The [ellipse settings](../experiments/01-solar-system/ELLIPSE.md) keep the period fixed and increase the step count for eccentric orbits. The C++ solver advances the two point masses from [`circle.hpp`](../experiments/01-solar-system/circle.hpp) with the same [Velocity Verlet step](../engine/src/binary.cpp) as 0.1. Its inputs are SI values. Camera motion supplies no forces.
 
 | Quantity | Meaning |
 | --- | --- |
@@ -67,7 +82,7 @@ That straight chord is slightly inside the curve. For radius $r=80{,}000$ km the
 
 ## 2. An orbiting camera in three dimensions
 
-The orbit lies in the inertial $xy$ plane. Point-mass gravity cannot create out-of-plane motion from these initial conditions. A viewpoint above or below the plane produces the changing perspective.
+The default orbit lies in the inertial $xy$ plane. Point-mass gravity cannot create out-of-plane motion from these initial conditions. A viewpoint above or below the plane produces the changing perspective.
 
 `Camera::view` in [scene.cpp](scene.cpp) chooses the center of mass, a body or a panned offset as the target $\mathbf t$ in meters. The mass-weighted center is $0.8\mathbf r_1+0.2\mathbf r_2$ for this example. The forward unit vector $\hat{\mathbf f}$ points from the camera to the target. For azimuth $a$ and elevation $e$ in radians,
 
@@ -96,9 +111,11 @@ Dragging changes azimuth and elevation by 0.006 radians per point. Zoom multipli
 
 For each pixel near a projected body, `View::ray` supplies a unit direction $\mathbf d$. Let $\mathbf w$ point from the camera to the center of the sphere. The ray passes the center at perpendicular distance $b=\lVert(\mathbf w\cdot\mathbf d)\mathbf d-\mathbf w\rVert$. A positive forward projection and $b<r$ give a hit. For example, at $b=0.6r$, the half chord length is $\sqrt{r^2-b^2}=0.8r$. The normal at the near intersection controls the shading. Evaluating a fixed three-dimensional noise field at that normal keeps the cloud pattern attached to the body while you move around it.
 
-[`Display::draw`](display.mm) paints the sky, guide lines, center mark, depth-ordered spheres, labels and controls. `Playback::predictOrbit` calculates 801 guide points from an independent simulation copy at the start of each revolution, saving every fifth step. Brighter segments indicate the direction of motion near each body. They are a visual emphasis on the computed curve. The guide shows a forecast. It is drawn behind the spheres. Overlays can simplify depth relationships when the camera is nearly edge-on.
+[`Display::draw`](display.mm) paints the sky, guide lines, center mark, depth-ordered spheres, labels and controls. `Playback::predictOrbit` calculates 801 guide points for circles and 1,025 for ellipses from an independent simulation copy at the start of each nominal period. Brighter segments indicate the direction of motion near each body. They are a visual emphasis on the computed curve. The guide shows a forecast. It is drawn behind the spheres. Overlays can simplify depth relationships when the camera is nearly edge-on.
 
 ## 4. What was verified
+
+- The [0.4 benchmark](../experiments/01-solar-system/ELLIPSE.md) checks an independent Kepler solution. The editor test covers slider bounds, small adjustments, cancel, presets, starting a run and retaining settings on restart. The other replay checks include 0.3 compatibility and a retrograde ellipse.
 
 - [`scene_tests.cpp`](tests/scene_tests.cpp) supplied 24, 60 and 120 Hz callback schedules for 32 seconds. Every run reached step 4,000 with both position and velocity vectors exactly matching the headless C++ run. This checks scheduling independence. It does not measure screen refresh performance.
 - The same tests checked focus at both poles, projection at two depths, translation by trillions of meters, panning, pause, speed changes, the first display midpoint and a single step.

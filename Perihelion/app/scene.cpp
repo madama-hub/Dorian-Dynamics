@@ -1,10 +1,11 @@
 #include "scene.hpp"
-#include "circle.hpp"
 
 #include <numbers>
 
 namespace viewer {
-Playback::Playback() : sim_(circle::initial_state(), circle::period/stepsPerOrbit) {
+Playback::Playback(Elements elements)
+    : elements_(elements), sim_(elements.initialState(),circle::period/elements.stepsPerOrbit()) {
+    if (orbit%stepsPerOrbit()) throw std::logic_error("Step does not fit the integer clock");
     history_.push_back(sim_);
     predictOrbit();
 }
@@ -12,6 +13,8 @@ Playback::Playback() : sim_(circle::initial_state(), circle::period/stepsPerOrbi
 void Playback::predictOrbit() {
     // At the start of each revolution, use a private copy for the guide lines.
     auto forecast = history_.at(now_/orbit);
+    const auto stepsPerOrbit = this->stepsPerOrbit();
+    const int guideStride = stepsPerOrbit==4000 ? 5 : stepsPerOrbit/1024;
     guide_.clear();
     guide_.reserve(stepsPerOrbit/guideStride + 1);
     for (int k = 0; k <= stepsPerOrbit; ++k) {
@@ -24,14 +27,14 @@ void Playback::predictOrbit() {
 
 void Playback::moveTo(Ticks target) {
     const auto index = target/orbit;
-    const auto step = target/tick;
+    const auto step = target/stepTicks();
     // Restore the nearest earlier checkpoint when going backward or jumping
     // over a known interval. All integration, including rewind, runs forward.
     const auto& anchor = history_[std::min<std::size_t>(index,history_.size()-1)];
     if (sim_.steps() > step || sim_.steps() < anchor.steps()) sim_ = anchor;
     while (sim_.steps() < step) {
         sim_.step();
-        if (sim_.steps() == history_.size()*stepsPerOrbit) history_.push_back(sim_);
+        if (sim_.steps() == history_.size()*stepsPerOrbit()) history_.push_back(sim_);
     }
     const bool changedOrbit = index != now_/orbit;
     now_ = target;
@@ -70,6 +73,7 @@ void Playback::rewind() {
 void Playback::singleStep(int direction) {
     paused_ = true;
     reverse_ = false;
+    const auto tick = stepTicks();
     if (direction < 0) moveTo(now_ ? (now_-1)/tick*tick : 0);
     else moveTo(std::min(limit,(now_/tick+1)*tick));
 }
@@ -86,6 +90,7 @@ void Playback::seek(double fraction) {
 Points Playback::positions() const {
     const auto& b = sim_.bodies();
     Points result{b[0].position, b[1].position};
+    const auto tick = stepTicks();
     if (now_%tick == 0) return result;
     auto next = sim_;
     next.step();
