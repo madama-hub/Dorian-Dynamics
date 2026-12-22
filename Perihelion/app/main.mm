@@ -3,6 +3,8 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "display.hpp"
 #include "snapshot_file.hpp"
+#include "ground.hpp"
+#include "mission.hpp"
 #include <numbers>
 
 using namespace viewer;
@@ -29,9 +31,12 @@ using Clock = std::chrono::steady_clock;
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString*)accessibilityRole { return NSAccessibilityGroupRole; }
 - (NSString*)accessibilityLabel {
+    if (display.atlas && display.atlas->mission()) return @"Mission. Return starts or accepts the flight. Space pauses. F and S change speed. Escape cancels.";
+    if (display.atlas && display.atlas->ground) return @"Launch site. Return launches, A toggles automatic control, arrows control throttle and steering, X cuts power, R resets, Escape returns.";
+    if (display.atlas && display.atlas->plan) return @"Maneuver planner. Left and right change delay, up and down change prograde speed. Return executes and Escape cancels.";
     if (display.atlas && display.atlas->draft) return @"Earth orbit preview. Up and down change altitude. Left and right change inclination. Return places the probe, Escape cancels.";
-    if (display.atlas && display.atlas->craftView) return @"Earth orbit. Space pauses or plays. J rewinds. Return jumps to placement. N edits the orbit. M shows Earth and Moon.";
-    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, C for spacecraft, M for Earth and Moon, L to face the Sun, K for edge-on, I for inner, 0 for full, G for vectors. Command S saves and Command O opens a snapshot. P opens the sandbox.";
+    if (display.atlas && display.atlas->craftView) return @"Earth orbit. Space pauses or plays. J rewinds. Return jumps to placement. B plans a maneuver. N edits the orbit. M shows Earth and Moon. V opens the launch site.";
+    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, C for spacecraft, V for launch site, M for Earth and Moon, L to face the Sun, K for edge-on, I for inner, 0 for full, G for vectors. Command S saves and Command O opens a snapshot. P opens the sandbox.";
     if (display.insertion) return @"Add body preview. Up and down select a field. Left and right adjust. Return adds and runs, Escape cancels.";
     return display.preview ? @"Orbit preview. Left and right change eccentricity, up and down change inclination. Return starts a new timeline, Escape cancels." :
                              @"Press B to add a body, E to configure a binary, G for gravity arrows or question mark for controls"; }
@@ -80,7 +85,22 @@ using Clock = std::chrono::steady_clock;
     if (elapsed > std::chrono::seconds(2)) return;
     if (display.atlas) {
         auto& time=display.atlas->time;
-        if (time.paused() || display.atlas->draft) return;
+        if (display.atlas->mission()) {
+            const auto& a=*display.atlas;
+            if (a.ascent ? a.ascent->done() || a.ascent->phase==solar::Ascent::Phase::ready || a.ascent->paused :
+                           a.entry->done() || a.entry->paused) return;
+            missionView::advance(*display.atlas,elapsed);
+            self.needsDisplay=YES;
+            return;
+        }
+        if (display.atlas->ground) {
+            const auto& f=*display.atlas->ground;
+            if (f.paused || f.phase!=solar::Ground::Phase::flying) return;
+            groundView::advance(*display.atlas,elapsed);
+            self.needsDisplay=YES;
+            return;
+        }
+        if (time.paused() || display.atlas->editing()) return;
         // Bound catch-up work after a stall without changing the Verlet step.
         time.advance(std::min(elapsed,std::chrono::nanoseconds(50'000'000)));
     } else {
@@ -112,7 +132,7 @@ using Clock = std::chrono::steady_clock;
 }
 
 - (BOOL)openSnapshot:(NSURL*)url {
-    if (choosingFile || display.preview || (display.atlas && display.atlas->draft)) return NO;
+    if (choosingFile || display.preview || (display.atlas && display.atlas->editing())) return NO;
     choosingFile=YES;
     const BOOL success=[self transferSnapshot:url saving:NO];
     lastUpdate=Clock::now();
@@ -145,7 +165,7 @@ using Clock = std::chrono::steady_clock;
     if (choosingFile) return;
     [self updateClock];
     if (action == Action::save || action == Action::open) {
-        if (display.preview || (display.atlas && display.atlas->draft)) NSBeep();
+        if (display.preview || (display.atlas && display.atlas->editing())) NSBeep();
         else [self chooseSnapshot:action==Action::save];
     }
     else display.perform(action);
@@ -183,7 +203,7 @@ using Clock = std::chrono::steady_clock;
 - (void)rightMouseDown:(NSEvent*)event { [self mouseDown:event]; }
 
 - (void)mouseDragged:(NSEvent*)event {
-    if (display.help) return;
+    if (display.help || (display.atlas && display.atlas->surface())) return;
     const auto p = [self point:event];
     if (isSlider(pressed)) {
         display.slide(pressed,p.x);
@@ -217,18 +237,18 @@ using Clock = std::chrono::steady_clock;
 - (void)rightMouseUp:(NSEvent*)event { [self mouseUp:event]; }
 
 - (void)scrollWheel:(NSEvent*)event {
-    if (display.help) return;
+    if (display.help || (display.atlas && display.atlas->surface())) return;
     const auto dy = event.scrollingDeltaY*(event.hasPreciseScrollingDeltas ? .006 : .10);
     display.activeCamera().zoom(std::clamp(-dy,-.38,.38));
     self.needsDisplay = YES;
 }
 - (void)magnifyWithEvent:(NSEvent*)event {
-    if (display.help) return;
+    if (display.help || (display.atlas && display.atlas->surface())) return;
     display.activeCamera().zoom(-event.magnification*1.35);
     self.needsDisplay = YES;
 }
 - (void)rotateWithEvent:(NSEvent*)event {
-    if (display.help) return;
+    if (display.help || (display.atlas && display.atlas->surface())) return;
     display.activeCamera().roll += event.rotation*.017453292519943;
     self.needsDisplay = YES;
 }
@@ -238,6 +258,47 @@ using Clock = std::chrono::steady_clock;
     if (!key.length) return;
     Action action = Action::none;
     if (display.atlas) {
+        if (display.atlas->surface()) {
+            switch ([key characterAtIndex:0]) {
+                case 'o': action=Action::orbitMission; break;
+                case 27: case 'v': action=Action::exitGround; break;
+                case '\r': action=Action::groundLaunch; break;
+                case NSUpArrowFunctionKey: action=Action::throttleUp; break;
+                case NSDownArrowFunctionKey: action=Action::throttleDown; break;
+                case NSLeftArrowFunctionKey: action=Action::steerLeft; break;
+                case NSRightArrowFunctionKey: action=Action::steerRight; break;
+                case 'a': action=Action::groundAuto; break;
+                case 'x': action=Action::groundCut; break;
+                case 'r': action=Action::reset; break;
+                case ' ': action=Action::play; break;
+                case 's': action=Action::slower; break;
+                case 'f': action=Action::faster; break;
+                default: return;
+            }
+            [self control:action];
+            return;
+        }
+        if (display.atlas->plan) {
+            switch ([key characterAtIndex:0]) {
+                case 27: case 'b': action=Action::cancelBurn; break;
+                case '\r': action=Action::executeBurn; break;
+                case '1': action=Action::burnRaise; break;
+                case '2': action=Action::burnLower; break;
+                case '3': action=Action::burnPlane; break;
+                case 'a': action=Action::roundApogee; break;
+                case 'p': action=Action::roundPerigee; break;
+                case NSLeftArrowFunctionKey: action=Action::burnEarlier; break;
+                case NSRightArrowFunctionKey: action=Action::burnLater; break;
+                case NSUpArrowFunctionKey: action=Action::morePrograde; break;
+                case NSDownArrowFunctionKey: action=Action::lessPrograde; break;
+                case 'r': action=Action::fit; break;
+                case '+': case '=': action=Action::zoomIn; break;
+                case '-': action=Action::zoomOut; break;
+                default: return;
+            }
+            [self control:action];
+            return;
+        }
         if (display.atlas->draft) {
             switch ([key characterAtIndex:0]) {
                 case '\r': action=Action::launchCraft; break;
@@ -254,6 +315,10 @@ using Clock = std::chrono::steady_clock;
         }
         switch ([key characterAtIndex:0]) {
             case 27: case 'p': action=Action::cancel; break;
+            case 'v': action=Action::groundSite; break;
+            case 'o': action=Action::orbitMission; break;
+            case 'd': action=Action::returnMission; break;
+            case 'b': action=display.atlas->craftView ? Action::planBurn : Action::ssb; break;
             case 'c': action=Action::spacecraft; break;
             case 'n': action=Action::planCraft; break;
             case 'i': action=Action::inner; break;
@@ -273,7 +338,6 @@ using Clock = std::chrono::steady_clock;
             case '\r': action=Action::reset; break;
             case 't': action=Action::trails; break;
             case 'g': action=Action::vectors; break;
-            case 'b': action=Action::ssb; break;
             case 'h': action=Action::sun; break;
             case 'r': action=Action::fit; break;
             case '-': action=Action::zoomOut; break;
@@ -384,6 +448,10 @@ using Clock = std::chrono::steady_clock;
     };
     item(@"Switch Solar System / Sandbox",Action::atlas);
     item(@"Earth Orbit Spacecraft",Action::spacecraft);
+    item(@"Plan Maneuver",Action::planBurn);
+    item(@"Launch Site",Action::groundSite);
+    item(@"Launch to Orbit",Action::orbitMission);
+    item(@"Return Capsule",Action::returnMission);
     item(@"Earth and Moon",Action::lunar);
     item(@"Face the Sun from Earth",Action::lookSun);
     item(@"Earth and Moon Edge-On",Action::edgeOn);
@@ -440,6 +508,8 @@ using Clock = std::chrono::steady_clock;
     if (self.launchSnapshot) {
         [self.map openSnapshot:self.launchSnapshot];
         self.launchSnapshot=nil;
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--launch-site"]) {
+        [self.map control:Action::groundSite];
     }
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app { return YES; }

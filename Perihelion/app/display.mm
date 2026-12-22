@@ -1,5 +1,6 @@
 #include "display.hpp"
 #include "spacecraft.hpp"
+#include "maneuver.hpp"
 #include "drawing.hpp"
 #include "spheres.hpp"
 
@@ -714,6 +715,7 @@ void Display::updateInsertion() {
 }
 
 void Display::slide(Action slider, double x) {
+    if (atlas && atlas->plan) return maneuver::slide(*atlas,slider,x);
     if (atlas) return spacecraft::slide(*atlas,slider,x);
     if (!preview) return;
     if (insertion) {
@@ -737,8 +739,8 @@ void Display::slide(Action slider, double x) {
 
 void Display::perform(Action action) {
     if (atlas) {
-        if (atlas->draft && (action==Action::cancel || action==Action::atlas))
-            atlas->perform(Action::abortCraft);
+        if (atlas->editing() && (action==Action::cancel || action==Action::atlas))
+            atlas->perform(atlas->surface() ? Action::exitGround : atlas->plan ? Action::cancelBurn : Action::abortCraft);
         else if (action==Action::atlas || action==Action::cancel) atlas.swap(parkedAtlas);
         else atlas->perform(action);
         return;
@@ -793,7 +795,8 @@ void Display::perform(Action action) {
         return;
     }
     if (action==Action::lunar || action==Action::inner || action==Action::full ||
-        action==Action::lookSun || action==Action::edgeOn || action==Action::spacecraft) {
+        action==Action::lookSun || action==Action::edgeOn || action==Action::spacecraft ||
+        action==Action::planBurn || action==Action::groundSite || action==Action::orbitMission) {
         perform(Action::atlas);
         atlas->perform(action);
         return;

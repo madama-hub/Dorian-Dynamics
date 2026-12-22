@@ -60,7 +60,7 @@ std::string SolarSnapshot::encode() const {
     Writer out;
     const auto count=1+time.latestTicks()/Timeline::ticksPerStep/Timeline::perDay;
     const auto& flight=time.run().flight();
-    if (flight) out.bytes=flightHeader;
+    if (flight) out.bytes=flight->launched?launchHeader:flight->burns.empty()?flightHeader:maneuverHeader;
     out.bytes.reserve(1024+count*stateBytes+(flight ? 48*flight->checkpoints.size() : 0));
     out.number(solar::jdTDB);
     out.number(time.run().state().step_seconds());
@@ -95,14 +95,23 @@ std::string SolarSnapshot::encode() const {
             out.vector(sample.position);
             out.vector(sample.velocity);
         }
+        if (flight->launched || !flight->burns.empty()) {
+            out.word(flight->burns.size());
+            for (const auto& burn:flight->burns) {
+                out.word(burn.step);
+                out.vector(burn.deltaV);
+            }
+        }
     }
     out.word(snapshotChecksum(out.bytes));
     return std::move(out.bytes);
 }
 
 SolarSnapshot SolarSnapshot::decode(std::string_view data) {
-    const bool hasFlight=data.starts_with(flightHeader);
-    const auto prefix=hasFlight ? flightHeader : header;
+    const bool launch=data.starts_with(launchHeader);
+    const bool impulses=launch || data.starts_with(maneuverHeader);
+    const bool hasFlight=impulses || data.starts_with(flightHeader);
+    const auto prefix=launch ? launchHeader : impulses ? maneuverHeader : hasFlight ? flightHeader : header;
     check(data.starts_with(prefix) && data.size()>=prefix.size()+8 && data.size()<=Snapshot::maxBytes);
     const auto payload=data.substr(0,data.size()-8);
     check(Reader{data.substr(payload.size())}.word()==snapshotChecksum(payload));
@@ -154,15 +163,22 @@ SolarSnapshot SolarSnapshot::decode(std::string_view data) {
         check(!saved.craftView || (!saved.lunar && !saved.inner && id==399));
         check(in.number()==solar::earthRadius && in.word()==solar::flightSubsteps);
         auto& f=flight.emplace();
+        f.launched=launch;
         f.insertion=in.word();
         const auto altitude=in.word(), tilt=in.word();
         check(f.insertion<=latest/Timeline::ticksPerStep && altitude<=36000 && tilt<=1800);
         f.orbit={int(altitude),int(tilt)};
         expectedCraft={in.vector(),in.vector()};
         const auto steps=count-f.insertion/Timeline::perDay;
-        check(in.bytes.size()==steps*6*sizeof(Word));
+        check(in.bytes.size()>=steps*6*sizeof(Word));
         f.checkpoints.reserve(steps);
         for (Word i=0;i<steps;++i) f.checkpoints.push_back({in.vector(),in.vector()});
+        if (impulses) {
+            const auto count=in.word();
+            check((launch || count) && count<=solar::maxBurns && in.bytes.size()==count*4*sizeof(Word));
+            f.burns.reserve(count);
+            for (Word i=0;i<count;++i) f.burns.push_back({in.word(),in.vector()});
+        }
     }
     check(in.bytes.empty());
     saved.time=Timeline::restore(now,latest,rate,std::move(history),std::move(flight));

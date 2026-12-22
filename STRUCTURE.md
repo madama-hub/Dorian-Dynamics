@@ -4,7 +4,7 @@
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.10 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.15 belong to episode 01.
 
 ```text
 Dorian Dynamics/
@@ -71,6 +71,13 @@ The installed `Perihelion.app` is a macOS application bundle. Finder presents it
 
 A `.hpp` header tells other files what types and operations exist. A `.cpp` file supplies compiled C++ code. The `include/perihelion/` path lets clients include `perihelion/binary.hpp` by a stable name. CMake compiles the engine as one library and links that library into both programs. Changing gravity in one place affects both.
 
+### From the pad to orbit and back
+
+- [`ground.cpp`](Perihelion/simulation/ground.cpp) advances the small hop vehicle and defines the terrain. [`ground.mm`](Perihelion/app/ground.mm) draws the site and handles flight controls.
+- [`ascent.cpp`](Perihelion/simulation/ascent.cpp) integrates the two stages. [`entry.cpp`](Perihelion/simulation/entry.cpp) computes the deorbit burn and simulates descent. [`mission.mm`](Perihelion/app/mission.mm) draws both and passes accepted results to the solar session.
+- [`flight.cpp`](Perihelion/simulation/flight.cpp) computes burn vectors, trials and circularization. [`maneuver.mm`](Perihelion/app/maneuver.mm) lets you edit those inputs and inspect the prediction. [`solar.cpp`](Perihelion/simulation/solar.cpp) replays the ordered velocity changes.
+- The [flight exercise](Perihelion/experiments/01-solar-system/FLIGHT.md) follows all four models and their assumptions.
+
 ### One spacecraft uses three layers
 
 1. [`engine/src/tracer.cpp`](Perihelion/engine/src/tracer.cpp) can advance a test particle relative to any primary. Give it SI vectors and the massive bodies at the start of a step. It has no Earth preset, buttons or file paths.
@@ -99,7 +106,7 @@ To trace a result independently, start with [the derivation](Perihelion/experime
 
 - [`main.mm`](Perihelion/app/main.mm) is the desktop entry point. It opens the window, installs the menu and routes timer ticks, keys, drags and gestures. `.mm` means Objective-C++. The same file can call Apple's AppKit methods and C++ objects directly.
 - [`scene.hpp`](Perihelion/app/scene.hpp) and [`scene.cpp`](Perihelion/app/scene.cpp) contain `Insertion`, `Playback`, `Camera` and `View`. Playback decides how many fixed steps are due. Camera stores where you are looking. View projects world positions into screen coordinates for this frame. These classes are plain C++ and can be tested without opening a Mac window.
-- [`solar_snapshot.hpp`](Perihelion/app/solar_snapshot.hpp) and [`solar_snapshot.cpp`](Perihelion/app/solar_snapshot.cpp) save the map and solar clock as format 4, or format 5 when a flight is present. [`Timeline::restore`](Perihelion/simulation/solar.cpp) validates the daily history and replays the current partial day. [`Info.plist.in`](Perihelion/app/Info.plist.in) declares the Finder file type.
+- [`solar_snapshot.hpp`](Perihelion/app/solar_snapshot.hpp) and [`solar_snapshot.cpp`](Perihelion/app/solar_snapshot.cpp) save the map and solar clock as format 4, format 5 for simple probe flights, format 6 with impulses and format 7 for launch handoffs. [`Timeline::restore`](Perihelion/simulation/solar.cpp) validates the daily history and replays the current partial day. [`Info.plist.in`](Perihelion/app/Info.plist.in) declares the Finder file type.
 - [`snapshot.hpp`](Perihelion/app/snapshot.hpp) and [`snapshot.cpp`](Perihelion/app/snapshot.cpp) store and validate sandbox snapshots as versioned text. [`snapshot_file.mm`](Perihelion/app/snapshot_file.mm) handles atomic writes and file loading with macOS Foundation. The file picker stays in `main.mm`.
 - [`display.hpp`](Perihelion/app/display.hpp) and [`display.mm`](Perihelion/app/display.mm) define the on-screen controls, convert clicks into actions and draw the map. The same button rectangles drive drawing and hit detection.
 - [`spheres.hpp`](Perihelion/app/spheres.hpp) and [`spheres.cpp`](Perihelion/app/spheres.cpp) produce the enlarged shaded spheres. Their colors and visual radii have no influence on mass or gravity. `icon.svg` is the icon artwork. `Perihelion.icns` contains the Mac icon sizes packaged by CMake.

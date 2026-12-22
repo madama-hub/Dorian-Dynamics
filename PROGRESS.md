@@ -1,36 +1,32 @@
 # Where we left off
 
-**Active** · Perihelion 0.10 · Experiment 01 · 22 December 2026
+**Active** · Perihelion 0.15 · Experiment 01 · Local Mac build
 
-**On this Mac** · Open `Perihelion/Perihelion.app`. **C** opens the Earth orbit preview or tracks the existing probe. Pick **1 / 2 / 3** for Low, Polar or High. Adjust altitude and inclination and press **Return** to fly. In flight, **Return** pauses at placement. **N** previews a replacement. Confirming replaces the flight and clears later history. **⌘S / ⌘O** save and reopen paused. **J** rewinds, **Space** plays, **F / S** change speed. **M** returns to the Earth–Moon view. **P** switches to the independent sandbox.
+**On this Mac** · Open `Perihelion/Perihelion.app`. **V** opens the landing range. **O** opens orbital launch. Press **Return** to fly and again at orbit to accept the actual state. **B** in spacecraft view opens the maneuver planner. **Return** executes, **Space** plays, **J** rewinds. **B** then **A / P** plans circularization at apogee or perigee. **D** opens capsule return. **Escape** exits a provisional exercise without changing the prior solar timeline. Accepting a new flight replaces the old one. Finishing a return removes the flight.
 
-[Flight walkthrough](Perihelion/experiments/01-solar-system/SPACECRAFT.md) · [Controls](Perihelion/app/README.md) · [Replay](Perihelion/app/TIMELINE.md) · [Structure](STRUCTURE.md) · [Roadmap](Perihelion/DESIGN.md#roadmap) · [Architecture](Perihelion/engine/ARCHITECTURE.md)
+[Flight walkthrough](Perihelion/experiments/01-solar-system/FLIGHT.md) · [Controls](Perihelion/app/README.md) · [Replay](Perihelion/app/TIMELINE.md) · [Structure](STRUCTURE.md) · [Roadmap](Perihelion/DESIGN.md#roadmap)
 
-**Version control** · [0.9](https://github.com/madama-hub/Dorian-Dynamics/commit/c72b4c1ec0f96b8a0dd48dcac3fd72b3d01deaf5) passed 32 tests and was pushed to main and verified under madama-hub with no coauthor trailer. 0.10 is local. Preserve the JPL archives and control data. Keep private notes, snapshots, builds and generated output out of Git.
+**Version control** · [0.10](https://github.com/madama-hub/Dorian-Dynamics/commit/5dd3e3d950fc5b0ed996a2b716f8b8a982ea7f7f) is verified on GitHub main under madama-hub with no coauthor trailer. Milestones 0.11–0.15 are combined in the local working tree. Keep the original discussion private and generated outputs outside Git.
 
-## Repeat on the configured Mac
+## Repeat the short check
 
-Start in Dorian Dynamics. Quit the running copy before installing. For another checkout use the [environment setup](Perihelion/experiments/01-solar-system/README.md#run-on-this-mac).
+From Dorian Dynamics with the [existing environment](Perihelion/experiments/01-solar-system/README.md#run-on-this-mac), run
 
 ```sh
 source Perihelion/.venv/bin/activate
 cmake -S Perihelion -B Perihelion/build -DCMAKE_BUILD_TYPE=Release
-cmake --build Perihelion/build --parallel
-ctest --test-dir Perihelion/build --output-on-failure -j3
-ctest --test-dir Perihelion/build -R spacecraft -V
-Perihelion/build/render_tests craft-benchmark
-cmake --install Perihelion/build --prefix "$PWD/Perihelion"
-codesign --verify --strict --verbose=2 Perihelion/Perihelion.app
-open -n -a "$PWD/Perihelion/Perihelion.app" "$PWD/Perihelion/build/First-orbit.perihelion"
+cmake --build Perihelion/build --parallel --target PerihelionApp render_tests
+ctest --test-dir Perihelion/build -R '^flight_controls$' -V
+open -n Perihelion/Perihelion.app --args --launch-site
 ```
 
 ## Evidence and limits
 
-- All 35 tests passed in both Release builds (`build` and `build/check-10`). All 37 test images and seven snapshot files matched byte for byte. The format 4 control matched 0.9 exactly. The installed 0.10.0 executable matched the build and passed signature verification.
-- The installed app opened the sample flight paused at step 6,177. The live editor changed the polar preset to 810 km and 91°. Cancel restored the 400 km, 51.6° flight. Return reached insertion at 6,144, J reached Pending at 6,142 and Latest recovered 6,177. The format 5 test matched uninterrupted flight through step 93,261. Adding the probe preserved all massive states and cached accelerations exactly.
-- The ten-body world retains the [0.8 inputs and limits](Perihelion/experiments/01-solar-system/LUNAR.md) with 28.125 s velocity Verlet steps. One Earth-relative test particle takes four RK4 substeps per world step. The isolated 400 km orbit closed within 3.88 mm at 800 steps per period. From JD 2451545.0 TDB, the maximum difference from a simultaneous DOP853 solution at 25 hourly samples was 0.10408 m. This checks one simulated day. No tracking data, drag, oblateness, thrust or spin model.
-- At 1920 × 1080 the 240-frame offscreen test with a fixed camera gave a 3.44 ms 95th percentile and a 38.76 ms maximum. Camera motion and lighting changes require fresh shading. Sustained live window performance remains unmeasured.
+- 0.11 adds the impulsive maneuver editor with full gravity prediction and in-memory replay. 0.12 adds the powered hop, 0.13 staged ascent, 0.14 capsule return, and 0.15 circularization at the next apsis. The installed 0.15.0 Release bundle passed `codesign --verify --strict`. The previous window was preserved with its bundle at `Perihelion/build/Previous-0.10.app`.
+- Only the focused integrated check ran. Guided hop peak changed from 144.245 m to 120.425 m after earlier braking. Landing was at 90 m with vertical speed −0.784 m/s. Staged launch reached 284.271 km at 7,734.87 m/s. After a delayed +100 m/s burn, a 98.7074 m/s correction 2,812.5 s later circularized at 640.3 km. The return reached 7.156 m/s at contact, peak load 8.24 g.
+- The [0.10 orbital model](Perihelion/experiments/01-solar-system/SPACECRAFT.md) continues to use the ten-body clock. Local vehicles use idealized nonrotating Earth models and unvalidated drag parameters. Orbital impulses have no fuel budget. No atmospheric heating, attitude dynamics, terrain targeting on capsule return, independent numerical validation of the new phases or full regression run.
+- In-memory rewind across ignition passed. Snapshot checks are deliberately deferred. No file snapshots of the range, ascent or descent. Formats 6 and 7 cover orbital impulses and the accepted ascent state.
 
 ## Next useful step
 
-Try one idealized prograde velocity change. Predict the new apogee with orbital energy, compare it with the propagated state and verify replay across the burn before adding propulsion hardware.
+Run the requested snapshot session with a saved ascent handoff, two impulses, a rewound playhead, a same-step and day-boundary burn, and a branch. Reopen after quitting. Compare the restored and uninterrupted flights, then check compatibility with older files.

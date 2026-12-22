@@ -1,8 +1,21 @@
-# Perihelion 0.10 · From orbital mechanics to a Mac window
+# Perihelion 0.15 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
 In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. The orbit starts automatically. The application is self-contained on this Mac.
+
+## Launch, maneuver and return
+
+| Where | Try this |
+| --- | --- |
+| Solar System | **V** opens Sage Flats, **O** opens orbital launch, **C** opens spacecraft placement or tracking. |
+| Sage Flats | **Return** launches. **A** toggles guidance. **↑ ↓** change throttle, **← →** tilt, **X** cuts power and **R** resets. |
+| Orbital launch | **Return** launches, **Space** pauses, **S / F** change speed. At orbit **Return** transfers the achieved state to the solar map and replaces any earlier flight. |
+| Spacecraft | **B** opens the maneuver planner. **D** opens return. **N** replaces the orbit. |
+| Planner | **1 / 2 / 3** raise, lower or tilt. **← →** move ignition. **↑ ↓** change transverse speed. **A / P** plan circularization at apogee or perigee. **Return** commits and pauses. |
+| Return | **Return** starts deorbit. At touchdown **Return** retires the spacecraft. **Esc** restores the pre-return orbit. |
+
+[The flight lesson](../experiments/01-solar-system/FLIGHT.md) explains the two burns and the simplified vehicle models. Save on the orbital map before a new mission or a change to earlier history. File controls are unavailable in the editors and local surface exercises.
 
 ## Fly the first spacecraft
 

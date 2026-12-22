@@ -1,6 +1,12 @@
-# Rewinding a simulation · Perihelion 0.3 through 0.10
+# Rewinding a simulation · Perihelion 0.3 through 0.15
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+## Maneuver and launch records in 0.11 through 0.15
+
+[The solar codec](solar_snapshot.cpp) retains formats 4 and 5 for unchanged runs. Format 6 appends ordered impulses. Each record contains the absolute world step and the resolved velocity change in the ICRF axes. Format 7 starts from the actual ascent checkpoint and can also contain impulses. A checkpoint records the state before any burn at its step. The current state includes all impulses at that step, in execution order. Reopening and rewinding these new file formats still need snapshot tests.
+
+The [planner](maneuver.mm) operates on temporary states. Execute advances to the chosen whole step, applies the change, discards later history from the planning point and pauses. The range, launch and capsule descent are provisional local simulations. There is no save or seek inside them. Accepting ascent transfers the achieved state onto the orbital clock. Finishing return clears the current flight. Use Escape to leave the underlying solar run unchanged.
 
 ## Spacecraft snapshots in 0.10
 

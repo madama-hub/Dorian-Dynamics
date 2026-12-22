@@ -31,11 +31,15 @@ std::vector<Button> buttons(const Atlas& a, NSSize size) {
             {Action::launchCraft,NSMakeRect(w-222,40,194,42),a.time.run().flight()?@"Replace orbit    ↵":@"Place in orbit    ↵"}
         };
     }
-    return {
-        {Action::planCraft,NSMakeRect(28,71,235,38),@"Edit orbit     N"},
+    const bool ready=a.time.run().inFlight() && !a.time.run().flight()->landed();
+    std::vector<Button> items{
+        {Action::planCraft,NSMakeRect(28,71,102,38),@"New orbit   N"},
+        {ready?Action::planBurn:Action::insertionTime,NSMakeRect(138,71,125,38),ready?@"Maneuver   B":@"Go to start"},
         {Action::insertionTime,NSMakeRect(w-278,152,119,30),@"To insertion"},
         {Action::removeCraft,NSMakeRect(w-151,152,123,30),@"Remove probe"}
     };
+    if (ready) items.push_back({Action::returnMission,NSMakeRect(289,152,147,30),@"Return to Earth   D"});
+    return items;
 }
 
 void controls(const Atlas& a, NSSize size, Action hovered) {
@@ -55,7 +59,7 @@ void controls(const Atlas& a, NSSize size, Action hovered) {
         const bool selected=(action==Action::lowOrbit && orbit.altitudeKm==400 && orbit.inclinationTenths==516) ||
             (action==Action::polarOrbit && orbit.altitudeKm==800 && orbit.inclinationTenths==900) ||
             (action==Action::highOrbit && orbit.altitudeKm==35786 && orbit.inclinationTenths==0);
-        const bool main=action==Action::launchCraft;
+        const bool main=action==Action::launchCraft || action==Action::planBurn;
         box(rect,8,main?mint:selected?0x175045:hovered==action?0x28445d:0x142232,1,.15);
         text(title,x,y,main?14:12,main?sky:selected?mint:action==Action::removeCraft?amber:white,.5,false,0,true);
     }
@@ -106,7 +110,7 @@ void readout(const Atlas& a, NSSize size, const perihelion::Tracer& state, bool 
     const double height=std::min(324.,h-244);
     box(NSMakeRect(28,h-112-height,235,height),16,panel,.98,.15);
     dotAt(48,h-136,4,mint,1);
-    text(@"Probe 01",61,h-136,16,white,0,false,0,true);
+    text(flight.launched?@"Payload":@"Probe 01",61,h-136,16,white,0,false,0,true);
     text(!flying?@"PENDING":stopped?@"SURFACE":@"COAST",246,h-136,10,flying&&!stopped?mint:amber,1,true,1,true);
     line(44,h-158,247,h-158,dim,.19);
     text(flying?@"ALTITUDE":@"PLANNED ALTITUDE",45,h-181,10,dim,0,true,.8,true);
@@ -120,10 +124,21 @@ void readout(const Atlas& a, NSSize size, const perihelion::Tracer& state, bool 
     row(313,@"Period",minutes?[NSString stringWithFormat:@"%.2f min",minutes]:@"Unbound");
     line(44,h-337,247,h-337,dim,.19);
     row(359,flying?@"Flight time":@"Until insertion",[NSString stringWithFormat:@"%.1f min",std::abs(elapsed)/60]);
-    if (height>292) text(flying?@"Earth-relative  ·  10 sources":@"Rewound before placement",45,h-391,11,dim);
+    if (height>292) {
+        double total=0;
+        int count=0;
+        for (const auto& event:flight.burns) {
+            if (event.step>a.time.run().state().steps()) break;
+            total+=norm(event.deltaV);
+            ++count;
+        }
+        NSString* summary=count?[NSString stringWithFormat:@"%d burn%@  ·  Δv %.1f m/s",count,count==1?@"":@"s",total]:
+            !flying?@"Rewound before placement":flight.launched?@"Launch vehicle payload":@"Earth-relative  ·  10 sources";
+        text(summary,45,h-391,11,count?amber:dim);
+    }
     if (h>594) text(@"Drag to rotate   ·   Scroll to zoom",30,h-461,11,dim);
     if (h>620) text(@"T  Orbit guide    ·    R  Fit view",30,h-482,11,dim);
-    if (h>652) text(@"Gravity only   ·   No drag or thrust",30,h-508,11,mint);
+    if (h>652) text(@"B  Plan burn   ·   D  Return capsule",30,h-508,11,mint);
 }
 
 // Project an illustrative satellite glyph. Its long axis follows screen velocity.
@@ -199,7 +214,7 @@ void map(const Atlas& a, const View& view, NSSize size, const perihelion::Tracer
     const auto& b=a.bodies();
     const double r=solar::earthRadius;
     const auto origin=view.project({});
-    background(view,size,unit(b[0].position-b[solar::earthIndex].position));
+    drawEarth(a,view,size);
     auto g=context();
     CGContextSaveGState(g);
     CGContextSetLineCap(g,kCGLineCapRound);
@@ -260,7 +275,8 @@ void map(const Atlas& a, const View& view, NSSize size, const perihelion::Tracer
         line(p.x+sign*15,p.y+.5*dy,p.x+sign*34,y,mint,.92);
         line(p.x+sign*34,y,x,y,mint,.92);
         box(NSMakeRect(x-55,y-12,110,24),6,0x0a201f,.97,.45);
-        text(far?@"Probe 01  ·  far":@"Probe 01",x,y,12,mint,.5,false,0,true);
+        const bool payload=flying && a.time.run().flight()->launched;
+        text(payload?(far?@"Payload  ·  far":@"Payload"):(far?@"Probe 01  ·  far":@"Probe 01"),x,y,12,mint,.5,false,0,true);
     }
     if (showEarth) {
         box(NSMakeRect(origin.x-30,origin.y-12,60,24),7,sky,.65);
@@ -270,9 +286,21 @@ void map(const Atlas& a, const View& view, NSSize size, const perihelion::Tracer
 }
 } // namespace
 
+void drawEarth(const Atlas& a, const View& view, NSSize size) {
+    const auto& b=a.bodies();
+    background(view,size,unit(b[0].position-b[solar::earthIndex].position));
+}
+
 void fit(Atlas& a) {
     a.camera=Camera{};
     a.camera.distance=4.8*a.settings().radius();
+    if (!a.draft && a.time.run().inFlight()) {
+        const auto& state=a.time.run().flight()->state;
+        const lunarView::Ellipse ellipse(state.position,state.velocity,a.bodies()[solar::earthIndex].mu);
+        const auto radius=norm(state.position);
+        const auto extent=ellipse.bound()?std::min(ellipse.p/(1-norm(ellipse.e)),radius*20):radius;
+        a.camera.distance=std::clamp(4.8*extent,2e7,Camera::maxDistance);
+    }
     a.camera.azimuth=.93;
     a.camera.elevation=.28;
     a.camera.roll=.09;
@@ -346,7 +374,7 @@ Action pick(const Atlas& a, NSPoint p, NSSize size) {
 
 void draw(const Atlas& a, const View& view, NSSize size, Action hovered) {
     const bool flying=!a.draft && a.time.run().inFlight();
-    const auto state=flying?a.time.displayCraft():a.settings().insert();
+    const auto state=flying?a.time.displayCraft():a.draft?a.settings().insert():a.time.run().flight()->checkpoints.front();
     map(a,view,size,state,flying);
     readout(a,size,state,flying);
     controls(a,size,hovered);

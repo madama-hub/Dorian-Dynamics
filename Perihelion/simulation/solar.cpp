@@ -17,6 +17,7 @@ void Run::advanceTo(std::uint64_t step) {
         if (flight_) {
             const auto startDay=flight_->insertion/perDay_;
             flight_->state=flight_->checkpoints.at(index>startDay ? index-startDay : 0);
+            if (inFlight()) flight_->applyBurns(anchor);
         }
     }
     while (current_.steps() < step) {
@@ -27,6 +28,8 @@ void Run::advanceTo(std::uint64_t step) {
         if (inFlight() && current_.steps()%perDay_==0 &&
             current_.steps()/perDay_-flight_->insertion/perDay_==flight_->checkpoints.size())
             flight_->checkpoints.push_back(flight_->state);
+        // Arrival samples are always saved before impulses at this instant.
+        if (inFlight()) flight_->applyBurns(current_.steps());
         if (current_.steps() == daily_.size()*perDay_)
             daily_.push_back(current_.bodies());
     }
@@ -99,6 +102,39 @@ void Timeline::removeFlight() {
     speed_=std::max(speed_,solarMinimum);
 }
 
+bool Timeline::insertLaunch(perihelion::Tracer state, Ticks steps) {
+    const auto at=run_.current_.steps();
+    const auto altitude=(norm(state.position)-earthRadius)/1000;
+    if (!(altitude>=100 && altitude<=36000 && norm(state.velocity)<12000) ||
+        steps>limit/ticksPerStep-at) return false;
+    // The local launch uses a fixed equatorial pad. Preserve its actual
+    // Cartesian state. The rounded altitude only seeds the next orbit editor.
+    const Orbit settings{std::max(200,int(std::lround(altitude))),0};
+    run_.flight_.reset();
+    run_.daily_.resize(1+at/perDay);
+    run_.advanceTo(at+steps);
+    run_.flight_=Flight{settings,at+steps,{state},state,{},true};
+    now_=latest_=(at+steps)*ticksPerStep;
+    speed_=1;
+    reverse_=false;
+    paused_=true;
+    return true;
+}
+
+bool Timeline::finishReturn(double elapsedSeconds) {
+    if (!run_.inFlight() || !(elapsedSeconds>0 && elapsedSeconds<=day)) return false;
+    const auto at=run_.current_.steps();
+    const auto duration=Ticks(std::ceil(elapsedSeconds/run_.current_.step_seconds()));
+    if (at+duration>limit/ticksPerStep) return false;
+    removeFlight();
+    run_.daily_.resize(1+at/perDay);
+    latest_=(at+duration)*ticksPerStep;
+    moveTo(latest_);
+    paused_=true;
+    reverse_=false;
+    return true;
+}
+
 void Timeline::seekInsertion() {
     if (!run_.flight_) return;
     paused_=true;
@@ -139,12 +175,28 @@ Timeline Timeline::restore(Ticks now, Ticks latest, double rate,
         const auto start=flight->insertion;
         if (start>latest/ticksPerStep ||
             flight->checkpoints.size()!=daily.size()-start/perDay ||
-            flight->checkpoints.front()!=flight->orbit.insert())
+            !flight->orbit.valid() || (!flight->launched && flight->checkpoints.front()!=flight->orbit.insert()))
             throw std::invalid_argument("Invalid spacecraft insertion or history");
+        if (flight->launched) {
+            const auto& startState=flight->checkpoints.front();
+            const double r=norm(startState.position);
+            if (!(r>=earthRadius+100000 && r<=earthRadius+36e6 && norm(startState.velocity)<12000))
+                throw std::invalid_argument("Invalid ascent handoff");
+        }
         for (auto sample:flight->checkpoints)
             if (!(norm(sample.position)>1e6 && norm(sample.position)<1e16 && norm(sample.velocity)<1e6))
                 throw std::invalid_argument("Invalid spacecraft checkpoint");
+        if (flight->burns.size()>maxBurns) throw std::invalid_argument("Too many spacecraft impulses");
+        auto previous=start;
+        for (const auto& burn:flight->burns) {
+            const auto dv=norm(burn.deltaV);
+            if (burn.step<previous || burn.step>latest/ticksPerStep ||
+                !(dv>0 && dv<=3000*std::sqrt(3.)+1e-8))
+                throw std::invalid_argument("Invalid spacecraft impulse or execution order");
+            previous=burn.step;
+        }
         flight->state=flight->checkpoints.front();
+        if (start==0) flight->applyBurns(0);
     } else if (rate<rates[solarMinimum]) {
         throw std::invalid_argument("Invalid solar playback rate");
     }

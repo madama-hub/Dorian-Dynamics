@@ -3,6 +3,9 @@
 #import <AppKit/AppKit.h>
 #include "scene.hpp"
 #include "solar_snapshot.hpp"
+#include "../simulation/ground.hpp"
+#include "ascent.hpp"
+#include "entry.hpp"
 #include <optional>
 
 namespace viewer {
@@ -13,7 +16,12 @@ enum class Action {
     add, vectors, mass, radius, angle, speed, tilt, previousField, nextField, decrease, increase,
     atlas, inner, full, ssb, sun, lunar, moon, earthOrigin, lookSun, edgeOn,
     spacecraft, planCraft, launchCraft, abortCraft, removeCraft, insertionTime,
-    altitude, orbitTilt, lowerOrbit, raiseOrbit, lowerTilt, raiseTilt, lowOrbit, polarOrbit, highOrbit
+    altitude, orbitTilt, lowerOrbit, raiseOrbit, lowerTilt, raiseTilt, lowOrbit, polarOrbit, highOrbit,
+    planBurn, executeBurn, cancelBurn, burnDelay, burnPrograde, burnRadial, burnNormal,
+    burnEarlier, burnLater, lessPrograde, morePrograde, lessRadial, moreRadial, lessNormal, moreNormal,
+    burnRaise, burnLower, burnPlane,
+    groundSite, exitGround, groundLaunch, throttleUp, throttleDown, steerLeft, steerRight, groundAuto, groundCut,
+    orbitMission, returnMission, roundApogee, roundPerigee
 };
 
 constexpr Action follow(int number) {
@@ -21,12 +29,21 @@ constexpr Action follow(int number) {
 }
 constexpr bool isSlider(Action action) {
     return action==Action::altitude || action==Action::orbitTilt || action==Action::eccentricity || action==Action::inclination ||
-           (action>=Action::mass && action<=Action::tilt);
+           (action>=Action::mass && action<=Action::tilt) || (action>=Action::burnDelay && action<=Action::burnNormal);
 }
 NSString* bodyTitle(int index);
 
 struct Atlas : SolarSnapshot {
     std::optional<solar::Orbit> draft;
+    std::optional<solar::Maneuver> plan;
+    solar::Prediction prediction;
+    bool apsisUnavailable=false;
+    std::optional<solar::Ground> ground;
+    std::optional<solar::Ascent> ascent;
+    std::optional<solar::EntryFlight> entry;
+    bool mission() const { return ascent || entry; }
+    bool surface() const { return mission() || ground; }
+    bool editing() const { return draft || plan || surface(); }
     Camera previousCamera;
     bool local() const { return draft.has_value() || craftView; }
     solar::Orbit settings() const { return draft ? *draft : time.run().flight()->orbit; }

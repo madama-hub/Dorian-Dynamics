@@ -577,7 +577,7 @@ static void spacecraftMap() {
     if (a.craftView || !a.lunar || !a.time.run().inFlight()) throw std::runtime_error("Moon during flight");
     click(133,138);
     const auto tracked=a.encode();
-    click(140,90);
+    click(80,90);
     if (!a.draft) throw std::runtime_error("Edit flight");
     d.perform(Action::cancel);
     if (a.encode()!=tracked) throw std::runtime_error("Cancel replaced flight");
@@ -598,6 +598,64 @@ static void spacecraftMap() {
     std::cout << "Orbit preview, placement, flight controls and Mac file replay passed\n";
 }
 
+// One connected flight. Keep disk snapshot verification separate.
+static void flightControls() {
+    using namespace std::chrono;
+    Display d;
+    d.perform(Action::atlas);
+    auto& a=*d.atlas;
+    auto click=[&](double x,double y) { d.perform(d.pick({x,y},{1280,800})); };
+    click(198,45);
+    if (!a.ground) throw std::runtime_error("Missing launch site");
+    capture(d,@"range.png",1280,800);
+    d.perform(Action::groundLaunch);
+    a.ground->advance(seconds(60));
+    if (!a.ground->success()) throw std::runtime_error("Guided hop missed the pad");
+    std::cout << "Hop " << a.ground->peak << " m, x " << a.ground->x << " m, vertical "
+              << a.ground->vy << " m/s, duration " << a.ground->seconds() << " s\n";
+    click(1020,753);
+    if (!a.ascent) throw std::runtime_error("Missing orbit option");
+    capture(d,@"ascent.png",1280,800);
+    d.perform(Action::groundLaunch);
+    a.ascent->advance(seconds(300));
+    if (!a.ascent->success()) throw std::runtime_error("Orbital ascent");
+    const auto handoff=a.ascent->state;
+    std::cout << "Insertion " << a.ascent->altitude()/1000 << " km, " << a.ascent->speed()
+              << " m/s after " << a.ascent->seconds() << " s\n";
+    d.perform(Action::groundLaunch);
+    if (!a.craftView || a.time.displayCraft()!=handoff) throw std::runtime_error("Launch handoff");
+    click(198,90);
+    if (!a.plan) throw std::runtime_error("Missing planner");
+    d.perform(Action::burnLater);
+    const auto expected=a.prediction.after;
+    if (!a.prediction.valid || a.time.displayCraft()!=handoff) throw std::runtime_error("Preview mutation");
+    std::cout << "Projected orbit " << a.prediction.perigeeKm << " to " << a.prediction.apogeeKm << " km\n";
+    capture(d,@"maneuver.png",1280,800);
+    click(1169,48);
+    if (a.plan || a.time.displayCraft()!=expected) throw std::runtime_error("Maneuver execution");
+    d.perform(Action::back);
+    d.perform(Action::step);
+    if (a.time.displayCraft()!=expected) throw std::runtime_error("Replay of burn");
+    d.perform(Action::planBurn);
+    d.perform(Action::roundApogee);
+    if (!a.prediction.valid || a.plan->delaySteps<1 ||
+        std::abs(a.prediction.apogeeKm-a.prediction.perigeeKm)>.001)
+        throw std::runtime_error("Circularization at apogee");
+    std::cout << "Second burn after " << a.plan->delaySteps*28.125 << " s at "
+              << a.prediction.perigeeKm << " km, delta-v " << norm(a.prediction.deltaV) << " m/s\n";
+    d.perform(Action::executeBurn);
+    if (a.time.run().flight()->burns.size()!=2) throw std::runtime_error("Second burn");
+    d.perform(Action::returnMission);
+    if (!a.entry || !a.entry->valid) throw std::runtime_error("Return unavailable");
+    d.perform(Action::groundLaunch);
+    a.entry->advance(seconds(600));
+    if (!a.entry->success()) throw std::runtime_error("Recovery");
+    std::cout << "Recovery " << a.entry->speed() << " m/s after " << a.entry->seconds()
+              << " s, peak load " << a.entry->peakLoad << " g\n";
+    d.perform(Action::groundLaunch);
+    if (a.entry || a.time.run().flight() || !a.lunar) throw std::runtime_error("End of flight");
+}
+
 int main(int argc, char** argv) {
     @autoreleasepool {
         if (argc>1) {
@@ -610,6 +668,7 @@ int main(int argc, char** argv) {
             else if (std::string_view(argv[1])=="geometry") lunarGeometry();
             else if (std::string_view(argv[1])=="solar-files") solarFiles();
             else if (std::string_view(argv[1])=="craft") spacecraftMap();
+            else if (std::string_view(argv[1])=="flight") flightControls();
             else fileTest();
             return 0;
         }

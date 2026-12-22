@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.11 through 0.15 · Launch, maneuver and return
+
+[Follow a two-burn transfer](FLIGHT.md) from Sage Flats or press **C** to choose the starting orbit. The connected flight check reached 284.27 km, circularized near 640.3 km after two burns and returned under a parachute. Snapshot testing and convergence studies for the new phases remain open.
+
 ## Perihelion 0.10 · Place a spacecraft in Earth orbit
 
 Press **C**, choose altitude and inclination and press **Return**. The first probe starts in a locally circular orbit in the same ten-body world. A 400 km orbit has a predicted two-body period of 92.56 minutes. At hourly samples over one day, the largest Earth-relative position difference from an independent DOP853 solution was 0.10408 m. [Read the derivation and repeat the three step sizes](SPACECRAFT.md). Run `ctest --test-dir Perihelion/build -R spacecraft -V` after building.
@@ -108,4 +112,4 @@ The tables cover one idealized circular period. The 0.3 test adds a separate 100
 
 The 0.2 build passed all nine tests. Driving the viewer with simulated 24, 60 and 120 Hz callbacks gave exactly the same positions and velocities as the headless simulation at step 4,000. A fresh 0.2 build also reproduced the seven 0.1 CSVs byte for byte. These comparisons test the separation of playback from physics. They do not measure screen performance.
 
-The mission-free map now supports Earth and Moon, Mars selection and rewind. The next check is sustained performance in a live window during a repeatable camera path. Solar snapshots can include one unpowered spacecraft. Powered flight and mission objectives remain future work. See the [interactive milestones](../../DESIGN.md#roadmap).
+The mission-free map now supports Earth and Moon, Mars selection and rewind. The next check is sustained performance in a live window during a repeatable camera path. Solar snapshots can include one unpowered spacecraft. The latest build also includes powered launch and a local landing challenge. See the [interactive milestones](../../DESIGN.md#roadmap).

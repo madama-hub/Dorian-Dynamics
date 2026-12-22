@@ -24,7 +24,8 @@ void openFile(NSURL* url, Display& display) {
     const std::string_view contents{static_cast<const char*>(bytes.bytes),bytes.length};
     // Decode completely before replacing either world. Loading a sandbox
     // snapshot keeps the current solar timeline parked, as P would.
-    if (contents.starts_with(SolarSnapshot::header) || contents.starts_with(SolarSnapshot::flightHeader)) {
+    if (contents.starts_with(SolarSnapshot::header) || contents.starts_with(SolarSnapshot::flightHeader) ||
+        contents.starts_with(SolarSnapshot::maneuverHeader) || contents.starts_with(SolarSnapshot::launchHeader)) {
         auto loaded=SolarSnapshot::decode(contents);
         display.atlas.emplace(std::move(loaded));
         display.parkedAtlas.reset();

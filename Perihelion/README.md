@@ -1,8 +1,17 @@
 # Perihelion
 
-**0.10 · A first spacecraft in Earth orbit for macOS**
+**0.15 · Launch, orbital maneuvers and recovery for macOS**
 
 Double-click **Perihelion.app** in this folder. The Moon starts moving at two simulated days per second from noon TDB on 1 January 2000. Watch the blue dot in the left panel as the Moon moves across the main view. The dot shows their shared center of mass orbiting the Sun. Perihelion runs offline.
+
+### Fly a mission
+
+- **V** opens the launch site. Try a guided hop with **Return**. Use **A** to toggle guidance, arrows to change throttle and tilt, and **R** to reset.
+- **O** opens a two-stage launch. **Return** starts the ascent. At orbit, **Return** replaces any previous flight with the actual insertion state.
+- In flight, **B** previews an impulse. Choose a delay and velocity change. **Return** executes and pauses. Try **B**, **A** to circularize at apogee or **B**, **P** at perigee. **D** opens the capsule return exercise from a suitable low orbit.
+- **Esc** backs out of an uncommitted exercise. Finishing a return removes the flight. Save before replacing a flight or changing recorded history.
+
+[Follow the complete flight and inspect the physics](experiments/01-solar-system/FLIGHT.md). The launch, hop and atmospheric descent have separate local clocks. Save and rewind are available on the solar timeline. Snapshot compatibility for new maneuvers and launches awaits a dedicated pass.
 
 ### Put a spacecraft in orbit
 
@@ -54,7 +63,7 @@ open Perihelion/Perihelion.app
 
 CMake builds a local app bundle and gives it an ad hoc signature. The install step copies it from `build/` to this folder. It stays local to the project. This version uses Apple's AppKit and Core Graphics for the Mac interface and C++ for the solver, camera and sphere shading.
 
-All 35 tests passed on this Mac. Run `ctest --test-dir Perihelion/build -R spacecraft -V` to repeat the flight checks and create `Perihelion/build/First-orbit.perihelion`. Run `cmake --build Perihelion/build --target solar_report` for the solar comparisons. Run `Perihelion/build/epoch01` to inspect the SI catalogue and `ctest --test-dir Perihelion/build -R 'lunar_|solar_' -V` to repeat the import and map checks. Run `Perihelion/build/nbody_tests` for the triangle and four-body checks, then `Perihelion/build/scene_tests many` for the insertion and replay tests. Run `Perihelion/build/ellipse_tests` for the numerical comparisons and `Perihelion/build/scene_tests elements` for snapshot compatibility and replay. The rendering tests write sample views including `sunward.png`, `behind-earth.png`, `lunar.png`, `insertion.png` and `gravity.png` into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
+The 0.10 build passed its 35 tests. The 0.15 pass ran just the connected flight check with `ctest --test-dir Perihelion/build -R flight_controls -V`. Run `ctest --test-dir Perihelion/build -R spacecraft -V` to repeat the flight checks and create `Perihelion/build/First-orbit.perihelion`. Run `cmake --build Perihelion/build --target solar_report` for the solar comparisons. Run `Perihelion/build/epoch01` to inspect the SI catalogue and `ctest --test-dir Perihelion/build -R 'lunar_|solar_' -V` to repeat the import and map checks. Run `Perihelion/build/nbody_tests` for the triangle and four-body checks, then `Perihelion/build/scene_tests many` for the insertion and replay tests. Run `Perihelion/build/ellipse_tests` for the numerical comparisons and `Perihelion/build/scene_tests elements` for snapshot compatibility and replay. The rendering tests write sample views including `sunward.png`, `behind-earth.png`, `lunar.png`, `insertion.png` and `gravity.png` into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
 
 ```sh
 cmake --build Perihelion/build --target demo01

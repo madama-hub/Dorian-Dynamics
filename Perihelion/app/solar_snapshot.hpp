@@ -17,6 +17,10 @@ struct SolarSnapshot {
         "Perihelion 4 | solar | SSB ICRF SI | JD TDB | velocity Verlet | LE64\n";
     static constexpr std::string_view flightHeader =
         "Perihelion 5 | solar + Earth tracer | SSB ICRF SI | JD TDB | velocity Verlet + RK4 | LE64\n";
+    static constexpr std::string_view maneuverHeader =
+        "Perihelion 6 | solar + Earth tracer + impulses | SSB ICRF SI | JD TDB | velocity Verlet + RK4 | LE64\n";
+    static constexpr std::string_view launchHeader =
+        "Perihelion 7 | solar + ascent state + impulses | SSB ICRF SI | JD TDB | velocity Verlet + RK4 | LE64\n";
     std::string encode() const;
     static SolarSnapshot decode(std::string_view data);
 };
