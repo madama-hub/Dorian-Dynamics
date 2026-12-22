@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Perihelion · How far can the fuel reach?</title>
+<style>
+:root { color-scheme:light; --ink:#142936; --dim:#4d6270; --line:#c5d0cf; --sea:#006b61; --mint:#68e0c3; --amber:#ffbd75 }
+* { box-sizing:border-box }
+body { margin:0; background:#f4f4ee; color:var(--ink); font:16px/1.5 system-ui,sans-serif; font-variant-numeric:tabular-nums }
+main { width:min(1090px,94%); margin:auto; padding:24px 0 42px }
+header,.time,.numbers,.key { display:flex; align-items:center; justify-content:space-between; gap:12px }
+header { border-bottom:1px solid var(--line); padding-bottom:14px }
+.small,.key,.time { font:600 12px/1.4 ui-monospace,monospace; letter-spacing:.075em; text-transform:uppercase }
+header span:last-child,.intro,footer { color:var(--dim) }
+h1 { font-size:clamp(28px,4vw,47px); letter-spacing:-.045em; margin:21px 0 4px; line-height:1.15 }
+p { margin:0 }
+fieldset { display:flex; gap:9px; border:0; padding:0; margin:20px 0 15px }
+legend { position:absolute; width:1px; height:1px; overflow:hidden }
+label.option { position:relative; flex:1; text-align:center; cursor:pointer }
+.option input { position:absolute; opacity:0 }
+.option span { display:block; font-size:15px; font-weight:600; padding:11px 6px; border:1px solid #adbdbb; border-radius:7px }
+.option input:focus-visible+span { outline:3px solid #de8834; outline-offset:3px }
+.option input:checked+span { border-color:var(--sea); color:white; background:var(--sea) }
+.option:hover span { border-color:var(--sea) }
+.layout { display:grid; grid-template-columns:1.4fr 1fr; background:white; border-radius:12px; overflow:hidden; box-shadow:0 2px 6px #152b360e }
+.figure { display:flex; flex-direction:column; justify-content:center; background:#112835; color:#f1fbff; padding:22px }
+.key { color:#bcd3de; flex-wrap:wrap; letter-spacing:.025em; font-weight:500; text-transform:none }
+.key span:before { content:""; display:inline-block; width:22px; border-top:3px solid currentColor; margin:0 7px 3px 0 }
+.key .flow { color:var(--mint) }
+.key .idle { color:var(--amber) }
+.key .idle:before { border-top-style:dashed }
+svg { display:block; width:100%; margin:auto }
+svg text { fill:#edfaff; font:600 15px ui-monospace,monospace; text-anchor:middle }
+svg .muted { fill:#b4cbd7; font:13px system-ui,sans-serif }
+svg .fine { stroke:#96adc1; stroke-width:2; fill:none }
+svg .pipe { fill:none; stroke:#647f8e; stroke-width:4; stroke-linejoin:round }
+svg .active { stroke:var(--mint) }
+svg .blocked { stroke:var(--amber); stroke-dasharray:6 5 }
+svg .tank { fill:#142f40; stroke:#b0c6d1; stroke-width:2 }
+svg .fill { fill:var(--mint) }
+svg .held { fill:var(--amber) }
+.time { align-items:baseline }
+.time output { color:var(--mint); font-size:19px; letter-spacing:0; text-transform:none }
+input[type=range] { width:100%; margin:8px 0 0; accent-color:var(--mint); cursor:pointer }
+.numbers { color:#b4cbd7; font:12px ui-monospace,monospace; padding:0 3px }
+.readout { padding:24px 28px }
+.readout .small { color:var(--sea) }
+#dv { font-size:clamp(39px,4.35vw,58px); font-weight:630; letter-spacing:-.06em; line-height:1.35 }
+.unit { color:var(--dim); font-size:22px; margin-left:5px }
+dl { margin:14px 0 18px }
+dl div { display:flex; justify-content:space-between; border-top:1px solid #e0e6e5; padding:7px 0; gap:9px }
+dt { color:var(--dim) }
+dd { font-weight:570; margin:0 }
+#lesson { border-left:3px solid var(--sea); padding-left:13px; font-size:15px; min-height:4.7em }
+footer { margin-top:17px; font-size:14px }
+footer strong { color:var(--ink) }
+footer p+p { margin-top:4px }
+@media (max-width:780px) {
+ main { width:min(580px,94%); padding-top:14px }
+ .layout { grid-template-columns:1fr }
+ .readout { padding:18px }
+ .figure { padding:15px }
+ .option span { font-size:14px; padding:9px 5px }
+ .key,.small { font-size:11px }
+ header span:last-child { text-align:right }
+ #lesson { min-height:0 }
+}
+@media (max-width:480px) {
+ .figure { padding:12px 8px }
+ .option { display:flex }
+ .option span { width:100%; display:grid; place-items:center }
+ .key { gap:3px; font-size:10px }
+ .key span:before { width:13px; margin-right:4px }
+ .intro { font-size:15px }
+}
+</style>
+<main>
+<header class="small"><span>Perihelion &nbsp; / &nbsp; Dynamics</span><span>Design study &nbsp; 01</span></header>
+<h1>How far can the fuel reach?</h1>
+<p class="intro">Choose the tank setup at ignition. Drag through the burn to see when the engine runs out of usable fuel.</p>
+<fieldset>
+<legend>Tank setup at ignition</legend>
+<label class="option"><input type="radio" name="mode" value="open" checked><span>Valve open</span></label>
+<label class="option"><input type="radio" name="mode" value="closed"><span>Valve closed</span></label>
+<label class="option"><input type="radio" name="mode" value="released"><span>Tank released</span></label>
+</fieldset>
+<div class="layout">
+<section class="figure" aria-label="Vehicle and elapsed time">
+<div class="key"><span>Structure</span><span class="flow">Active flow</span><span class="idle">Isolated fuel</span></div>
+<svg viewBox="0 0 510 248" role="img" aria-labelledby="picture">
+<title id="picture">Tank connections and fuel levels</title>
+<defs>
+ <pattern id="grid" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="#466476"/></pattern>
+</defs>
+<rect width="510" height="228" y="12" fill="url(#grid)"/>
+<g id="joint">
+ <path class="fine" d="M140 112H265M140 121H265M150 112l12 9 12-9 12 9 12-9 12 9 12-9 12 9 12-9"/>
+ <path id="feed" class="pipe" d="M84 153V184H320V153"/>
+ <path id="valve" fill="#112835" stroke="#bfd0da" stroke-width="2" d="M181 175l24 18v-18l-24 18Z"/>
+</g>
+<g id="auxiliary">
+ <text x="84" y="36">AUXILIARY</text>
+ <text x="84" y="56" class="muted">80 kg dry</text>
+ <rect x="28" y="72" width="112" height="81" rx="24" class="tank"/>
+ <rect id="auxLevel" x="41" y="127" width="86" height="9" rx="3" class="fill"/>
+ <text id="auxMass" x="84" y="111"></text>
+</g>
+<text id="valveLabel" x="194" y="211" class="muted"></text>
+<text x="320" y="36">CORE</text>
+<text x="320" y="56" class="muted">800 kg dry</text>
+<rect x="264" y="72" width="112" height="81" rx="24" class="tank"/>
+<rect id="coreLevel" x="277" y="127" width="86" height="9" rx="3" class="fill"/>
+<text id="coreMass" x="320" y="111"></text>
+<path id="engine" class="pipe" d="M376 112H401"/>
+<path id="plume" fill="#68e0c3" d="M438 98L498 112L438 126L448 112Z"/>
+<path d="M400 102h11l25-12v44l-25-12h-11Z" fill="#365160" stroke="#cee1e9" stroke-width="2"/>
+<text x="420" y="161" class="muted" id="thrust"></text>
+<text x="420" y="184" id="burnState"></text>
+</svg>
+<div class="time"><label for="elapsed">Elapsed time</label><output id="time" for="elapsed"></output></div>
+<input type="range" min="0" max="15" step="0.25" value="8" id="elapsed">
+<div class="numbers" aria-hidden="true"><span>0</span><span>3</span><span>6</span><span>9</span><span>12</span><span>15</span></div>
+</section>
+<section class="readout" aria-label="Predicted outcome" aria-live="polite">
+<p class="small">Ideal speed gain &nbsp; Δv</p>
+<p><output id="dv"></output> <span class="unit">m/s</span></p>
+<dl>
+<div><dt>Vehicle mass</dt><dd id="mass"></dd></div>
+<div><dt>Usable fuel left</dt><dd id="available"></dd></div>
+<div><dt>Time under thrust</dt><dd id="burn"></dd></div>
+<div><dt>Time coasting</dt><dd id="coast"></dd></div>
+<div><dt>Fuel cutoff</dt><dd id="cutoff"></dd></div>
+</dl>
+<p id="lesson"></p>
+</section>
+</div>
+<footer>
+<p><strong>Follow the mass.</strong> The core starts with 12 kg of propellant and the auxiliary tank holds 36 kg. At 12,000 N and an effective exhaust speed of 3,000 m/s, the engine consumes 4 kg/s.</p>
+<p><strong>Ideal rocket equation</strong> &nbsp; Δv = 3,000 ln(initial mass / current mass). The vehicle starts at rest in free space. Gravity, rotation, drag and separation impulse are omitted. Each choice starts a separate calculation at ignition.</p>
+</footer>
+</main>
+
+<script>
+const byId = id => document.getElementById(id);
+function show(id, text) { byId(id).textContent = text; }
+
+// Closed-form teaching example. The elapsed time can be sampled in any order.
+function prediction(mode, t) {
+  const connected = mode === "open", attached = mode !== "released";
+  const initial = 812 + (attached ? 116 : 0);
+  const cutoff = (12 + (connected ? 36 : 0)) / 4;
+  const burn = Math.min(t, cutoff), used = 4 * burn;
+  const auxUsed = connected ? Math.min(36, used) : 0;
+  const aux = 36 - auxUsed, core = 12 - (used - auxUsed);
+  const mass = initial - used, dv = 3000 * Math.log(initial / mass);
+  return {attached, connected, cutoff, burn, aux, core, mass, dv};
+}
+
+function draw() {
+  const mode = document.querySelector("input[name=mode]:checked").value;
+  const t = byId("elapsed").valueAsNumber;
+  const {attached, connected, cutoff, burn, aux, core, mass, dv} = prediction(mode, t);
+  const firing = t < cutoff, drawingAux = connected && aux > 0;
+  const feed = drawingAux ? "active" : connected ? "" : "blocked";
+  byId("joint").style.display = attached ? "" : "none";
+  byId("auxiliary").setAttribute("transform", attached ? "translate(0 0)" : "translate(-18 24)");
+  byId("auxLevel").setAttribute("width", 86 * aux / 36);
+  byId("coreLevel").setAttribute("width", 86 * core / 12);
+  byId("auxLevel").setAttribute("class", connected ? "fill" : "held");
+  byId("feed").setAttribute("class", "pipe " + feed);
+  byId("engine").setAttribute("class", firing ? "pipe active" : "pipe");
+  byId("plume").style.display = firing ? "" : "none";
+  show("thrust", firing ? "12 kN" : "0 N");
+  show("burnState", firing ? "FIRING" : "COAST");
+  show("coreMass", core + " kg");
+  show("auxMass", aux + " kg");
+  show("valveLabel", connected ? (drawingAux ? "Drawing from auxiliary" : "Auxiliary empty") :
+                     attached ? "Valve closed" : "Detached · 116 kg");
+  show("time", t.toFixed(2) + " s");
+  show("dv", dv.toFixed(3));
+  show("mass", mass + " kg");
+  show("available", (core + (connected ? aux : 0)) + " kg");
+  show("burn", burn.toFixed(2) + " s");
+  show("coast", (t - burn).toFixed(2) + " s");
+  show("cutoff", cutoff + " s");
+  show("picture", "Auxiliary tank " + mode + ", " + aux + " kg in the auxiliary tank, " +
+        core + " kg in the core. " + (firing ? "Engine firing." : "Coasting."));
+  let lesson;
+  if (!attached) {
+    lesson = "Releasing the tank removes 116 kg before ignition. Compare with the closed valve. The same fuel can accelerate a lighter vehicle to a higher speed.";
+  } else if (!connected) {
+    lesson = "The engine can reach only the core’s 12 kg. The full auxiliary tank still adds 116 kg to the vehicle. Thrust ends at 3 s.";
+  } else if (drawingAux) {
+    lesson = "The auxiliary tank feeds the engine first. At 9 s the core takes over. Try closing the valve to see how much fuel the engine can actually reach.";
+  } else if (firing) {
+    lesson = "The auxiliary tank ran dry at 9 s. The engine is now using the core’s propellant at the same thrust. The empty tank still adds 80 kg.";
+  } else {
+    lesson = "Both tanks ran dry at 12 s. Without external forces, the spacecraft keeps its speed as it coasts. Extra time adds no further speed.";
+  }
+  show("lesson", lesson);
+}
+
+document.querySelectorAll("input").forEach(input => input.addEventListener("input", draw));
+draw();
+</script>
+</html>

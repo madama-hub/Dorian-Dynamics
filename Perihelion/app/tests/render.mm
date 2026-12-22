@@ -232,10 +232,21 @@ static void solarAtlas() {
         click(p.x,p.y);
         if (d.atlas->selected!=i) throw std::runtime_error("Selecting an inner body on map");
     }
+    auto& t=d.atlas->time;
+    t.advance(std::chrono::seconds(2));
+    if (t.days()!=16 || d.atlas->bodies()==original ||
+        ![d.atlas->description() containsString:@"17 Jan 2000"]) throw std::runtime_error("Solar clock");
+    const auto current=d.atlas->bodies();
+    const auto p=d.projection(size).project(current[2].position);
+    click(p.x,p.y);
+    if (d.atlas->selected!=2) throw std::runtime_error("Moving marker hit test");
     const auto eye=d.projection(size).eye;
-    click(1215,115);
+    click(140,90);
+    click(195,624);
     if (!d.atlas->relativeToSun || d.projection(size).eye!=eye)
         throw std::runtime_error("Changing origin moved the map");
+    capture(d,@"solar-vectors.png",800,540);
+    click(140,90);
     click(412,737);
     if (d.atlas->inner) throw std::runtime_error("Full view");
     for (int i=0;i<9;++i) {
@@ -246,19 +257,37 @@ static void solarAtlas() {
     d.activeCamera().orbit(19,24);
     d.activeCamera().zoom(.2);
     d.perform(Action::fit);
-    d.perform(Action::play);
-    d.perform(Action::reset);
+    click(978,62);
+    if (t.rate()!=16) throw std::runtime_error("Faster");
+    click(784,62);
+    click(607,62);
+    t.advance(std::chrono::milliseconds(500));
+    if (t.rate()!=8 || !t.reversing() || t.days()!=12) throw std::runtime_error("Reverse");
+    capture(d,@"solar-rewind.png",1280,800);
+    if (d.pick({769,106},size)!=Action::scrub) throw std::runtime_error("Missing solar scrubber");
+    d.scrub(769,size);
+    if (t.days()!=8 || !t.paused()) throw std::runtime_error("Solar scrub");
+    click(657,62);
+    t.advance(std::chrono::seconds(1));
+    if (d.atlas->bodies()!=current) throw std::runtime_error("Solar resumed");
+    click(657,62);
     d.perform(Action::add);
-    if (d.preview || d.atlas->selected!=8) throw std::runtime_error("Edited a fixed reference");
+    if (d.preview || d.atlas->selected!=8) throw std::runtime_error("Edited the catalogue");
     click(320,738);
-    click(1154,116);
+    d.perform(Action::ssb);
     if (!d.atlas->inner || d.atlas->relativeToSun) throw std::runtime_error("Inner or SSB");
     d.perform(follow(7));
     if (d.atlas->inner || d.atlas->selected!=6) throw std::runtime_error("Outer selection");
     click(130,46);
     if (d.atlas || saved!=Snapshot::encode(d.playback,d.camera) || !d.playback.reversing() ||
         solar::initialState()!=original) throw std::runtime_error("Reference changed run");
-    std::cout << "Fixed epoch, reference origins, selection and sandbox isolation passed\n";
+    d.perform(Action::atlas);
+    if (!d.atlas->time.paused() || d.atlas->bodies()!=current) throw std::runtime_error("Lost solar run");
+    d.perform(Action::reset);
+    if (d.atlas->bodies()!=original || d.atlas->time.paused()) throw std::runtime_error("Solar restart");
+    d.atlas->time.advance(std::chrono::milliseconds(7375));
+    if (![d.atlas->description() containsString:@"29 Feb 2000"]) throw std::runtime_error("Leap day");
+    std::cout << "Solar clock, rewind, controls, origins, selection and sandbox isolation passed\n";
 }
 
 int main(int argc, char** argv) {

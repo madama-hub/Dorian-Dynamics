@@ -1,14 +1,16 @@
 # Where we left off
 
-**Active** · Perihelion 0.6 · Experiment 01 · 22 December 2026
+**Active** · Perihelion 0.7 · Experiment 01 · 22 December 2026
 
-**On this Mac** · Open `Perihelion/Perihelion.app` and press P. Inspect the Sun and eight planetary systems at JD 2451545.0 TDB. Select with 1–9, compare SSB and Sun coordinates, press I for inner or 0 for full view, then Escape to return to the synthetic simulation. B adds a body there. [Epoch walkthrough](Perihelion/experiments/01-solar-system/EPOCH.md) · [Controls](Perihelion/app/README.md) · [Structure](STRUCTURE.md) · [Roadmap](Perihelion/DESIGN.md#roadmap)
+**On this Mac** · Open `Perihelion/Perihelion.app`. The moving Solar System starts at 8 simulated days/s from JD 2451545.0 TDB. F and S change speed, J rewinds, Space pauses or resumes, and the timeline seeks through recorded time. Use 0 / I for full / inner, 1–9 to select, G for vectors and T for orbital guides. P switches to the sandbox and back. [Controls](Perihelion/app/README.md) · [Physics and 54 comparisons](Perihelion/experiments/01-solar-system/SOLAR.md) · [Structure](STRUCTURE.md) · [Roadmap](Perihelion/DESIGN.md#roadmap)
 
-**Version control** · This revision adds the 0.6 Solar System reference after [0.5 mutual gravity](https://github.com/madama-hub/Dorian-Dynamics/commit/9c07854fad4c507437b44be46e6da01629b08f44). Preserve the small versioned JPL archives and control data. Keep private notes, local instructions, snapshots, builds and generated output out of Git.
+**Version control** · [0.5 mutual gravity](https://github.com/madama-hub/Dorian-Dynamics/commit/9c07854fad4c507437b44be46e6da01629b08f44) and [0.6 Solar System reference](https://github.com/madama-hub/Dorian-Dynamics/commit/7548fb2fc05262c43f90091cf2e3bbc907e4e8c4) are on main. Preserve the small JPL archives and control data. Keep private notes, snapshots, builds and generated output out of Git.
+
+**Design** · [Stock vehicle study](Perihelion/design/KSP-STUDY.md) · [Engine architecture](Perihelion/engine/ARCHITECTURE.md) · [Interactive fuel exercise](Perihelion/design/feed-study.html). The [solar session](Perihelion/simulation/solar.hpp) implements the first milestone. Vehicles, powered flight and missions remain proposals.
 
 ## Repeat on the configured Mac
 
-Start in Dorian Dynamics. Quit the old app before installing a rebuilt copy. The final target regenerates the seven CSV files, manifest and two figures in `Perihelion/experiments/01-solar-system/outputs/`.
+Start in Dorian Dynamics. The configured environment includes SciPy 1.17.1 for analysis only. For a fresh install follow the [environment setup](Perihelion/experiments/01-solar-system/README.md#run-on-this-mac). Quit any old copy before installation. The report target regenerates eight daily histories and `comparison.csv` in `Perihelion/experiments/01-solar-system/outputs/solar/`.
 
 ```sh
 source Perihelion/.venv/bin/activate
@@ -16,26 +18,19 @@ cmake -S Perihelion -B Perihelion/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Perihelion/build --parallel
 ctest --test-dir Perihelion/build --output-on-failure
 Perihelion/build/epoch01
-ctest --test-dir Perihelion/build -R solar_ -V
+cmake --build Perihelion/build --target solar_report
 cmake --install Perihelion/build --prefix "$PWD/Perihelion"
 codesign --verify --strict --verbose=2 Perihelion/Perihelion.app
 open Perihelion/Perihelion.app
-cmake --build Perihelion/build --target demo01
 ```
 
 ## Evidence and limits
 
-- Apple M1 Pro, Apple Clang 21, C++20 and Objective-C++ with AppKit and Core Graphics. CMake/CTest 4.5.1 and Matplotlib 3.11.2 run in the project-local Python 3.11 environment. The Finder app has a verified local ad hoc signature and needs no Python at runtime.
-- All 22 tests passed in the working and clean `Perihelion/build/check-06` Release builds. `shasum -a 256 -c Perihelion/build/first-run.sha256` verified the seven original binary CSVs byte for byte. Installed version 0.6.0 passed signature verification and matched the working build executable.
-- The [shared catalogue](Perihelion/worlds/solar-system) checks requests, raw files, units, target numbers, geometric ICRF axes, SSB origin, TDB epoch and GM. DE441 supplies positions and velocities. The NAIF DE440 kernel supplies GM. Mercury and Venus requests 1 and 2 returned 199 and 299. Both IDs are retained and corresponding GM pairs agree. ID 3 includes both Earth and Moon.
-- The largest relative round-trip errors for position, velocity and GM were 7.00545 × 10⁻¹⁷, 6.41523 × 10⁻¹⁷ and 8.62879 × 10⁻¹⁷. The same-date Sun-relative Earth–Moon query agreed within 4.38 × 10⁻⁵ m and 1.51 × 10⁻¹² m/s. All 20 invalid fixtures were rejected. No later dates were fetched.
-- Live checks covered P, switching scales, Neptune, Mars, changing the origin, wheel zoom and reset. Escape restored the paused secondary at step 598. Automated rendering also verified that a rewinding three-body session survives. The reference is fixed. The [0.5 sandbox](Perihelion/experiments/01-solar-system/MUTUAL-GRAVITY.md) still supports 2–9 synthetic point masses with rewind and save. No collision model or sustained display benchmark.
-- Before publication, separate Release builds of the 0.5 and 0.6 source trees passed 19 and 22 tests respectively. All 14 views for 0.5 and 17 for 0.6 matched their saved rendering tests byte for byte. Both reproduced the seven original CSVs.
-
-## Direction for later work
-
-Build toward a playable scientific spaceflight game. The player should design a vehicle, plan a flight, execute it and compare attempts with the same physics used for analysis. [Mars example and design goals](Perihelion/DESIGN.md#how-missions-should-play). Spacecraft construction and flight are future features.
+- All 24 tests passed in both Release builds (`build` and `build/check-07`). All 19 rendered views matched between builds and the clean build reproduced all seven 0.1 CSVs byte for byte. Installed version 0.7.0 matched the built executable and passed signature verification.
+- Live checks covered 8 → 32 → 16 d/s, Neptune, rewind, pause, dragging to 27 January 2000, Sun-relative vectors, preserving the date across a sandbox visit, and restart. Dedicated checks matched direct integration at simulated 24, 60 and 120 Hz. The separate `Perihelion/build/solar_time_tests limit` check passed through 224,409,600 steps and replayed the final state exactly. Solar history is memory-only, capped at 73,050 days. File snapshots still apply to the sandbox. Sustained frame performance remains unmeasured.
+- The [catalogue](Perihelion/worlds/solar-system) and external [comparison archive](Perihelion/experiments/01-solar-system/reference/year-v1) use SSB, geometric ICRF, TDB, DE441 states and DE440 GM. Only the starting epoch reaches the simulator. The Sun moves. Body 3 includes Earth and Moon.
+- Stage 6 passed at 28.125 s. Across 54 comparisons, the largest final refinement was 760.35 m. Tightening DOP853 changed positions by at most 9.33 m. The final Verlet and DOP853 trajectories differed by at most 252.85 m. At day 365 the largest JPL position discrepancy was Venus at 98.55 km. Earth–Moon differed by 56.23 km. Accuracy beyond 365 days has not been checked.
 
 ## Next useful step
 
-Stage 6 starts from `solar::initialState()` in the original SSB frame. Keep the Sun free. Test 3,600, 1,800 and 900 s steps and refine further against the 1 km numerical target. Independently cross-check with DOP853. Keep the six later dates for comparison only, report all 54 residuals, and add an astronomical playback clock to the map.
+Stage 7 replaces the aggregate 3 with 399 and 301. Check their reconstructed barycenter against 3, compare independent Earth and Moon trajectories with held-out dates, refine the grid and add a view at lunar distances. Keep a mission-free world. No spacecraft or atmospheric model yet.

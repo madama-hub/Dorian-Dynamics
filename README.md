@@ -2,7 +2,7 @@
 
 Perihelion is growing into a [scientific spaceflight game](Perihelion/DESIGN.md#how-missions-should-play) set in our Solar System. The goal is to design spacecraft, plan and fly missions, then replay a flight to understand how each decision changed the outcome.
 
-[Perihelion 0.6](Perihelion/README.md) opens a live 3D view of two bodies orbiting their shared center of mass. Add up to seven more bodies and inspect how each one pulls on its neighbors. The [mutual gravity walkthrough](Perihelion/experiments/01-solar-system/MUTUAL-GRAVITY.md) explains the model and the accuracy checks.
+[Perihelion 0.7](Perihelion/README.md) opens a moving 3D Solar System. The Sun and eight planetary systems pull on one another. Explore the map, change time speed and rewind. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/SOLAR.md).
 
 ## Getting started on your Mac
 
@@ -14,7 +14,7 @@ The repository contains source code. On a fresh checkout, follow the [environmen
 | [Vector](Vector/README.md) | Booster flight and tower catches |
 | [Aether](Aether/README.md) | Computational fluid dynamics and wind tunnel experiments |
 
-### Open Perihelion 0.6
+### Open Perihelion 0.7
 
 After building, open **Perihelion** and double-click **Perihelion.app**. You can also launch it from this folder in Terminal.
 
@@ -22,7 +22,9 @@ After building, open **Perihelion** and double-click **Perihelion.app**. You can
 open Perihelion/Perihelion.app
 ```
 
-Press `P` for the [Solar System reference](Perihelion/experiments/01-solar-system/EPOCH.md). Inspect the Sun and eight planetary systems on 1 January 2000 at 12:00 TDB. Switch between the inner planets and the full system. Escape returns to the running simulation. The reference stays fixed at one instant while we validate the initial conditions.
+The Solar System starts on 1 January 2000 at 12:00 TDB. Press `0` for the full system, `I` for the inner planets and `1`–`9` to select. Use `F` and `S` for speed, `J` to rewind, Space to pause or resume and `G` for position and velocity. Drag to rotate and scroll to zoom.
+
+Press `P` to switch to the [synthetic gravity sandbox](Perihelion/experiments/01-solar-system/MUTUAL-GRAVITY.md) and back. The two runs keep independent histories while the app stays open. Editing and file snapshots below apply to the sandbox.
 
 Press `B` to preview a new mass, then **Add & run** to start a new timeline from the current configuration. Save with ⌘S first to keep the previous run. Press `G` and click a body to inspect the individual pulls and net acceleration.
 

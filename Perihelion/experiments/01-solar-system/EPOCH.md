@@ -2,7 +2,9 @@
 
 [Mac controls](../../app/README.md) · [Archived inputs](../../worlds/solar-system/jd2451545-v1) · [Importer](../../worlds/solar-system/import_epoch.py) · [Tests](tests/epoch.py)
 
-## An experiment you can do in the app
+**For 0.7** open the [moving Solar System](SOLAR.md), click **Start**, select **4** and press **G** to see this exact epoch. The instructions below describe the historical 0.6 map.
+
+## An experiment in version 0.6
 
 Open Perihelion, press **P**, then select **Earth–Moon**. The map uses the same fixed instant for all nine markers. Drag to rotate and scroll to zoom. The left column always shows distance from the Sun in astronomical units. One AU is exactly 149,597,870,700 m in [JPL's parameter table](https://ssd.jpl.nasa.gov/astro_par.html).
 

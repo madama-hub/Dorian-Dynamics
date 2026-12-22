@@ -29,7 +29,7 @@ using Clock = std::chrono::steady_clock;
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString*)accessibilityRole { return NSAccessibilityGroupRole; }
 - (NSString*)accessibilityLabel {
-    if (display.atlas) return @"Solar System. Frozen JPL reference. 1 through 9 to select, I for inner, 0 for full view, Escape to return.";
+    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, I for inner, 0 for full, G for vectors. P opens the sandbox.";
     if (display.insertion) return @"Add body preview. Up and down select a field. Left and right adjust. Return adds and runs, Escape cancels.";
     return display.preview ? @"Orbit preview. Left and right change eccentricity, up and down change inclination. Return starts a new timeline, Escape cancels." :
                              @"Press B to add a body, E to configure a binary, G for gravity arrows or question mark for controls"; }
@@ -73,10 +73,18 @@ using Clock = std::chrono::steady_clock;
         display.notice = nil;
         self.needsDisplay = YES;
     }
-    if (display.atlas || display.preview || display.playback.paused() || self.window.miniaturized ||
+    if (display.preview || self.window.miniaturized ||
         !(self.window.occlusionState & NSWindowOcclusionStateVisible)) return;
-    // Do not simulate hours of laptop sleep on wake.
-    if (elapsed <= std::chrono::seconds(2)) display.playback.advance(elapsed);
+    if (elapsed > std::chrono::seconds(2)) return;
+    if (display.atlas) {
+        auto& time=display.atlas->time;
+        if (time.paused()) return;
+        // Bound catch-up work after a stall without changing the Verlet step.
+        time.advance(std::min(elapsed,std::chrono::nanoseconds(50'000'000)));
+    } else {
+        if (display.playback.paused()) return;
+        display.playback.advance(elapsed);
+    }
     self.needsDisplay = YES;
 }
 
@@ -221,7 +229,18 @@ using Clock = std::chrono::steady_clock;
             case 27: case 'p': action=Action::cancel; break;
             case 'i': action=Action::inner; break;
             case '0': action=Action::full; break;
-            case 's': action=Action::ssb; break;
+            case ' ': action=Action::play; break;
+            case 'j': action=Action::rewind; break;
+            case 'f': case ']': action=Action::faster; break;
+            case 's': case '[': action=Action::slower; break;
+            case '.': action=Action::step; break;
+            case ',': action=Action::back; break;
+            case NSHomeFunctionKey: action=Action::start; break;
+            case NSEndFunctionKey: action=Action::latest; break;
+            case '\r': action=Action::reset; break;
+            case 't': action=Action::trails; break;
+            case 'g': action=Action::vectors; break;
+            case 'b': action=Action::ssb; break;
             case 'h': action=Action::sun; break;
             case 'r': action=Action::fit; break;
             case '-': action=Action::zoomOut; break;
@@ -323,10 +342,10 @@ using Clock = std::chrono::steady_clock;
         entry.tag = NSInteger(action);
         entry.target = self;
     };
-    item(@"Solar System Reference",Action::atlas);
+    item(@"Switch Solar System / Sandbox",Action::atlas);
     item(@"Add Body…",Action::add);
     item(@"Edit Binary Orbit…",Action::edit);
-    item(@"Toggle Gravity Arrows",Action::vectors);
+    item(@"Toggle Vectors",Action::vectors);
     item(@"Pause or Resume",Action::play);
     item(@"Rewind or Pause",Action::rewind);
     item(@"Step Backward",Action::back);
@@ -367,6 +386,7 @@ using Clock = std::chrono::steady_clock;
     self.map = [[OrbitView alloc] initWithFrame:NSMakeRect(0,0,width,height)];
     self.map.wantsLayer = YES;
     self.window.contentView = self.map;
+    [self.map control:Action::atlas];
     [self.window makeFirstResponder:self.map];
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];

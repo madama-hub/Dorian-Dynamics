@@ -1,22 +1,30 @@
-# Perihelion 0.6 · From orbital mechanics to a Mac window
+# Perihelion 0.7 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
 In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. The orbit starts automatically. The application is self-contained on this Mac.
 
-## Explore the Solar System reference
+## Explore the moving Solar System
 
-Press **P** or choose **Solar System**. The simulation waits while the map shows a fixed set of [JPL positions and velocities](../experiments/01-solar-system/EPOCH.md). It starts with the Earth–Moon barycenter selected. The numbers next to names are keyboard shortcuts. The ID in the lower panel identifies the mass in the model. Distances in the list always use the Sun as the origin.
+[Starting positions and velocities](../experiments/01-solar-system/EPOCH.md) come from JPL. The C++ engine advances the Sun and eight planetary system barycenters together. [Learn how the clock and integration work](../experiments/01-solar-system/SOLAR.md).
 
-| Action in the reference | Control |
+| Action | Solar System control |
 | --- | --- |
-| Select a system | Click its marker or list entry, or use 1–9 |
-| Fit the inner or full system | Inner / I or Full / 0 |
-| Change the origin of the coordinate readout | SSB / S for the solar system barycenter, Sun / H for heliocentric coordinates |
-| Rotate, zoom, pan or reset | Drag, scroll, Shift-drag or R |
-| Return to the same simulation | Back to simulation, Escape or P |
+| Pause or resume forward motion | Space |
+| Rewind or pause rewind | J |
+| Faster or slower | F / S or ] / [ or the + / − buttons beside the rate |
+| Seek in recorded history | Drag the timeline, or click Start / Latest |
+| Step backward or forward | , / . |
+| Clear the solar timeline and restart at noon on 1 January 2000 | Return |
+| Select | Click a marker or list entry, or use 1–9 |
+| Fit inner planets or full system | I / 0 |
+| Open or close live position and velocity | G |
+| Set vector origin to the Solar System barycenter or Sun | B / H |
+| Toggle orbital guides and past arcs | T |
+| Rotate, zoom, pan or reset the camera | Drag, scroll, Shift-drag or R |
+| Switch to the sandbox | P or Escape |
 
-The grid shows distances from the Sun. All markers are enlarged and can overlap in the full view. The date is fixed at JD 2451545.0 TDB. Playback, editing and snapshot commands apply in the simulation. The controls below describe that simulation.
+The clock starts at 8 simulated days per wall second and ranges from 0.125 to 512 d/s. The timeline spans the period from the epoch to the furthest time reached. Its handle stays at the right edge while history grows. The two runs have separate cameras and clocks. Solar history stays in memory. The rest of this guide describes the synthetic sandbox. Press **P** there to resume the Solar System.
 
 ## Add a body
 
@@ -139,7 +147,7 @@ For each pixel near a projected body, `View::ray` supplies a unit direction $\ma
 
 ## 4. What was verified
 
-- The [0.6 reference](atlas.mm) uses the offline C++ catalogue. The map test exercises all nine selection rows, inner markers, camera, coordinate origins, disabled editing and session restoration. It writes `solar.png`, `outer.png` and `solar-compact.png`.
+- The [solar map](atlas.mm) shares its clock with the headless solar tests. The map test exercises all nine selection rows, inner markers, camera, coordinate origins, disabled editing and session restoration. It writes `solar.png`, `outer.png`, `solar-compact.png`, `solar-rewind.png` and `solar-vectors.png`.
 
 - The [0.5 tests](../experiments/01-solar-system/MUTUAL-GRAVITY.md) cover selection through body nine, insertion slider limits, cancel, restart, a coincident position, close-encounter stopping, loading a nine-body run and replaying through multiple checkpoints. The installed app was exercised with keyboard controls for additions, focus, speed, rewind and centering.
 

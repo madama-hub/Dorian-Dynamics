@@ -4,7 +4,7 @@
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.6 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.7 belong to episode 01.
 
 ```text
 Dorian Dynamics/
@@ -26,12 +26,15 @@ Perihelion/
 ├── Perihelion.app            Local Finder application after installation
 ├── README.md                 Launch, compile and test
 ├── DESIGN.md                 Decisions, mathematical model and future milestones
+├── design/                   Stock file study, optional audit and interactive fuel example
 ├── CMakeLists.txt            Build targets, dependencies, tests and app packaging
 ├── requirements.txt          Pinned Python and CMake tools for development
 ├── engine/                   Reusable C++ equations and integration
+│   ├── ARCHITECTURE.md       Proposed sessions, vehicles, forces and replay
 │   ├── include/perihelion/   Interfaces used by the app and experiment
 │   ├── src/                  Implementations of those interfaces
 │   └── tests/                Checks for reusable numerical behavior
+├── simulation/               Solar timeline, playback speed and daily checkpoints
 ├── worlds/solar-system/      Shared JPL epoch, import script and C++ catalogue
 │   └── jd2451545-v1/         Archived JPL requests and responses with checksums
 ├── app/                      Desktop viewer, camera and user controls
@@ -39,7 +42,7 @@ Perihelion/
 ├── experiments/              The scientific questions and their evidence
 │   ├── 01-solar-system/      Working binary and validation scripts
 │   │   ├── analysis/         Independent measurement and plotting
-│   │   ├── reference/        Same-epoch control data for tests only
+│   │   ├── reference/        Same-epoch control and six later dates for tests
 │   │   ├── tests/            Scenario and recording checks
 │   │   └── outputs/          Generated trajectories, metrics and plots
 │   ├── 02-roadster/          Future tracer study
@@ -73,7 +76,7 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 
 ### Experiment 01 knows which question we are asking
 
-- [`circle.hpp`](Perihelion/experiments/01-solar-system/circle.hpp) owns the synthetic 4:1 scenario. Both executables call `initial_state()`. The camera currently uses fixed weights 0.8 and 0.2 for the center of mass, and the overlay names that ratio. If the masses change, derive the weights and label from the new fixture too.
+- [`circle.hpp`](Perihelion/experiments/01-solar-system/circle.hpp) owns the synthetic 4:1 scenario. Both executables call `initial_state()`. The sandbox derives the center of mass from each body’s gravitational parameter.
 - [`ellipse.hpp`](Perihelion/experiments/01-solar-system/ellipse.hpp) converts eccentricity and inclination into a starting pair and chooses a fixed step. [`tests/ellipse.cpp`](Perihelion/experiments/01-solar-system/tests/ellipse.cpp) independently solves Kepler’s equation. [`ELLIPSE.md`](Perihelion/experiments/01-solar-system/ELLIPSE.md) explains the math and measurements.
 - [`main.cpp`](Perihelion/experiments/01-solar-system/main.cpp) is the entry point of `orbit01`, the command-line experiment. It runs the three step sizes, writes SI data and records run metadata.
 - [`measure.py`](Perihelion/experiments/01-solar-system/analysis/measure.py) independently evaluates the analytical circle at matching times. It calculates invariants, position error and convergence. It checks the input against the declared benchmark, so changing the scenario requires deliberate new reference calculations.
@@ -82,7 +85,7 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 
 ### The app knows how to present the experiment
 
-- [`atlas.mm`](Perihelion/app/atlas.mm) draws the fixed Solar System reference with its own camera. [`drawing.hpp`](Perihelion/app/drawing.hpp) declares drawing functions shared with the simulation.
+- [`atlas.mm`](Perihelion/app/atlas.mm) draws the moving Solar System from the latest whole step, with instantaneous ellipses and arcs of past motion. [`drawing.hpp`](Perihelion/app/drawing.hpp) declares drawing functions shared with the simulation.
 
 - [`main.mm`](Perihelion/app/main.mm) is the desktop entry point. It opens the window, installs the menu and routes timer ticks, keys, drags and gestures. `.mm` means Objective-C++. The same file can call Apple's AppKit methods and C++ objects directly.
 - [`scene.hpp`](Perihelion/app/scene.hpp) and [`scene.cpp`](Perihelion/app/scene.cpp) contain `Insertion`, `Playback`, `Camera` and `View`. Playback decides how many fixed steps are due. Camera stores where you are looking. View projects world positions into screen coordinates for this frame. These classes are plain C++ and can be tested without opening a Mac window.
@@ -92,6 +95,10 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 - [`scene_tests.cpp`](Perihelion/app/tests/scene_tests.cpp) checks projection and timing. [`render.mm`](Perihelion/app/tests/render.mm) renders example frames and checks selection, zoom, reset and state preservation.
 
 ## 4. Trace one frame
+
+For the Solar System, [`main.mm`](Perihelion/app/main.mm) measures wall time and passes it to [`solar::Timeline`](Perihelion/simulation/solar.cpp). The timeline converts the requested days per second to a whole-step target. `solar::Run` restores an earlier checkpoint when needed and runs the same C++ `Simulation::step` as the binary. [`atlas.mm`](Perihelion/app/atlas.mm) displays the result. [`solar_run.cpp`](Perihelion/experiments/01-solar-system/solar_run.cpp) uses `Run` without the Mac window. Only [the evaluator](Perihelion/experiments/01-solar-system/analysis/solar.py) compares that trajectory with the withheld epochs.
+
+The diagram below follows the sandbox.
 
 ```text
                     circle.hpp   initial conditions
@@ -144,6 +151,9 @@ Each path creates its own simulation from the same starting data. The live app d
 | --- | --- |
 | `perihelion` | Builds the reusable gravity and integration code. |
 | `solar_catalogue` | Checks local JPL inputs, converts them to SI and builds the C++ table. |
+| `solar_session` | Advances dated states, stores daily checkpoints and supports rewind. |
+| `solar01` | Emits a full year of daily states and invariant diagnostics for the chosen steps per day. |
+| `solar_report` | Verifies refinement, DOP853 and the 54 held-out comparisons. |
 | `epoch01` | Prints the nine initial states as CSV for inspection and validation. |
 | `orbit01` | Links the engine to the experiment's command-line entry point. |
 | `orbital_scene` | Links the engine to the C++ camera and playback code. |
@@ -151,6 +161,6 @@ Each path creates its own simulation from the same starting data. The live app d
 | `PerihelionApp` | Links the map to the Mac window and input handlers. Packages the result as `Perihelion.app`. |
 | `demo01` | Runs `orbit01`, then measurement and plotting in sequence. |
 
-CTest runs the registered checks. If a number looks wrong in the viewer, compare it with `orbit01` at the same whole step. Agreement narrows the search to the shared physics, the inputs or your reference. If only the image looks wrong, pause and test the camera and rendering separately.
+CTest runs the registered checks. If a number looks wrong in the viewer, compare it with `solar01` at an elapsed day boundary or `orbit01` at the corresponding binary step. Agreement narrows the search to the shared physics, the inputs or your reference. If only the image looks wrong, pause and test the camera and rendering separately.
 
-The Mac build has 22 registered tests. [Build and launch instructions](Perihelion/README.md#build-and-test-on-this-mac) include the command to refresh the Finder copy.
+The Mac build has 24 registered tests. [Build and launch instructions](Perihelion/README.md#build-and-test-on-this-mac) include the command to refresh the Finder copy.

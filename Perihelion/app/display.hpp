@@ -2,6 +2,7 @@
 
 #import <AppKit/AppKit.h>
 #include "scene.hpp"
+#include "solar.hpp"
 #include <optional>
 
 namespace viewer {
@@ -22,14 +23,16 @@ constexpr bool isSlider(Action action) {
 }
 NSString* bodyTitle(int index);
 
-// A frozen reference has a camera but no solver, timeline or checkpoint state.
 struct Atlas {
     Camera camera;
+    solar::Timeline time;
+    const perihelion::Bodies& bodies() const { return time.run().state().bodies(); }
     int selected = 3; // row index for Earth-Moon
-    bool inner = true, relativeToSun = false;
+    bool inner = true, relativeToSun = false, details = false, guides = true;
     Atlas();
     void fit();
     void perform(Action action);
+    void scrub(double x, NSSize size);
     View projection(NSSize size) const;
     Action pick(NSPoint point, NSSize size) const;
     void draw(NSSize size, Action hovered) const;
@@ -37,7 +40,7 @@ struct Atlas {
 };
 
 struct Display {
-    std::optional<Atlas> atlas;
+    std::optional<Atlas> atlas, parkedAtlas;
     Playback playback;
     Camera camera;
     std::optional<Playback> preview;

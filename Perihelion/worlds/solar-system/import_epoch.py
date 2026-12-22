@@ -54,7 +54,7 @@ def gravitational_parameters(raw):
     return gm
 
 
-def vector(raw, target, center=0):
+def vectors(raw, target, center, dates):
     require(raw.count("$$SOE") == raw.count("$$EOE") == 1, "expected one data block")
     header, data = raw.split("$$SOE")
     header = [" ".join(line.split()) for line in header.splitlines()]
@@ -66,7 +66,7 @@ def vector(raw, target, center=0):
         f"Target body name: {name} ({number}) {{source: DE441}}",
         f"Center body name: {origin} {{source: DE441}}",
         "Center-site name: BODY CENTER",
-        f"Start time : {CALENDAR} TDB", f"Stop time : {CALENDAR} TDB",
+        f"Start time : {dates[0][1]} TDB", f"Stop time : {dates[-1][1]} TDB",
         "Output units : KM-S", "Output type : GEOMETRIC cartesian states",
         "Output format : 2 (position and velocity)", "Reference frame : ICRF",
         "JDTDB, Calendar Date (TDB), X, Y, Z, VX, VY, VZ,",
@@ -75,12 +75,20 @@ def vector(raw, target, center=0):
         require([line for line in header if line.startswith(key)] == [field],
                 f"target {target}: expected {field}")
     rows = list(csv.reader(data.split("$$EOE")[0].strip().splitlines(), skipinitialspace=True))
-    require(len(rows) == 1 and len(rows[0]) == 9 and rows[0][-1] == "", "expected one state")
-    row = rows[0]
-    require(row[0] == "2451545.000000000" and row[1] == CALENDAR, "unexpected epoch")
-    values = tuple(Decimal(x) for x in row[2:8])
-    require(all(x.is_finite() for x in values), f"nonfinite state for {target}")
-    return values
+    require(len(rows) == len(dates),
+            "expected one state" if len(dates)==1 else f"expected {len(dates)} states")
+    result = []
+    for row, (jd, calendar) in zip(rows, dates):
+        require(len(row) == 9 and row[-1] == "", "invalid state columns")
+        require(row[0] == jd and row[1] == calendar, "unexpected epoch")
+        values = tuple(Decimal(x) for x in row[2:8])
+        require(all(x.is_finite() for x in values), f"nonfinite state for {target}")
+        result.append(values)
+    return result
+
+
+def vector(raw, target, center=0):
+    return vectors(raw, target, center, [("2451545.000000000", CALENDAR)])[0]
 
 
 def catalogue(directory=ARCHIVE):

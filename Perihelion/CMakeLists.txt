@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Perihelion VERSION 0.6.0 LANGUAGES CXX)
+project(Perihelion VERSION 0.7.0 LANGUAGES CXX)
 include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -36,11 +36,21 @@ target_include_directories(solar_catalogue PUBLIC "${world}" PRIVATE "${CMAKE_CU
 target_link_libraries(solar_catalogue PUBLIC perihelion)
 add_executable(epoch01 "${study}/epoch.cpp")
 target_link_libraries(epoch01 PRIVATE solar_catalogue)
+add_library(solar_session simulation/solar.cpp)
+target_include_directories(solar_session PUBLIC simulation)
+target_link_libraries(solar_session PUBLIC solar_catalogue)
+add_executable(solar01 "${study}/solar_run.cpp")
+target_link_libraries(solar01 PRIVATE solar_session)
 
 if(BUILD_TESTING)
   add_test(NAME solar_epoch COMMAND "${Python3_EXECUTABLE}" "${study}/tests/epoch.py"
            $<TARGET_FILE:epoch01>)
   add_test(NAME solar_input_rejection COMMAND "${Python3_EXECUTABLE}" "${study}/tests/reject_epoch.py")
+  add_executable(solar_time_tests "${study}/tests/solar_time.cpp")
+  target_link_libraries(solar_time_tests PRIVATE solar_session)
+  add_test(NAME solar_playback COMMAND solar_time_tests)
+  add_test(NAME solar_year COMMAND "${Python3_EXECUTABLE}" "${study}/analysis/solar.py"
+           $<TARGET_FILE:solar01> $<TARGET_FILE:epoch01>)
   add_executable(ellipse_tests "${study}/tests/ellipse.cpp")
   target_include_directories(ellipse_tests PRIVATE "${study}")
   target_link_libraries(ellipse_tests PRIVATE perihelion)
@@ -71,6 +81,12 @@ if(BUILD_TESTING)
     "${study}/tests/accuracy.py" $<TARGET_FILE:orbit01>)
 endif()
 
+add_custom_target(solar_report
+  COMMAND "${Python3_EXECUTABLE}" "${study}/analysis/solar.py"
+          $<TARGET_FILE:solar01> $<TARGET_FILE:epoch01> --output "${study}/outputs/solar"
+  DEPENDS solar01 epoch01
+  VERBATIM)
+
 add_custom_target(demo01
   COMMAND $<TARGET_FILE:orbit01> "${study}/outputs"
   COMMAND "${Python3_EXECUTABLE}" "${study}/analysis/measure.py"
@@ -83,7 +99,7 @@ if(APPLE)
   set(CMAKE_OBJCXX_STANDARD 20)
   set(CMAKE_OBJCXX_STANDARD_REQUIRED YES)
   add_library(mac_map app/display.mm app/atlas.mm app/spheres.cpp app/snapshot_file.mm)
-  target_link_libraries(mac_map PUBLIC orbital_scene solar_catalogue "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework CoreGraphics")
+  target_link_libraries(mac_map PUBLIC orbital_scene solar_session "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework CoreGraphics")
   target_compile_options(mac_map PUBLIC -Wall -Wextra "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
   if(BUILD_TESTING)
     add_executable(render_tests app/tests/render.mm)

@@ -2,9 +2,13 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.7 · One year of motion
+
+The Mac app opens on the inner planets at 8 days per second. Press **0** for the whole system, **F** and **S** to change speed, **J** to rewind, **Space** to pause and **G** for live vectors. The largest change on halving the step to 28.125 s was 760.35 m at the six comparison dates. At day 365 the Earth–Moon barycenter was 56.23 km from JPL. [See every result and repeat the study](SOLAR.md).
+
 ## Perihelion 0.6 · The first JPL epoch
 
-Press **P** for a frozen view of the Sun and eight planetary systems at JD 2451545.0 TDB. [Check the coordinate conversion and the sources](EPOCH.md). The maximum relative difference across every position, velocity and GM was 8.63 × 10⁻¹⁷. The tests rejected 20 altered or incomplete catalogues. The full integration and comparison at later dates are the next study.
+Click **Start** to return to the [starting epoch](EPOCH.md) at JD 2451545.0 TDB. The largest relative round-trip difference across all positions, velocities and GM was 8.63 × 10⁻¹⁷. The tests rejected 20 altered or incomplete catalogues. Press **P** to switch to the sandbox for the exercises below.
 
 ## Perihelion 0.5 · Mutual gravity
 
@@ -37,6 +41,7 @@ source Perihelion/.venv/bin/activate
 cmake -S Perihelion -B Perihelion/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Perihelion/build --parallel
 ctest --test-dir Perihelion/build --output-on-failure
+cmake --build Perihelion/build --target solar_report
 cmake --build Perihelion/build --target demo01
 ```
 
@@ -85,13 +90,13 @@ All six original CTest cases passed in 0.1, including paired runs with interleav
 
 ## Limits
 
-The tables cover one idealized circular period. The 0.3 test adds a separate 100-period endpoint check. The 0.4 study checks selected bound ellipses separately. The 0.5 checks cover selected many-body cases. The 0.6 checks cover a single JPL epoch. Close encounters beyond the fixed-step resolution, prediction at later dates, performance and interactive display rates remain unvalidated. Gravity rejects coincident point masses at evaluated states. It does not detect all collisions between steps. Exports used binary64 round-trip precision. Different compilers or hardware can change the last digits.
+The tables cover one idealized circular period. The 0.3 test adds a separate 100-period endpoint check. The 0.4 study checks selected bound ellipses separately. The 0.5 checks cover selected many-body cases. The 0.7 checks cover six later dates up to 365 days. Close encounters beyond the fixed-step resolution, accuracy after the first year and sustained interactive display rates remain unvalidated. Gravity rejects coincident point masses at evaluated states. It does not detect all collisions between steps. Exports used binary64 round-trip precision. Different compilers or hardware can change the last digits.
 
 ## From the first orbit to the interactive Solar System
 
 The 0.2 build passed all nine tests. Driving the viewer with simulated 24, 60 and 120 Hz callbacks gave exactly the same positions and velocities as the headless simulation at step 4,000. A fresh 0.2 build also reproduced the seven 0.1 CSVs byte for byte. These comparisons test the separation of playback from physics. They do not measure screen performance.
 
-The solver now supports many bodies. Use the [archived initial epoch](EPOCH.md) for the next integration and reserve later [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/app.html) dates for comparison. Document time scale, origin, axes, units and any bodies omitted. Avoid counting both a planetary system barycenter's full mass and its individual members.
+We now have a moving mission-free Solar System. Next replace the single Earth–Moon mass by two individual states and gravitational parameters at the same epoch. Compare both trajectories and their reconstructed barycenter against independent [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/app.html) estimates.
 
 Before adding the Roadster, demonstrate the Solar System with no mission loaded. Follow Earth and the Moon, select Mars, rewind from a saved state and resume. See the [interactive milestones](../../DESIGN.md#roadmap).
 

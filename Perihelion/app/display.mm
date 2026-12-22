@@ -538,7 +538,7 @@ void controls(const Display& display, NSSize size) {
         NSArray* names = @[@"Orbit the camera",@"Pan",@"Zoom",@"Follow a body",
             @"Center on the system",@"Restore view",@"Play forward / pause",@"Rewind / pause",
             @"Step back / forward",@"Slower / faster",@"Seek through history",
-            @"Save / open snapshot",@"Paths / labels",@"Hide interface",@"Restart run",@"Edit / new binary",@"Add body",@"Gravity direction and magnitude",@"Solar System reference"];
+            @"Save / open snapshot",@"Paths / labels",@"Hide interface",@"Restart run",@"Edit / new binary",@"Add body",@"Gravity direction and magnitude",@"Solar System"];
         NSArray* keys = @[@"Drag  /  arrows",@"Shift-drag  /  right drag",@"Scroll  /  pinch  /  + −",
             @"Click  /  1–9",@"0",@"R",@"Space",@"J",@",  /  .",@"S  /  F",@"Drag timeline",
             @"⌘ S  /  ⌘ O",@"T  /  L",@"H",@"Return",@"E",@"B",@"G",@"P"];
@@ -656,6 +656,7 @@ Action Display::pick(NSPoint point, NSSize size) const {
 }
 
 void Display::scrub(double x, NSSize size) {
+    if (atlas) return atlas->scrub(x,size);
     playback.seek(.5+(x-size.width/2)/(2*rail));
 }
 
@@ -694,7 +695,7 @@ void Display::slide(Action slider, double x) {
 
 void Display::perform(Action action) {
     if (atlas) {
-        if (action==Action::atlas || action==Action::cancel) atlas.reset();
+        if (action==Action::atlas || action==Action::cancel) atlas.swap(parkedAtlas);
         else atlas->perform(action);
         return;
     }
@@ -755,7 +756,8 @@ void Display::perform(Action action) {
     switch (action) {
         case Action::atlas:
             help=false;
-            atlas.emplace();
+            if (parkedAtlas) atlas.swap(parkedAtlas);
+            else atlas.emplace();
             break;
         case Action::add:
             if (playback.count()>=maxBodies) return;

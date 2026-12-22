@@ -12,9 +12,9 @@ IDS = (10, 1, 2, 3, 4, 5, 6, 7, 8)
 GM_URL = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/gm_de440.tpc"
 
 
-def request(target, center=0):
+def request(target, center=0, epochs="2451545.0"):
     query = dict(format="text", COMMAND=target, OBJ_DATA="NO", MAKE_EPHEM="YES",
-                 EPHEM_TYPE="VECTORS", CENTER=f"500@{center}", TLIST="2451545.0",
+                 EPHEM_TYPE="VECTORS", CENTER=f"500@{center}", TLIST=epochs,
                  TLIST_TYPE="JD", REF_SYSTEM="ICRF", REF_PLANE="FRAME", VEC_TABLE=2,
                  VEC_CORR="NONE", OUT_UNITS="KM-S", TIME_TYPE="TDB", CSV_FORMAT="YES")
     return "https://ssd.jpl.nasa.gov/api/horizons.api?" + urlencode(query)
