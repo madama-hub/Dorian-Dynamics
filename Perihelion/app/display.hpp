@@ -7,17 +7,33 @@
 namespace viewer {
 enum class Action {
     none, play, forward, rewind, back, step, scrub, start, latest, save, open, slower, faster, reset, labels, trails, help,
-    center, primary, secondary, fit, zoomIn, zoomOut, hide,
-    edit, cancel, apply, eccentricity, inclination, lessE, moreE, lessI, moreI, circle, example, panel
+    center, primary, secondary, third, fourth, fifth, sixth, seventh, eighth, ninth, fit, zoomIn, zoomOut, hide,
+    edit, cancel, apply, eccentricity, inclination, lessE, moreE, lessI, moreI, circle, example, panel,
+    add, vectors, mass, radius, angle, speed, tilt, previousField, nextField, decrease, increase
 };
+
+constexpr Action follow(int number) {
+    return static_cast<Action>(int(Action::center)+number);
+}
+constexpr bool isSlider(Action action) {
+    return action==Action::eccentricity || action==Action::inclination ||
+           (action>=Action::mass && action<=Action::tilt);
+}
+NSString* bodyTitle(int index);
 
 struct Display {
     Playback playback;
     Camera camera;
     std::optional<Playback> preview;
+    std::optional<Insertion> insertion;
+    int selectedField = 0;
+    bool validInsertion = true, vectors = false;
     Camera previewCamera;
+    void updateInsertion();
+    NSString* fieldName(int index) const;
+    NSString* fieldValue(int index) const;
     Camera& activeCamera() { return preview ? previewCamera : camera; }
-    const Playback& visible() const { return preview ? *preview : playback; }
+    const Playback& visible() const { return preview && validInsertion ? *preview : playback; }
     void setPreview(Elements settings);
     void slide(Action slider, double x);
     bool labels = true, trails = true, help = false, hidden = false;

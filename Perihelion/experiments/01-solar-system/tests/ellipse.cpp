@@ -6,7 +6,7 @@
 
 using binary_orbit::Elements;
 using perihelion::Vec3;
-using perihelion::Pair;
+using perihelion::Bodies;
 
 namespace {
 constexpr double tau = 2*std::numbers::pi;
@@ -28,7 +28,7 @@ Vec3 kepler(double M, double e, double i) {
     return {1e8*(std::cos(u)-e),y*std::cos(i),y*std::sin(i)};
 }
 
-Vec3 relative(const Pair& b) { return b[1].position-b[0].position; }
+Vec3 relative(const Bodies& b) { return b[1].position-b[0].position; }
 
 double measure(Elements settings, int n) {
     check(n%128==0,"Uneven phase sampling");
@@ -46,7 +46,7 @@ double measure(Elements settings, int n) {
     return worst;
 }
 
-double energy(const Pair& b) {
+double energy(const Bodies& b) {
     const auto v = b[1].velocity-b[0].velocity;
     return .5*(v.x*v.x+v.y*v.y+v.z*v.z)-circle::mu/norm(relative(b));
 }

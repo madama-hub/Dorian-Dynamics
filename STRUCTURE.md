@@ -4,7 +4,7 @@
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.4 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.5 belong to episode 01.
 
 ```text
 Dorian Dynamics/
@@ -56,9 +56,11 @@ The installed `Perihelion.app` is a macOS application bundle. Finder presents it
 
 ### The engine knows how gravity works
 
-- [`binary.hpp`](Perihelion/engine/include/perihelion/binary.hpp) defines the public interface. A `Vec3` is three double-precision numbers. A `Body` groups a gravitational parameter, position and velocity. A `Pair` contains two bodies. A `Simulation` owns those bodies, the acceleration cache, step size and integer clock.
+- [`binary.hpp`](Perihelion/engine/include/perihelion/binary.hpp) defines the public interface. A `Vec3` is three double-precision numbers. A `Body` groups a gravitational parameter, position and velocity. `Bodies` is a vector whose index identifies a body within the run. A `Simulation` owns those bodies, the acceleration cache, step size and integer clock.
 - [`binary.cpp`](Perihelion/engine/src/binary.cpp) implements `gravity` and `Simulation::step`. It computes a complete candidate state before replacing the old one. A singular update leaves the last complete state intact.
 - [`binary_tests.cpp`](Perihelion/engine/tests/binary_tests.cpp) checks the force law, a genuine three-dimensional step, collision rejection, momentum and independent instances. These checks do not need a window.
+
+- [`nbody.cpp`](Perihelion/engine/tests/nbody.cpp) checks inertial motion, a rotating triangle and all 24 orderings of a four-body example. The original filenames `binary.hpp` and `binary.cpp` remain in place. The same loop now handles every unordered pair.
 
 A `.hpp` header tells other files what types and operations exist. A `.cpp` file supplies compiled C++ code. The `include/perihelion/` path lets clients include `perihelion/binary.hpp` by a stable name. CMake compiles the engine as one library and links that library into both programs. Changing gravity in one place affects both.
 
@@ -74,7 +76,7 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 ### The app knows how to present the experiment
 
 - [`main.mm`](Perihelion/app/main.mm) is the desktop entry point. It opens the window, installs the menu and routes timer ticks, keys, drags and gestures. `.mm` means Objective-C++. The same file can call Apple's AppKit methods and C++ objects directly.
-- [`scene.hpp`](Perihelion/app/scene.hpp) and [`scene.cpp`](Perihelion/app/scene.cpp) contain `Playback`, `Camera` and `View`. Playback decides how many fixed steps are due. Camera stores where you are looking. View projects world positions into screen coordinates for this frame. These classes are plain C++ and can be tested without opening a Mac window.
+- [`scene.hpp`](Perihelion/app/scene.hpp) and [`scene.cpp`](Perihelion/app/scene.cpp) contain `Insertion`, `Playback`, `Camera` and `View`. Playback decides how many fixed steps are due. Camera stores where you are looking. View projects world positions into screen coordinates for this frame. These classes are plain C++ and can be tested without opening a Mac window.
 - [`snapshot.hpp`](Perihelion/app/snapshot.hpp) and [`snapshot.cpp`](Perihelion/app/snapshot.cpp) store and validate the run, camera and orbit checkpoints as versioned text. [`snapshot_file.mm`](Perihelion/app/snapshot_file.mm) handles atomic writes and file loading with macOS Foundation. The file picker stays in `main.mm`.
 - [`display.hpp`](Perihelion/app/display.hpp) and [`display.mm`](Perihelion/app/display.mm) define the on-screen controls, convert clicks into actions and draw the map. The same button rectangles drive drawing and hit detection.
 - [`spheres.hpp`](Perihelion/app/spheres.hpp) and [`spheres.cpp`](Perihelion/app/spheres.cpp) produce the enlarged shaded spheres. Their colors and visual radii have no influence on mass or gravity. `icon.svg` is the icon artwork. `Perihelion.icns` contains the Mac icon sizes packaged by CMake.
@@ -107,7 +109,9 @@ Each path creates its own simulation from the same starting data. The live app d
 
 **When you edit**, `Display` holds the existing timeline and a separate preview. Changing a slider constructs the candidate orbit from `Elements`. The preview camera stays independent while you inspect it. Start orbit moves the preview into the live session. Cancel discards the preview. Neither action modifies files on disk.
 
-**When you rewind**, [`Playback::moveTo`](Perihelion/app/scene.cpp) restores the checkpoint at the start of the target orbit and runs forward to the requested step. The [timeline tutorial](Perihelion/app/TIMELINE.md) works through a fractional step and a 100-orbit test.
+**When you add a body**, `Insertion::initialState` in [scene.cpp](Perihelion/app/scene.cpp) takes the last complete solver state, appends the new mass and changes to the new center-of-mass frame. The preview runs a separate `Simulation` to draw the dashed paths. Pressing Return accepts the new timeline. The [worked example](Perihelion/experiments/01-solar-system/MUTUAL-GRAVITY.md) explains why the map then shows a different speed from the slider.
+
+**When you rewind**, [`Playback::moveTo`](Perihelion/app/scene.cpp) restores the checkpoint at the start of the target time window and runs forward to the requested step. The [timeline tutorial](Perihelion/app/TIMELINE.md) works through a fractional step and a 100-orbit test.
 
 ## 5. Where would I make a change?
 
@@ -138,4 +142,4 @@ Each path creates its own simulation from the same starting data. The live app d
 
 CTest runs the registered checks. If a number looks wrong in the viewer, compare it with `orbit01` at the same whole step. Agreement narrows the search to the shared physics, the inputs or your reference. If only the image looks wrong, pause and test the camera and rendering separately.
 
-The Mac build has 16 registered tests. [Build and launch instructions](Perihelion/README.md#build-and-test-on-this-mac) include the command to refresh the Finder copy.
+The Mac build has 19 registered tests. [Build and launch instructions](Perihelion/README.md#build-and-test-on-this-mac) include the command to refresh the Finder copy.

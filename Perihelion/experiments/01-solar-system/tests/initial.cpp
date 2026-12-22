@@ -5,8 +5,9 @@
 int main() {
     using namespace perihelion;
     const auto state = circle::initial_state();
-    const auto [b1,b2] = state;
-    const auto [a1,a2] = gravity(state);
+    const auto b1 = state[0], b2 = state[1];
+    const auto a = gravity(state);
+    const auto a1 = a[0], a2 = a[1];
     const double m1 = b1.mu / circle::G, m2 = b2.mu / circle::G;
     const Vec3 momentum = m1*b1.velocity + m2*b2.velocity;
     const Vec3 center = (1/(m1+m2)) * (m1*b1.position + m2*b2.position);

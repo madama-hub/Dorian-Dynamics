@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.5 · Mutual gravity
+
+[Add up to seven more bodies](MUTUAL-GRAVITY.md) with `B`. Use `G` and follow a body to inspect the accelerations. A tilted three-body triangle gave a maximum vertex error of 1,246.98 m at 2,000 steps over one period. The independent four-body acceleration comparison passed in all 24 input orders. Repeating the default app insertion at finer steps also showed second-order convergence over the first time window.
+
 ## Perihelion 0.4 · Inclined ellipses
 
 Open **Edit orbit** with `E`. Try the **0.50 / 30°** preset. Starting replaces the current timeline. The [ellipse walkthrough](ELLIPSE.md) derives the starting state, explains how to adjust it and reports the measured errors. The finest 16,384-step trial for the preset had a maximum sampled position error of 659.031 m over one period. The 100-period angular error was −0.001318 rad. Run `Perihelion/build/ellipse_tests` and `Perihelion/build/scene_tests elements` after building to see the physics and replay results.
@@ -77,13 +81,13 @@ All six original CTest cases passed in 0.1, including paired runs with interleav
 
 ## Limits
 
-The tables cover one idealized circular period. The 0.3 test adds a separate 100-period endpoint check. The 0.4 study checks selected bound ellipses separately. Unresolved close approaches, real ephemerides, many-body dynamics, performance and interactive display rates remain unvalidated. Gravity rejects coincident point masses at evaluated states. It does not detect all collisions between steps. Exports used binary64 round-trip precision. Different compilers or hardware can change the last digits.
+The tables cover one idealized circular period. The 0.3 test adds a separate 100-period endpoint check. The 0.4 study checks selected bound ellipses separately. The 0.5 checks cover selected many-body cases. Close encounters beyond the fixed-step resolution, real ephemerides, performance and interactive display rates remain unvalidated. Gravity rejects coincident point masses at evaluated states. It does not detect all collisions between steps. Exports used binary64 round-trip precision. Different compilers or hardware can change the last digits.
 
 ## From the first orbit to the interactive Solar System
 
 The 0.2 build passed all nine tests. Driving the viewer with simulated 24, 60 and 120 Hz callbacks gave exactly the same positions and velocities as the headless simulation at step 4,000. A fresh 0.2 build also reproduced the seven 0.1 CSVs byte for byte. These comparisons test the separation of playback from physics. They do not measure screen performance.
 
-Extend the solver to many bodies. Initialize from one epoch of [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/app.html) and reserve later dates for comparison. Document time scale, origin, axes, units and any bodies omitted. Avoid counting both a planetary system barycenter's full mass and its individual members.
+Initialize from one epoch of [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/app.html) and reserve later dates for comparison. Document time scale, origin, axes, units and any bodies omitted. Avoid counting both a planetary system barycenter's full mass and its individual members.
 
 Before adding the Roadster, demonstrate the Solar System with no mission loaded. Follow Earth and the Moon, select Mars, rewind from a saved state and resume. See the [interactive milestones](../../DESIGN.md#roadmap).
 

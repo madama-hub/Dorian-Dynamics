@@ -1,6 +1,10 @@
-# Rewinding an orbit · Perihelion 0.3 and 0.4
+# Rewinding a simulation · Perihelion 0.3 through 0.5
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+**For 0.5** each insertion starts a new timeline at the previous run's last complete step, with the old relative states preserved. Save first to keep the parent run. The initial state and its new center-of-mass frame define time zero. Return restarts that configuration. For three to nine bodies each checkpoint window spans the reference binary period, even when the trajectory never repeats. Each window contains 16,000 fixed steps of about 39.27 s, or 500 steps per wall second at 1×. Rewind covers up to 4,000 windows of history. An unresolved close approach ends the forecast and pauses the simulation on arrival.
+
+**Format 3** stores the ordered list of gravitational parameters, initial positions and velocities, current state, step length, clock, rate, camera and complete intervening window checkpoints. The loader reconstructs the acceleration cache and replays the final partial window to check the stored state. The original binary still writes format 2 and can load format 1. In the [three-body test](tests/scene_tests.cpp), the file was saved at 39,665.5 steps. After restoring, rewinding and changing playback speed, the state matched uninterrupted integration exactly at step 54,665 on this build. This measures replay consistency. The [accuracy study](../experiments/01-solar-system/MUTUAL-GRAVITY.md) separately checks physical error.
 
 **For 0.4** the timing examples below describe the original circle. Each nominal period takes 128 billion playhead ticks. Divide by the [steps per orbit](../experiments/01-solar-system/ELLIPSE.md) for your eccentricity to get ticks per step. Checkpoints remain one nominal period apart. Restoring from the closest earlier checkpoint requires at most one period minus one step of integration.
 

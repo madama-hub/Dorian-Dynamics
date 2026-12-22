@@ -30,7 +30,7 @@ struct Elements {
         return 65536;
     }
 
-    perihelion::Pair initialState() const {
+    perihelion::Bodies initialState() const {
         if (!valid()) throw std::invalid_argument("Orbit settings outside the supported range");
         if (*this == Elements{}) return circle::initial_state();
         const double e = eccentricity();

@@ -131,10 +131,90 @@ static void editOrbit() {
     std::cout << "Orbit preview, limits, nudge, presets, cancel, apply and restart passed\n";
 }
 
+static void addBodies() {
+    Display d;
+    const auto size=NSMakeSize(1280,800);
+    auto click=[&](double x,double y) { d.perform(d.pick(NSMakePoint(x,y),size)); };
+    d.playback.advance(std::chrono::milliseconds(3051));
+    d.perform(Action::secondary);
+    const auto before=Snapshot::encode(d.playback,d.camera);
+    click(135,601);
+    if (!d.insertion || d.visible().count()!=3) throw std::runtime_error("Missed Add body");
+    for (int i=0;i<Insertion::count;++i) {
+        const auto slider=d.pick({100.,616.-i*56},size);
+        if (!isSlider(slider) || int(slider)!=int(Action::mass)+i)
+            throw std::runtime_error("Placement slider hit");
+        d.slide(slider,400);
+        d.perform(Action::increase);
+        if (d.insertion->value[i]!=Insertion::maximum[i]) throw std::runtime_error("Upper bound");
+        d.slide(slider,10);
+        d.perform(Action::decrease);
+        if (d.insertion->value[i]!=Insertion::minimum[i]) throw std::runtime_error("Lower bound");
+    }
+    d.perform(Action::previousField);
+    d.perform(Action::increase);
+    if (d.insertion->value[Insertion::speed]!=1) throw std::runtime_error("Keyboard placement");
+    click(85,326);
+    if (d.preview || d.insertion || before!=Snapshot::encode(d.playback,d.camera))
+        throw std::runtime_error("Cancel changed session");
+    d.perform(Action::reset);
+    click(135,601);
+    d.insertion->value[Insertion::radius]=80;
+    d.insertion->value[Insertion::angle]=0;
+    d.updateInsertion();
+    d.perform(Action::apply);
+    if (d.validInsertion || !d.preview || d.playback.count()!=2)
+        throw std::runtime_error("Coincident placement accepted");
+    d.perform(Action::cancel);
+    click(135,601);
+    capture(d,@"insertion.png",1280,800);
+    capture(d,@"compact.png",800,540);
+    click(195,326);
+    if (d.preview || d.playback.count()!=3 || d.playback.paused() || d.playback.latest())
+        throw std::runtime_error("Add and run");
+    auto body=d.projection(size).project(d.playback.positions().back());
+    click(body.x,body.y);
+    if (d.camera.target!=3) throw std::runtime_error("Pick third body");
+    d.perform(Action::fit);
+    d.playback.advance(std::chrono::seconds(11));
+    click(100,557);
+    if (!d.vectors) throw std::runtime_error("Gravity switch");
+    capture(d,@"gravity.png",1280,800);
+    d.perform(Action::secondary);
+    capture(d,@"pulls.png",1280,800);
+    d.perform(Action::fit);
+    for (int i=4; i<=maxBodies; ++i) {
+        d.perform(Action::add);
+        d.perform(Action::apply);
+        if (d.playback.count()!=i || d.playback.current()) throw std::runtime_error("Repeated add");
+        d.playback.advance(std::chrono::seconds(i==4 ? 13 : 1));
+        if (i==4) {
+            capture(d,@"nbody.png",1280,800);
+            auto url=[NSURL fileURLWithPath:@"multibody.perihelion"];
+            saveFile(url,d.playback,d.camera);
+            const auto opened=openFile(url);
+            if (opened.playback.simulation().bodies()!=d.playback.simulation().bodies())
+                throw std::runtime_error("Mac save with added bodies");
+        }
+    }
+    d.perform(Action::add);
+    if (d.preview) throw std::runtime_error("Exceeded editor limit");
+    d.perform(Action::reset);
+    capture(d,@"nine.png",1280,800);
+    d.perform(follow(9));
+    if (d.playback.count()!=9 || d.playback.current() || d.camera.target!=9)
+        throw std::runtime_error("Nine-body restart or focus");
+    d.perform(Action::edit);
+    d.perform(Action::apply);
+    if (d.playback.count()!=2 || d.camera.target!=0) throw std::runtime_error("Return to binary");
+    std::cout << "Add, adjust, cancel, apply, follow, save, restart and return to binary passed\n";
+}
+
 int main(int argc, char** argv) {
     @autoreleasepool {
         if (argc>1) {
             if (std::string_view(argv[1])=="edit") editOrbit();
+            else if (std::string_view(argv[1])=="add") addBodies();
             else fileTest();
             return 0;
         }

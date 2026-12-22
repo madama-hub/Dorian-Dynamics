@@ -4,6 +4,10 @@
 #include <cstdint>
 
 namespace viewer {
+inline constexpr std::array<unsigned,maxBodies> tint{
+    0xffb875,0x79dffb,0xbe9bff,0x67e3ba,0xff8087,0xf5df79,0x87a5ff,0xf89dca,0xa5df73
+};
+
 struct Globe {
     Pixel center;
     double radius; // visual radius, meters

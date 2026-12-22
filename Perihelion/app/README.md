@@ -1,12 +1,20 @@
-# Perihelion 0.4 · From orbital mechanics to a Mac window
+# Perihelion 0.5 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
 In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. The orbit starts automatically. The application is self-contained on this Mac.
 
+## Add a body
+
+1. Save with ⌘S if you want to keep the current timeline. Press **B** or choose **Add body**. The simulation waits at its last completed step.
+2. Drag the five sliders or use up/down to select a row and left/right to adjust it. Mass is measured in secondary masses. Distance and speed refer to the current center of mass. Azimuth chooses the starting direction in XY and tilt rotates the tangent out of the plane. The preview map reports speeds relative to the **new** center of mass.
+3. **Add & run** or Return starts at time zero with all the bodies. Escape cancels. Repeat up to nine bodies. Solid paths show the elapsed part of the current window. Dashed paths forecast the rest. If a body escapes the view, press **R**.
+4. Press **G**. White arrows show the projected direction of acceleration. Click a body to see the individual contributions and net magnitude in mm/s². Use **0** for the center of mass. The [worked example](../experiments/01-solar-system/MUTUAL-GRAVITY.md) explains the vector sum and the numerical tests.
+5. The app pauses if an encounter becomes too fast for the fixed step. Rewind with **J**, restart with Return, or use **E** to create a fresh binary.
+
 ## Change the orbit
 
-Choose **Edit orbit** in the top left or press `E`. The original simulation waits while the preview shows the new starting state at periapsis. The dashed circle stays in the original XY plane. The colored curves show the numerical prediction and the arrows show forward motion.
+Choose **Edit orbit** or **New binary** in the top left or press `E`. The original simulation waits while the preview shows the new starting state at periapsis. The dashed circle stays in the original XY plane. The colored curves show the numerical prediction and the arrows show forward motion.
 
 | Action in the editor | Control |
 | --- | --- |
@@ -21,7 +29,7 @@ Use ⌘S **before editing** to preserve your current timeline. After starting, �
 
 ## Try the timeline
 
-1. **Press F twice.** At 4× an orbit takes eight seconds. Watch the step number increase. Press S to slow down.
+1. **Press F twice.** At 4× one time window takes eight seconds. For a binary that is one nominal orbit. Watch the step number increase. Press S to slow down.
 2. **Press J.** The time and the step number now decrease. Press Space to pause. Drag the white handle to any point between **Start** and **Latest**. Click either label to jump there. The timeline covers the history reached so far, so its handle stays at the right edge while you simulate new time.
 3. **Press comma and then period.** Each moves to an adjacent whole integration step. The clock reports days and time since the synthetic epoch.
 4. **Save a snapshot** with ⌘S. Choose a filename and a folder you want to keep. Press Return to restart. Open the saved `.perihelion` file with ⌘O. It reopens paused at the saved instant with the earlier history, speed and camera. Press Space to continue forward.
@@ -41,7 +49,9 @@ Use ⌘S **before editing** to preserve your current timeline. After starting, �
 | Move the point of interest | Shift-drag or right-drag |
 | Zoom | Pinch, scroll, use the right-side magnifiers or press `+` / `−` |
 | Roll around the viewing direction | Two-finger rotation gesture |
-| Follow the primary or secondary | Click a sphere or press `1` / `2` |
+| Add another mass / configure a binary | `B` / `E` |
+| Show gravity arrows and focused acceleration details | `G` |
+| Follow a body | Click a sphere or press `1` through `9` |
 | Center on the barycenter and keep the angle | `0` |
 | Reset distance, pan, angle and focus | `R` |
 | Pause either direction or start forward | Space |
@@ -115,11 +125,13 @@ For each pixel near a projected body, `View::ray` supplies a unit direction $\ma
 
 ## 4. What was verified
 
+- The [0.5 tests](../experiments/01-solar-system/MUTUAL-GRAVITY.md) cover selection through body nine, insertion slider limits, cancel, restart, a coincident position, close-encounter stopping, loading a nine-body run and replaying through multiple checkpoints. The installed app was exercised with keyboard controls for additions, focus, speed, rewind and centering.
+
 - The [0.4 benchmark](../experiments/01-solar-system/ELLIPSE.md) checks an independent Kepler solution. The editor test covers slider bounds, small adjustments, cancel, presets, starting a run and retaining settings on restart. The other replay checks include 0.3 compatibility and a retrograde ellipse.
 
 - [`scene_tests.cpp`](tests/scene_tests.cpp) supplied 24, 60 and 120 Hz callback schedules for 32 seconds. Every run reached step 4,000 with both position and velocity vectors exactly matching the headless C++ run. This checks scheduling independence. It does not measure screen refresh performance.
 - The same tests checked focus at both poles, projection at two depths, translation by trillions of meters, panning, pause, speed changes, the first display midpoint and a single step.
-- [`render.mm`](tests/render.mm) renders five views using the same display code and checks the controls and simulation state. CTest writes `binary.png`, `rewind.png`, `follow.png`, `edge.png` and `help.png` into the build directory.
+- [`render.mm`](tests/render.mm) renders binary and many-body views using the same display code and checks the controls and simulation state. CTest writes `binary.png`, `rewind.png`, `follow.png`, `edge.png` and `help.png` into the build directory.
 - In the running app, a drag at paused step 40 changed the azimuth from −26.4° to −95.1° and the elevation from 32.7° to 70.5°. Wheel zoom moved the camera from 255,000 km to 372,883 km and back, still on step 40. Body focus, view reset, speed changes and restart were also exercised. Pinch and trackpad rotation have handlers but were not physically tested.
 - [Experiment 01](../experiments/01-solar-system/README.md) measured **516.771 m** relative closing error at 4,000 steps. The [100-orbit test](TIMELINE.md) separately measures longer-term drift and compares replay with uninterrupted integration.
 

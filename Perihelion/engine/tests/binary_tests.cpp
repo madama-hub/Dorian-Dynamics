@@ -17,9 +17,10 @@ void rejects(Function f) {
 }
 
 void forces() {
-    Pair p{Body{7, {1,2,3}, {}}, Body{11, {1,5,7}, {}}};
+    Bodies p{Body{7, {1,2,3}, {}}, Body{11, {1,5,7}, {}}};
     const auto a = gravity(p);
     require(norm(a[0] - Vec3{0,33.0/125,44.0/125}) < 1e-14, "3D direction");
+    require(!std::signbit(a[0].x) && std::signbit(a[1].x), "Signed zeros in binary export");
     require(norm(7*a[0] + 11*a[1]) < 1e-14, "Action and reaction");
     std::swap(p[0],p[1]);
     require(gravity(p)[0] == a[1], "Exchange symmetry");
@@ -41,16 +42,17 @@ void forces() {
 
 void integration() {
     // A collision exactly at the drift endpoint must not partially commit.
-    const Pair p{Body{1, {0,0,0}, {}}, Body{1, {1,0,0}, {}}};
+    const Bodies p{Body{1, {0,0,0}, {}}, Body{1, {1,0,0}, {}}};
     Simulation collision(p, 1);
     rejects<std::domain_error>([&]{ collision.step(); });
     require(collision.bodies() == p && collision.steps() == 0, "Failed step changed state");
 
     // 3D pair with a moving origin, asymmetric GM and nonzero z velocity.
-    const Pair moving{Body{2, {1,2,3}, {1,0,1}}, Body{3, {1,2,5}, {0,1,1}}};
+    const Bodies moving{Body{2, {1,2,3}, {1,0,1}}, Body{3, {1,2,5}, {0,1,1}}};
     Simulation s(moving, 0.25);
     s.step();
-    const auto& [one, two] = s.bodies();
+    const auto& one = s.bodies()[0];
+    const auto& two = s.bodies()[1];
     require(one.position == Vec3{1.25,2,3.2734375} &&
             two.position == Vec3{1,2.25,5.234375}, "Drift must use half-step velocity");
     const auto a = gravity(s.bodies());
@@ -60,8 +62,8 @@ void integration() {
 }
 
 void independence() {
-    const Pair p{Body{2, {}, {0,-0.5,0}}, Body{1, {2,0,0}, {0,0.5,0}}};
-    Pair q = p;
+    const Bodies p{Body{2, {}, {0,-0.5,0}}, Body{1, {2,0,0}, {0,0.5,0}}};
+    Bodies q = p;
     q[0].mu = 1.7;
     q[1].velocity.z = 0.3;
     Simulation a(p,0.01), b(q,0.002), solo_a = a, solo_b = b;
@@ -75,7 +77,8 @@ void independence() {
 
     // Break the exact 4:1 symmetry of the circular benchmark. This pair's
     // center translates, and the two velocities are not scaled copies.
-    const auto& [one, two] = b.bodies();
+    const auto& one = b.bodies()[0];
+    const auto& two = b.bodies()[1];
     const Vec3 p0 = q[0].mu*q[0].velocity + q[1].mu*q[1].velocity;
     const Vec3 p1 = one.mu*one.velocity + two.mu*two.velocity;
     const Vec3 c0 = q[0].mu*q[0].position + q[1].mu*q[1].position;

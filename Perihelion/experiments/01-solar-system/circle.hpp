@@ -11,7 +11,7 @@ inline constexpr double mu = mu1 + mu2;
 inline const double speed = std::sqrt(mu / separation);
 inline const double period = 2 * std::numbers::pi * separation / speed; // s
 
-inline perihelion::Pair initial_state() {
+inline perihelion::Bodies initial_state() {
     const perihelion::Vec3 q{separation, 0, 0}, u{0, speed, 0};
     const double f1 = -mu2 / mu, f2 = mu1 / mu;
     return {perihelion::Body{mu1, f1*q, f1*u}, perihelion::Body{mu2, f2*q, f2*u}};

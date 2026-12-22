@@ -29,7 +29,7 @@ void clocks() {
             camera.orbit(2, 0.02);
             camera.zoom(frame % 2 ? .01 : -.01);
             const auto current = player.positions();
-            const auto pixel = camera.view(1200, 800, current).project(current[1]);
+            const auto pixel = camera.view(1200, 800, current, player.center(current)).project(current[1]);
             check(pixel.depth > 0 && std::isfinite(pixel.x), "Bad projection during playback");
             check(player.simulation().steps() == std::uint64_t(time.count()/8'000'000),
                   "Wrong integer step");
@@ -140,7 +140,7 @@ void snapshots() {
     Camera c;
     c.focus(2);
     c.orbit(17,34);
-    c.pan(15,-24,c.view(1000,700,p.positions()));
+    c.pan(15,-24,c.view(1000,700,p.positions(),{}));
     c.zoom(-.25);
     c.roll = -.321;
     same(p, Snapshot::decode(Snapshot::encode(p,c)).playback);
@@ -220,11 +220,113 @@ check 9555730405160218035
     std::cout << "Legacy 0.3 file, polar, retrograde and eccentric replay passed\n";
 }
 
+void insertionAccuracy() {
+    // At 11 s on the playback clock the three bodies are still well separated.
+    // Continue through the first close pass and compare at the window boundary.
+    const auto initial=Insertion(2).initialState(circle::initial_state());
+    const double h=circle::period/Playback::multiSteps;
+    perihelion::Simulation a(initial,h), b(initial,h/2), c(initial,h/4);
+    double coarse=0, fine=0, closest=1e10;
+    for (int step=1;step<=Playback::multiSteps;++step) {
+        a.step();
+        for (int k=0;k<2;++k) b.step();
+        for (int k=0;k<4;++k) c.step();
+        for (int i=0;i<3;++i) {
+            coarse=std::max(coarse,norm(a.bodies()[i].position-b.bodies()[i].position));
+            fine=std::max(fine,norm(b.bodies()[i].position-c.bodies()[i].position));
+            for (int j=0;j<i;++j)
+                closest=std::min(closest,norm(a.bodies()[i].position-a.bodies()[j].position));
+        }
+        if (step==5500 || step==Playback::multiSteps)
+            std::cout << "Default insertion through step " << step << ", closest " << closest/1000
+                      << " km, max position differences " << coarse << " and " << fine
+                      << " m, order " << std::log2(coarse/fine) << '\n';
+    }
+    check(coarse/fine>3.4 && coarse/fine<4.6,"Missing second order in default insertion");
+}
+
+void multiReplay() {
+    insertionAccuracy();
+    Playback binary(Elements{50,30});
+    binary.advance(7013ms);
+    const auto& original=binary.simulation().bodies();
+    auto initial=Insertion(2).initialState(original);
+    const auto frame=barycenter(initial);
+    check(norm(frame.position)<1e-7 && norm(frame.velocity)<1e-11,"Wrong inertial frame");
+    check(norm((initial[1].position-initial[0].position)-(original[1].position-original[0].position))<1e-7 &&
+          norm((initial[1].velocity-initial[0].velocity)-(original[1].velocity-original[0].velocity))<1e-11,
+          "Insertion changed an existing relative state");
+    const auto a=gravity(initial);
+    for (int i=0; i<2; ++i) {
+        const auto q=initial[2].position-initial[i].position;
+        const auto contribution=(initial[2].mu/std::pow(norm(q),3))*q;
+        check(norm(a[i]-binary.simulation().acceleration()[i]-contribution)<1e-15,
+              "Third body did not affect the binary correctly");
+    }
+    // A wide, light third body leaves room to cross multiple checkpoint windows.
+    Insertion outer(2);
+    outer.value={5,360,240,530,52};
+    initial=outer.initialState(circle::initial_state());
+    Playback p(initial);
+    p.advance(79331ms);
+    check(p.simulation().steps()==39665 && !p.paused(),"Wrong window or solver step");
+    Camera c;
+    c.focus(3);
+    const auto data=Snapshot::encode(p,c);
+    auto loaded=Snapshot::decode(data);
+    auto& q=loaded.playback;
+    same(p,q);
+    check(q.paused() && loaded.camera.target==3 &&
+          Snapshot::encode(q,loaded.camera)==data,"Third body save");
+    q.rewind();
+    q.advance(49s);
+    q.playForward();
+    q.advance(49s);
+    same(p,q);
+    q.seek(0);
+    q.changeSpeed(2);
+    q.playForward();
+    q.advance(19832750us);
+    same(p,q);
+    auto uninterrupted=p.simulation();
+    for (int i=0;i<15000;++i) uninterrupted.step();
+    q.advance(7500ms);
+    check(q.simulation().bodies()==uninterrupted.bodies() && q.simulation().steps()==54665,
+          "Restored trajectory changed");
+    std::cout << "Three bodies saved at 39665.5 steps, bitwise replay to 54665\n";
+    auto nine=initial;
+    for (int n=3; n<maxBodies; ++n) nine=Insertion(n).initialState(nine);
+    Playback system(nine);
+    system.advance(333ms);
+    c.focus(maxBodies);
+    same(system,Snapshot::decode(Snapshot::encode(system,c)).playback);
+    check(system.guide().front().size()==maxBodies,"Lost a forecast");
+
+    // Fast parallel approach to the secondary. No artificial bounce or softening.
+    Insertion near(2);
+    near.value={75,82,0,800,0};
+    Playback close(near.initialState(circle::initial_state()));
+    close.advance(100s);
+    check(close.encounter() && close.paused() && close.current()>0 &&
+          close.current()<Playback::orbit && close.guide().size()<801,"Unresolved encounter");
+    const auto last=close.current();
+    close.singleStep();
+    check(close.current()==last,"Skipped through encounter");
+    same(close,Snapshot::decode(Snapshot::encode(close,Camera{})).playback);
+    close.rewind();
+    close.advance(1s);
+    check(close.current()<last && !close.encounter(),"Failed to rewind after encounter");
+    close.seek(1);
+    check(close.current()==last && close.encounter(),"Unexpected encounter replay");
+    std::cout << "Nine-body round trip and close-approach stop at step "
+              << close.simulation().steps() << " passed\n";
+}
+
 void projection() {
     Playback p;
     const auto bodies = p.positions();
     Camera c;
-    auto v = c.view(1200,800,bodies);
+    auto v = c.view(1200,800,bodies,p.center(bodies));
     auto near = v.project(v.eye + 1e8*v.forward + 1e7*v.right);
     auto far = v.project(v.eye + 2e8*v.forward + 1e7*v.right);
     std::cout << "Offset at 100,000 / 200,000 km: " << near.x-v.cx << " / " << far.x-v.cx << " pt\n";
@@ -233,18 +335,18 @@ void projection() {
     for (int i : {1, 2}) {
         c.focus(i);
         c.orbit(320, i == 1 ? 2000 : -2000);
-        v = c.view(1200,800,bodies);
+        v = c.view(1200,800,bodies,p.center(bodies));
         auto pixel = v.project(bodies[i-1]);
         check(std::hypot(pixel.x-600,pixel.y-400) < 1e-8, "Lost focus at pole");
         check(norm(v.ray(pixel.x,pixel.y)-v.forward) < 1e-12, "Inverse projection");
         c.pan(120,-70,v);
-        auto moved = c.view(1200,800,bodies).project(bodies[i-1]);
+        auto moved = c.view(1200,800,bodies,p.center(bodies)).project(bodies[i-1]);
         check(std::hypot(moved.x-720,moved.y-330) < 1e-8, "Pan scale");
     }
     c = Camera{};
-    v = c.view(1200,800,bodies);
+    v = c.view(1200,800,bodies,p.center(bodies));
     const Vec3 translation{1.5e11,-2e11,4e12};
-    auto shifted = c.view(1200,800,{bodies[0]+translation,bodies[1]+translation});
+    auto shifted = c.view(1200,800,{bodies[0]+translation,bodies[1]+translation},p.center(bodies)+translation);
     auto a = v.project(bodies[1]), b = shifted.project(bodies[1]+translation);
     check(std::hypot(a.x-b.x,a.y-b.y) < 1e-6, "Lost precision after large translation");
     c.zoom(-2);
@@ -255,6 +357,7 @@ void projection() {
 int main(int argc, char** argv) try {
     if (argc != 2) return 2;
     if (std::string_view(argv[1]) == "camera") projection();
+    else if (std::string_view(argv[1]) == "many") multiReplay();
     else if (std::string_view(argv[1]) == "elements") editedReplay();
     else if (std::string_view(argv[1]) == "long") longReplay();
     else if (std::string_view(argv[1]) == "timeline") timeline();

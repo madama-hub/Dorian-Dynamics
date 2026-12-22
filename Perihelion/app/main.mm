@@ -28,19 +28,25 @@ using Clock = std::chrono::steady_clock;
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString*)accessibilityRole { return NSAccessibilityGroupRole; }
-- (NSString*)accessibilityLabel { return display.preview ? @"Orbit preview. Left and right change eccentricity, up and down change inclination. Return starts a new timeline, Escape cancels." :
-                             @"Binary orbit, press E to edit or question mark for controls"; }
+- (NSString*)accessibilityLabel { if (display.insertion) return @"Add body preview. Up and down select a field. Left and right adjust. Return adds and runs, Escape cancels.";
+    return display.preview ? @"Orbit preview. Left and right change eccentricity, up and down change inclination. Return starts a new timeline, Escape cancels." :
+                             @"Press B to add a body, E to configure a binary, G for gravity arrows or question mark for controls"; }
 - (NSString*)accessibilityValue {
     auto& c = display.activeCamera();
     const auto elements=display.visible().elements();
-    NSString *focus = c.target == 0 ? @"Barycenter" : c.target == 1 ? @"Primary" : @"Secondary";
+    NSString *focus = c.target == 0 ? @"Barycenter" : bodyTitle(c.target-1);
+    NSString *details=display.visible().multi() ? @"Mutual gravity" :
+        [NSString stringWithFormat:@"eccentricity %.2f, inclination %d degrees",elements.eccentricity(),elements.degrees];
+    if (display.insertion) details=[NSString stringWithFormat:@"%@ %@. %@",display.fieldName(display.selectedField),
+        display.fieldValue(display.selectedField),display.validInsertion ? @"" : @"Too close"];
+    else if (display.playback.encounter()) details=@"Close encounter. Rewind to continue.";
     return [NSString stringWithFormat:@"%@, %@, azimuth %.1f degrees, elevation %.1f degrees, "
-            @"distance %.0f km, %.3g times playback, step %llu, latest step %llu, eccentricity %.2f, inclination %d degrees, %@",
-            focus,display.preview ? @"orbit preview" : display.playback.paused() ? @"paused" : display.playback.reversing() ? @"rewinding" : @"running",
+            @"distance %.0f km, %.3g times playback, step %llu, latest step %llu, %d bodies, %@, %@",
+            focus,display.insertion ? @"adding body" : display.preview ? @"orbit preview" : display.playback.paused() ? @"paused" : display.playback.reversing() ? @"rewinding" : @"running",
             c.azimuth*180/std::numbers::pi,c.elevation*180/std::numbers::pi,c.distance/1000,
             display.playback.speed(),(unsigned long long)display.playback.simulation().steps(),
             (unsigned long long)(display.playback.latest()/display.playback.stepTicks()),
-            elements.eccentricity(),elements.degrees,display.notice ?: @""];
+            display.visible().count(),details,display.notice ?: @""];
 }
 
 - (void)viewDidMoveToWindow {
@@ -81,7 +87,9 @@ using Clock = std::chrono::steady_clock;
     panel.title = saving ? @"Save simulation snapshot" : @"Open simulation snapshot";
     panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"perihelion"]];
     if (saving) {
-        panel.nameFieldStringValue = [NSString stringWithFormat:@"Binary orbit - Step %llu.perihelion",
+        NSString* name=display.playback.multi() ?
+            [NSString stringWithFormat:@"%d bodies",display.playback.count()] : @"Binary orbit";
+        panel.nameFieldStringValue = [NSString stringWithFormat:@"%@ - Step %llu.perihelion",name,
             (unsigned long long)display.playback.simulation().steps()];
     }
     if ([panel runModal] == NSModalResponseOK) {
@@ -138,7 +146,7 @@ using Clock = std::chrono::steady_clock;
     previous = start = [self point:event];
     pressed = display.pick(start,self.bounds.size);
     dragged = NO;
-    if (pressed==Action::eccentricity || pressed==Action::inclination) {
+    if (isSlider(pressed)) {
         display.slide(pressed,start.x);
         self.needsDisplay = YES;
     }
@@ -153,7 +161,7 @@ using Clock = std::chrono::steady_clock;
 - (void)mouseDragged:(NSEvent*)event {
     if (display.help) return;
     const auto p = [self point:event];
-    if (pressed==Action::eccentricity || pressed==Action::inclination) {
+    if (isSlider(pressed)) {
         display.slide(pressed,p.x);
         self.needsDisplay = YES;
         return;
@@ -207,12 +215,12 @@ using Clock = std::chrono::steady_clock;
     Action action = Action::none;
     if (display.preview) {
         switch ([key characterAtIndex:0]) {
-            case 27: case 'e': action=Action::cancel; break;
+            case 27: case 'e': case 'b': action=Action::cancel; break;
             case '\r': action=Action::apply; break;
-            case NSLeftArrowFunctionKey: action=Action::lessE; break;
-            case NSRightArrowFunctionKey: action=Action::moreE; break;
-            case NSDownArrowFunctionKey: action=Action::lessI; break;
-            case NSUpArrowFunctionKey: action=Action::moreI; break;
+            case NSLeftArrowFunctionKey: action=display.insertion?Action::decrease:Action::lessE; break;
+            case NSRightArrowFunctionKey: action=display.insertion?Action::increase:Action::moreE; break;
+            case NSDownArrowFunctionKey: action=display.insertion?Action::nextField:Action::lessI; break;
+            case NSUpArrowFunctionKey: action=display.insertion?Action::previousField:Action::moreI; break;
             case 'r': action=Action::fit; break;
             case '-': action=Action::zoomOut; break;
             case '=': case '+': action=Action::zoomIn; break;
@@ -223,6 +231,8 @@ using Clock = std::chrono::steady_clock;
     }
     switch ([key characterAtIndex:0]) {
         case 'e': action=Action::edit; break;
+        case 'b': action=Action::add; break;
+        case 'g': action=Action::vectors; break;
         case ' ': action=Action::play; break;
         case '.': action=Action::step; break;
         case ',': action=Action::back; break;
@@ -232,8 +242,8 @@ using Clock = std::chrono::steady_clock;
         case '\r': action=Action::reset; break;
         case 'r': action=Action::fit; break;
         case '0': action=Action::center; break;
-        case '1': action=Action::primary; break;
-        case '2': action=Action::secondary; break;
+        case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
+            action=follow([key characterAtIndex:0]-'0'); break;
         case '-': case '_': action=Action::zoomOut; break;
         case '+': case '=': action=Action::zoomIn; break;
         case 's': case '[': action=Action::slower; break;
@@ -288,7 +298,9 @@ using Clock = std::chrono::steady_clock;
         entry.tag = NSInteger(action);
         entry.target = self;
     };
-    item(@"Edit Orbit",Action::edit);
+    item(@"Add Body…",Action::add);
+    item(@"Edit Binary Orbit…",Action::edit);
+    item(@"Toggle Gravity Arrows",Action::vectors);
     item(@"Pause or Resume",Action::play);
     item(@"Rewind or Pause",Action::rewind);
     item(@"Step Backward",Action::back);
@@ -297,7 +309,7 @@ using Clock = std::chrono::steady_clock;
     item(@"Go to Latest",Action::latest);
     item(@"Faster",Action::faster);
     item(@"Slower",Action::slower);
-    item(@"Restart Orbit",Action::reset);
+    item(@"Restart Run",Action::reset);
     [view addItem:NSMenuItem.separatorItem];
     item(@"Follow Primary",Action::primary);
     item(@"Follow Secondary",Action::secondary);

@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.4 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.5 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -14,7 +14,9 @@
 
 **Implemented in 0.4.** [Edit orbit](experiments/01-solar-system/ELLIPSE.md) creates a separate preview with eccentricity from 0 to 0.80 and inclination from 0° to 180°. Hold the relative semimajor axis at 100,000 km. Set the position at periapsis on +x and tilt the velocity around that axis. A fixed step per run resolves the faster motion near periapsis. Saving now includes the settings in format 2. Format 1 remains readable.
 
-**Future modes.** Reference will display external ephemerides with provenance. Simulation will use one starting state and independently integrate forward. Sandbox will allow edited copies of starting conditions. Keep the distinction visible to users. No mode framework is needed for the current analytic test.
+**Implemented in 0.5.** [Mutual gravity](experiments/01-solar-system/MUTUAL-GRAVITY.md) advances an ordered list of massive bodies. The editor appends bodies up to a total of nine, moves to the new barycentric frame and starts a fresh timeline. It shows a forecast, elapsed paths, gravity directions and a breakdown of the acceleration of a selected body. Three or more bodies use snapshot format 3. Close approaches that violate the step guard pause playback.
+
+**Next study.** Import one frozen Solar System epoch. Verify the units, origin, time scale and mass assignments before integrating real data.
 
 ## The machine and the tools
 
@@ -30,7 +32,7 @@ Local inspection found an arm64 MacBook Pro with an M1 Pro, six performance and 
 
 ## Architecture
 
-This diagram shows the target application. Version 0.4 implements the interactive and command-line paths for the same binary, with independent analysis of recorded states. No graphics library enters the solver.
+This diagram shows the target application. Version 0.5 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
 
 ```text
       Interactive map                  Batch runner
@@ -69,7 +71,7 @@ A 24 fps and a 60 fps replay should use the same trajectory file. Changing the c
 
 ### Folder map
 
-The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.4. The map below also includes future directories. The simulation currently lives in the engine, and the viewer owns playback. The app owns the binary checkpoints. A general session layer and world catalogue are future work.
+The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.5. The map below also includes future directories. The simulation currently lives in the engine, and the viewer owns playback. The app owns the playback checkpoints. A general session layer and world catalogue are future work.
 
 ```text
 Perihelion/
@@ -171,14 +173,14 @@ Compare methods by error against wall time and force evaluations at a common end
 
 ## Roadmap
 
-The stage 1 and 2 binary checks passed in 0.1. The stage 3 [Kepler and energy checks](experiments/01-solar-system/ELLIPSE.md) passed in 0.4. The engine is restricted to pairs, so a lone-body test belongs with the later generalization. Output sampling independence passed. In 0.2, three synthetic display schedules also passed. Sustained frame times remain unmeasured. Remaining thresholds are proposed engineering targets.
+The stage 1 and 2 binary checks passed in 0.1. The stage 3 [Kepler and energy checks](experiments/01-solar-system/ELLIPSE.md) passed in 0.4. A lone-body test and the stage 4 [rotating triangle and four-body checks](experiments/01-solar-system/MUTUAL-GRAVITY.md) passed in 0.5. Output sampling independence passed. In 0.2, three synthetic display schedules also passed. Sustained frame times remain unmeasured. Remaining thresholds are proposed engineering targets.
 
 **Interactive milestones alongside the physics tests**
 
 1. **Explore the binary · completed in 0.2.** The camera can orbit, pan, zoom and follow a selected body while playback runs or pauses. With 24, 60 and 120 Hz simulated callbacks the [playback test](app/tests/scene_tests.cpp) reached step 4,000 with both bodies' positions and velocities exactly equal to those of a headless run on this build.
 2. **Rewind and restore · completed for the binary in 0.3.** Loading, rewinding and resuming reproduced the uninterrupted state at step 400,000 on this Mac. The 100-period position error relative to the analytical solution decreased from 51,677.076 m to 12,919.303 m when the step was halved.
 3. **Change eccentricity and inclination · completed in 0.4.** In the 0.50 / 30° case, the largest sampled one-period error fell to 659.031 m at 16,384 steps. Over 100 periods the peak relative energy error was 3.997 × 10⁻⁷ and the angular error at return was −0.001318 rad.
-4. **During stages 4–6, expand the map.** Extend selection and forecasts to more bodies. Extend replay to new scenarios and add history trails and an epoch readout. Switching focus must preserve the state. Verify that restarting from a checkpoint reproduces the uninterrupted run at a common step. Label the Earth–Moon barycenter correctly until the bodies are resolved.
+4. **Expand the map · synthetic systems completed in 0.5.** Selection, forecasts, elapsed paths, snapshots and replay work for up to nine bodies. Restoring a three-body run matched uninterrupted integration at step 54,665. Stages 5–6 still need an astronomical epoch readout and accurate labeling of the Earth–Moon barycenter until the bodies are resolved.
 5. **After stage 7, open the Solar System with no mission.** Follow Earth and the Moon, switch to Mars, accelerate time, rewind and resume. Measure frame times and memory on the M1 Pro. A proposed target is a 95th-percentile frame time below 16.7 ms at 1920 × 1080 during a 60-second recorded camera path at normal playback. Record achieved simulation speed separately. Only then add the Roadster as the first mission.
 
 | Stage | What we learn | Proposed evidence for advancing |
@@ -201,7 +203,7 @@ The stage 1 and 2 binary checks passed in 0.1. The stage 3 [Kepler and energy ch
 - **Measure numerical uncertainty first.** Begin with steps of 3,600, 1,800 and 900 s, then keep halving as needed. At identical epochs compare $D_h=\lVert\mathbf r_h-\mathbf r_{h/2}\rVert$ and $D_{h/2}$. Where resolved, target $1.8\le\log_2(D_h/D_{h/2})\le2.2$. When that trend holds, the estimated error of the finest solution is $D_{h/2}/3$ because its leading term is one quarter of the preceding error. This is an estimate, with no rigorous upper bound. Flag cancellations and roundoff. Check against a separately implemented DOP853 solution, scaling position and velocity tolerances by units. Require its positions to change by less than 0.1 km on tightening and to agree with the finest Verlet positions within 1 km. Record invariant histories and force costs too.
 - **Then open the comparison data.** Report the norms of the position and velocity differences in km and m/s at each date. Mark differences as unresolved if the numerical uncertainty is comparable. A proposed question for the film is whether the Earth–Moon barycenter comes within 1,000 km of Horizons after 365 days. That round target is independent of the 1 km numerical budget. A well-explained miss is informative. Do not tune the starting state on the withheld dates.
 
-The nine-body case is complete for the declared Sun-plus-eight-system model. Separate moons, Pluto, asteroids, oblateness and relativistic effects are omitted in this baseline. [JPL's ephemeris model](https://ssd.jpl.nasa.gov/doc/Park.2021.AJ.DE440.pdf) includes additional physics and bodies. Step refinement tests the numerical solution of our equations. A difference from Horizons can also reflect force assumptions, parameters, coordinate conversion or starting data. Change one assumption at a time and reserve fresh dates when testing a revised model.
+The proposed model contains the Sun and eight planetary systems. Separate moons, Pluto, asteroids, oblateness and relativistic effects are omitted in this baseline. [JPL's ephemeris model](https://ssd.jpl.nasa.gov/doc/Park.2021.AJ.DE440.pdf) includes additional physics and bodies. Step refinement tests the numerical solution of our equations. A difference from Horizons can also reflect force assumptions, parameters, coordinate conversion or starting data. Change one assumption at a time and reserve fresh dates when testing a revised model.
 
 ### Missions after the Solar System
 

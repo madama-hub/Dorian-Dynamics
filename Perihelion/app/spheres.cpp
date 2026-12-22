@@ -28,9 +28,13 @@ Vec3 material(Vec3 n, int index, double facing, Vec3 sun) {
     double bands = std::sin(35*n.z + 11*clouds + 1.8*std::sin(8*n.x));
     double veins = noise({14*n.x,14*n.y,84*n.z+6*clouds});
     double t = std::clamp(.19*bands + .46*veins + 1.2*clouds - .30, 0., 1.);
-    const Vec3 dark = index == 0 ? Vec3{125,48,21} : Vec3{9,52,101};
-    const Vec3 light = index == 0 ? Vec3{255,220,161} : Vec3{166,237,251};
-    const Vec3 rim = index == 0 ? Vec3{255,159,68} : Vec3{93,198,255};
+    const auto rgb=tint[index];
+    const Vec3 dye{double(rgb>>16),double((rgb>>8)&255),double(rgb&255)};
+    const Vec3 dark = index == 0 ? Vec3{125,48,21} : index==1 ? Vec3{9,52,101} :
+                      Vec3{dye.x*dye.x/560,dye.y*dye.y/560,dye.z*dye.z/560};
+    const Vec3 light = index == 0 ? Vec3{255,220,161} : index==1 ? Vec3{166,237,251} :
+                       .76*dye+Vec3{61,61,61};
+    const Vec3 rim = index == 0 ? Vec3{255,159,68} : index==1 ? Vec3{93,198,255} : dye;
     const Vec3 color = dark + t*(light-dark);
     const double diffuse = std::max(0.,dot(n,sun));
     const double edge = 1-facing;
@@ -42,7 +46,7 @@ Vec3 material(Vec3 n, int index, double facing, Vec3 sun) {
 Globe globe(const View& view, Vec3 point, int index, double height) {
     Pixel p = view.project(point);
     if (p.depth < 1e5) return {p,0,0,index};
-    // Visual glyphs for point masses. Keep both legible at the zoom limits.
+    // Visual glyphs for point masses. Keep all legible at the zoom limits.
     const double size = std::clamp(view.focal*(index == 0 ? 6.4e6 : 4.1e6)/p.depth,
                                    index == 0 ? 6.0 : 4.0, height*.32);
     return {p, size*p.depth/view.focal, size, index};

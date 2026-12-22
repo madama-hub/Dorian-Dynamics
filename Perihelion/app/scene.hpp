@@ -8,12 +8,23 @@
 
 namespace viewer {
 using binary_orbit::Elements;
-using perihelion::Pair;
+using perihelion::Bodies;
 using perihelion::Vec3;
-using Points = std::array<Vec3, 2>;
+using Points = std::vector<Vec3>;
+inline constexpr int maxBodies = 9; // Mac editor and numeric camera shortcuts
+
+// Each insertion is relative to the old center of mass, at one full solver step.
+struct Insertion {
+    enum Field { mass, radius, angle, speed, tilt, count };
+    static constexpr std::array minimum{1,20,0,0,0}, maximum{500,400,359,2000,180};
+    std::array<int,count> value{75,155,125,810,20}; // % of secondary, 1000 km, deg, m/s, deg
+    explicit Insertion(int currentCount);
+    Bodies initialState(const Bodies& current) const;
+};
 
 // One unit of the playhead is a quarter nanosecond of 1x playback time.
-// Each history entry is a complete solver state, at the start of an orbit.
+// Each history entry is a complete solver state, at the start of a fixed window.
+// One window is one reference binary period even for aperiodic systems.
 class Playback {
 public:
     using Ticks = std::uint64_t;
@@ -22,8 +33,17 @@ public:
     static constexpr Ticks limit = orbit * 100'000; // Bound checkpoint memory and file size.
 
     explicit Playback(Elements elements = {});
+    explicit Playback(Bodies initial);
+    static constexpr int multiSteps = 16000;
+    int count() const { return int(sim_.bodies().size()); }
+    bool multi() const { return count()>2; }
+    Ticks endTime() const { return multi() ? 4000*orbit : limit; }
+    bool encounter() const;
+    Playback restarted() const;
+    Vec3 center(const Points&) const;
+    double fitDistance() const;
     Elements elements() const { return elements_; }
-    int stepsPerOrbit() const { return elements_.stepsPerOrbit(); }
+    int stepsPerOrbit() const { return multi() ? multiSteps : elements_.stepsPerOrbit(); }
     Ticks stepTicks() const { return orbit/stepsPerOrbit(); }
     void advance(std::chrono::nanoseconds elapsed);
     void singleStep(int direction = 1);
@@ -43,10 +63,11 @@ public:
     const perihelion::Simulation& simulation() const { return sim_; }
     const std::vector<Points>& guide() const { return guide_; }
     Points positions() const;
+    int guideStride() const { return stepsPerOrbit()==4000 ? 5 : multi() ? 20 : stepsPerOrbit()/1024; }
 
 private:
     friend struct Snapshot;
-    Elements elements_;
+    Elements elements_{};
     perihelion::Simulation sim_;
     std::vector<perihelion::Simulation> history_;
     std::vector<Points> guide_;
@@ -74,11 +95,12 @@ struct Camera {
     double azimuth = -0.46, elevation = 0.57, roll = 0.17; // radians
     double distance = 2.55e8;
     Vec3 offset{};
-    int target = 0; // 0 center of mass, 1 primary, 2 secondary
+    int target = 0; // 0 center of mass, 1..9 body ID
     void orbit(double dx, double dy);
     void pan(double dx, double dy, const View& view);
+    static constexpr double maxDistance = 1e16;
     void zoom(double logarithmicChange);
     void focus(int body);
-    View view(double width, double height, const Points& bodies) const;
+    View view(double width, double height, const Points& bodies, Vec3 barycenter) const;
 };
 } // namespace viewer

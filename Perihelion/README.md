@@ -1,10 +1,12 @@
 # Perihelion
 
-**0.4 · Interactive two-body orbit for macOS**
+**0.5 · Interactive gravity simulator for macOS**
 
 Double-click **Perihelion.app** in this folder. The two bodies start moving immediately. Drag to rotate, scroll to zoom, Shift-drag to pan and click a body to follow it. Try Space to pause, `.` to advance one step and `R` to reset the view. Press `?` for help.
 
-Press `E` to open **Edit orbit**. The sliders cover eccentricity 0.00 to 0.80 and inclination 0° to 180°. The **0.50 / 30°** preset starts with the bodies 50,000 km apart. **Start orbit** creates a fresh timeline at periapsis. Cancel or Escape keeps your previous run. Save before editing to preserve the old timeline on disk. [Read the derivation and measured errors](experiments/01-solar-system/ELLIPSE.md).
+Press `B` to **Add body**. Adjust mass, distance, azimuth, speed and tilt. **Add & run** keeps the existing relative motion and starts a fresh timeline with one more body. Repeat up to nine bodies. Save the previous run with ⌘S first if you want to keep it. Press `G` and select a body with `1` through `9` to see the contribution of each neighbor to its acceleration. Press `0` to return to the center of mass. [Try the experiment and check the math](experiments/01-solar-system/MUTUAL-GRAVITY.md).
+
+Press `E` to open **Edit orbit** or **New binary**. The sliders cover eccentricity 0.00 to 0.80 and inclination 0° to 180°. The **0.50 / 30°** preset starts with the bodies 50,000 km apart. **Start orbit** creates a fresh timeline at periapsis. Cancel or Escape keeps your previous run. Save before editing to preserve the old timeline on disk. [Read the derivation and measured errors](experiments/01-solar-system/ELLIPSE.md).
 
 Press `F` for faster playback or `S` for slower, from 0.25× to 128×. Press `J` to rewind. Drag the timeline to seek without clearing history. Use ⌘S to save the run, then ⌘O to open a `.perihelion` file. Opening replaces the session and pauses at the saved instant. The camera, speed, orbital settings and earlier checkpoints are restored. Older 0.3 snapshots open with the original circular settings.
 
@@ -12,7 +14,7 @@ Press `F` for faster playback or `S` for slower, from 0.25× to 128×. Press `J`
 
 The [C++ engine](engine/README.md) advances the same synthetic binary in the Mac app and the [command-line experiment](experiments/01-solar-system/README.md). The default run shares its initial conditions with the circular benchmark. The editor uses [ellipse.hpp](experiments/01-solar-system/ellipse.hpp) to construct new starting states. The viewer computes positions as you watch. The experiment exports numerical states for Python to compare with the [exact solution](experiments/01-solar-system/WALKTHROUGH.md). The [benchmark](experiments/01-solar-system/BENCHMARK.md) describes the thresholds.
 
-The two masses orbit a common center in one plane. The camera moves through three dimensions. Body sizes and surface features are illustrative. The next stages lead toward an explorable Solar System with a choice of missions.
+Each point mass feels the gravity of every other body. The app starts with a synthetic binary. The camera moves through three dimensions. Body sizes and surface features are illustrative. The next stages lead toward an explorable Solar System with a choice of missions.
 
 ## Build and test on this Mac
 
@@ -30,7 +32,7 @@ open Perihelion/Perihelion.app
 
 CMake builds a local app bundle and gives it an ad hoc signature. The install step copies it from `build/` to this folder. It stays local to the project. This version uses Apple's AppKit and Core Graphics for the Mac interface and C++ for the solver, camera and sphere shading.
 
-All 16 tests passed on this Mac. Run `Perihelion/build/ellipse_tests` for the numerical comparisons and `Perihelion/build/scene_tests elements` for snapshot compatibility and replay. The rendering tests write eight sample views into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
+All 19 tests passed on this Mac. Run `Perihelion/build/nbody_tests` for the triangle and four-body checks, then `Perihelion/build/scene_tests many` for the insertion and replay tests. Run `Perihelion/build/ellipse_tests` for the numerical comparisons and `Perihelion/build/scene_tests elements` for snapshot compatibility and replay. The rendering tests write sample views including `insertion.png` and `gravity.png` into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
 
 ```sh
 cmake --build Perihelion/build --target demo01
