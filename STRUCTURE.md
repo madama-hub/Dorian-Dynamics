@@ -1,0 +1,131 @@
+# How Dorian Dynamics is organized
+
+**Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
+
+## 1. The workspace
+
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 and 0.2 both belong to episode 01.
+
+```text
+Dorian Dynamics/
+├── README.md                 Series index and quick start
+├── STRUCTURE.md              This guide
+├── PROGRESS.md               Latest working version, tests and open questions
+├── .gitignore                Local files excluded from Git
+├── Perihelion/               Orbital mechanics and the Mac application
+├── Vector/                   Future local flight and booster catch study
+└── Aether/                   Future fluid dynamics study
+```
+
+Vector and Aether currently hold briefs. Their future physics models will differ from point-mass gravitational dynamics.
+
+## 2. Inside Perihelion
+
+```text
+Perihelion/
+├── Perihelion.app            Local Finder application after installation
+├── README.md                 Launch, compile and test
+├── DESIGN.md                 Decisions, mathematical model and future milestones
+├── CMakeLists.txt            Build targets, dependencies, tests and app packaging
+├── requirements.txt          Pinned Python and CMake tools for development
+├── engine/                   Reusable C++ equations and integration
+│   ├── include/perihelion/   Interfaces used by the app and experiment
+│   ├── src/                  Implementations of those interfaces
+│   └── tests/                Checks for reusable numerical behavior
+├── app/                      Desktop viewer, camera and user controls
+│   └── tests/                Camera, clock, selection and rendering tests
+├── experiments/              The scientific questions and their evidence
+│   ├── 01-solar-system/      Working binary and validation scripts
+│   │   ├── analysis/         Independent measurement and plotting
+│   │   ├── tests/            Scenario and recording checks
+│   │   └── outputs/          Generated trajectories, metrics and plots
+│   ├── 02-roadster/          Future tracer study
+│   ├── 03-mars-transfers/    Future trajectory search
+│   └── 05-three-body/        Future sensitivity study
+├── build/                    Generated binaries, intermediate files and test views
+└── .venv/                    Local Python environment, CMake and plotting tools
+```
+
+The installed `Perihelion.app` is a macOS application bundle. Finder presents it as one icon. Inside it, `Contents/MacOS/Perihelion` is the compiled executable, `Contents/Resources` contains the icon and `Info.plist` describes the app to macOS. You can run it without Python or a Terminal window. The separate `build/Perihelion.app` is a build product. Running the install command copies the latest version into the project folder. Quit an older running copy before opening an updated one.
+
+**What to preserve.** Keep the source, tests, documentation, icon resources, CMake configuration, dependency list, inputs and any irreplaceable observations. `.venv/`, `build/`, `outputs/` and the app bundle are generated locally. A rebuild can reproduce the example outputs. Keep a separate copy of any run you want to preserve before regenerating its files. Change source files outside the generated directories.
+
+## 3. Why the code is divided this way
+
+### The engine knows how gravity works
+
+- [`binary.hpp`](Perihelion/engine/include/perihelion/binary.hpp) defines the public interface. A `Vec3` is three double-precision numbers. A `Body` groups a gravitational parameter, position and velocity. A `Pair` contains two bodies. A `Simulation` owns those bodies, the acceleration cache, step size and integer clock.
+- [`binary.cpp`](Perihelion/engine/src/binary.cpp) implements `gravity` and `Simulation::step`. It computes a complete candidate state before replacing the old one. A singular update leaves the last complete state intact.
+- [`binary_tests.cpp`](Perihelion/engine/tests/binary_tests.cpp) checks the force law, a genuine three-dimensional step, collision rejection, momentum and independent instances. These checks do not need a window.
+
+A `.hpp` header tells other files what types and operations exist. A `.cpp` file supplies compiled C++ code. The `include/perihelion/` path lets clients include `perihelion/binary.hpp` by a stable name. CMake compiles the engine as one library and links that library into both programs. Changing gravity in one place affects both.
+
+### Experiment 01 knows which question we are asking
+
+- [`circle.hpp`](Perihelion/experiments/01-solar-system/circle.hpp) owns the synthetic 4:1 scenario. Both executables call `initial_state()`. The camera currently uses fixed weights 0.8 and 0.2 for the center of mass, and the overlay names that ratio. If the masses change, derive the weights and label from the new fixture too.
+- [`main.cpp`](Perihelion/experiments/01-solar-system/main.cpp) is the entry point of `orbit01`, the command-line experiment. It runs the three step sizes, writes SI data and records run metadata.
+- [`measure.py`](Perihelion/experiments/01-solar-system/analysis/measure.py) independently evaluates the analytical circle at matching times. It calculates invariants, position error and convergence. It checks the input against the declared benchmark, so changing the scenario requires deliberate new reference calculations.
+- [`plot.py`](Perihelion/experiments/01-solar-system/analysis/plot.py) draws the scientific plots. It cannot change the path it reads. [`tests/initial.cpp`](Perihelion/experiments/01-solar-system/tests/initial.cpp), [`recording.py`](Perihelion/experiments/01-solar-system/tests/recording.py) and [`accuracy.py`](Perihelion/experiments/01-solar-system/tests/accuracy.py) check the starting state, output schedule and full benchmark.
+- [`BENCHMARK.md`](Perihelion/experiments/01-solar-system/BENCHMARK.md) records predictions and acceptance limits. [`WALKTHROUGH.md`](Perihelion/experiments/01-solar-system/WALKTHROUGH.md) explains the equations. [`README.md`](Perihelion/experiments/01-solar-system/README.md) records the measured results and commands.
+
+### The app knows how to present the experiment
+
+- [`main.mm`](Perihelion/app/main.mm) is the desktop entry point. It opens the window, installs the menu and routes timer ticks, keys, drags and gestures. `.mm` means Objective-C++. The same file can call Apple's AppKit methods and C++ objects directly.
+- [`scene.hpp`](Perihelion/app/scene.hpp) and [`scene.cpp`](Perihelion/app/scene.cpp) contain `Playback`, `Camera` and `View`. Playback decides how many fixed steps are due. Camera stores where you are looking. View projects world positions into screen coordinates for this frame. These classes are plain C++ and can be tested without opening a Mac window.
+- [`display.hpp`](Perihelion/app/display.hpp) and [`display.mm`](Perihelion/app/display.mm) define the on-screen controls, convert clicks into actions and draw the map. The same button rectangles drive drawing and hit detection.
+- [`spheres.hpp`](Perihelion/app/spheres.hpp) and [`spheres.cpp`](Perihelion/app/spheres.cpp) produce the enlarged shaded spheres. Their colors and visual radii have no influence on mass or gravity. `icon.svg` is the icon artwork. `Perihelion.icns` contains the Mac icon sizes packaged by CMake.
+- [`scene_tests.cpp`](Perihelion/app/tests/scene_tests.cpp) checks projection and timing. [`render.mm`](Perihelion/app/tests/render.mm) renders example frames and checks selection, zoom, reset and state preservation.
+
+## 4. Trace one frame
+
+```text
+                    circle.hpp   initial conditions
+                          │
+                          ▼
+                C++ Simulation   fixed-step state
+                    │         │
+         orbit01    │         │   Perihelion.app
+                    ▼         ▼
+           trajectory CSV    Playback → Camera → Display
+                    │                              │
+                    ▼                              ▼
+             measure.py                     Live Mac window
+                    │
+                    ▼
+                plot.py
+```
+
+Each path creates its own simulation from the same starting data. The live app does not load a movie or consume the exported CSVs.
+
+**When you drag**, `OrbitView::mouseDragged` reads pointer movement. `Camera::orbit` changes two angles. `Camera::view` constructs three perpendicular axes. `View::project` maps each body onto the window. `Display::draw` presents the result. The drag handler never calls `Simulation::step`. Try this while paused to isolate the camera's effect.
+
+**When time passes**, `updateClock` reads a monotonic clock. `Playback::advance` converts elapsed time into whole steps. `Simulation::step` applies gravity and velocity Verlet. `Playback::positions` interpolates a display sample for the unfinished fraction. Draw operations use that sample without feeding it back into the authoritative state.
+
+## 5. Where would I make a change?
+
+| Goal | Start in | First check |
+| --- | --- | --- |
+| Change gravity or the integrator | `engine/src/binary.cpp` | Force and Verlet tests, then circular accuracy |
+| Create a different physical scenario | A new fixture beside `circle.hpp` | Derive a new independent reference |
+| Change zoom sensitivity or viewing angle | `app/scene.cpp` and `app/main.mm` | Camera tests, pause and drag |
+| Change the planet colors | `app/spheres.cpp` | Render the system and close-up views |
+| Change labels and overlay placement | `app/display.mm` | Inspect the small-window and default views |
+| Add a measured diagnostic | `analysis/measure.py` | Check against an exact or independent reference |
+| Add a test or executable | `CMakeLists.txt` | Reconfigure, build and run CTest |
+
+## 6. How CMake turns the files into an app
+
+[`CMakeLists.txt`](Perihelion/CMakeLists.txt) specifies what to compile and which pieces to link. A library is code another target can call. An executable has its own entry point. A build target is a named result or action that CMake can produce.
+
+| Target | Role |
+| --- | --- |
+| `perihelion` | Builds the reusable gravity and integration code. |
+| `orbit01` | Links the engine to the experiment's command-line entry point. |
+| `orbital_scene` | Links the engine to the C++ camera and playback code. |
+| `mac_map` | Adds native drawing and sphere shading to the scene on macOS. |
+| `PerihelionApp` | Links the map to the Mac window and input handlers. Packages the result as `Perihelion.app`. |
+| `demo01` | Runs `orbit01`, then measurement and plotting in sequence. |
+
+CTest runs the registered checks. If a number looks wrong in the viewer, compare it with `orbit01` at the same whole step. Agreement narrows the search to the shared physics, the inputs or your reference. If only the image looks wrong, pause and test the camera and rendering separately.
+
+The Mac build has nine registered tests. [Build and launch instructions](Perihelion/README.md#build-and-test-on-this-mac) include the command to refresh the Finder copy.

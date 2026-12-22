@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="space" x1="0" x2="0.8" y1="0" y2="1">
+ <stop stop-color="#293b5c"/><stop offset="1" stop-color="#040912"/>
+</linearGradient>
+<radialGradient id="sun" cx="30%" cy="20%" r="80%">
+ <stop stop-color="#fff5c3"/><stop offset=".58" stop-color="#ffbe74"/><stop offset="1" stop-color="#e66930"/>
+</radialGradient>
+<linearGradient id="orbit">
+ <stop stop-color="#519cdb"/><stop offset=".55" stop-color="#b3f4ff"/><stop offset="1" stop-color="#40bce5"/>
+</linearGradient>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="191" fill="url(#space)" stroke="#455875" stroke-width="4"/>
+<g transform="rotate(-36 512 512)">
+ <ellipse cx="512" cy="512" rx="371" ry="175" fill="none" stroke="url(#orbit)" stroke-width="23"/>
+ <circle cx="441" cy="504" r="141" fill="url(#sun)"/>
+ <circle cx="827" cy="420" r="76" fill="#121d31"/>
+ <circle cx="827" cy="420" r="54" fill="#a2eeff"/>
+</g></svg>

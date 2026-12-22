@@ -1,0 +1,12 @@
+# Local project notes
+/AGENTS.md
+/local-notes/
+
+# Regenerable working files
+.DS_Store
+build/
+/Perihelion/Perihelion.app/
+outputs/
+.venv/
+__pycache__/
+*.pyc

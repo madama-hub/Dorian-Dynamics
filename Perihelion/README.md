@@ -1,0 +1,42 @@
+# Perihelion
+
+**0.2 · Interactive two-body orbit for macOS**
+
+Double-click **Perihelion.app** in this folder. The two bodies start moving immediately. Drag to rotate, scroll to zoom, Shift-drag to pan and click a body to follow it. Try Space to pause, `.` to advance one step and `R` to reset the view. Press `?` for help.
+
+[Controls and camera mathematics](app/README.md) · [Detailed project tour](../STRUCTURE.md) · [Design and roadmap](DESIGN.md)
+
+The [C++ engine](engine/README.md) advances the same synthetic binary in the Mac app and the [command-line experiment](experiments/01-solar-system/README.md). Both use the same initial conditions. The viewer computes positions as you watch. The experiment exports numerical states for Python to compare with the [exact solution](experiments/01-solar-system/WALKTHROUGH.md). The [benchmark](experiments/01-solar-system/BENCHMARK.md) describes the thresholds.
+
+The two masses orbit a common center in one plane. The camera moves through three dimensions. Body sizes and surface features are illustrative. The next stages lead toward an explorable Solar System with a choice of missions.
+
+## Build and test on this Mac
+
+The Finder copy runs without Python or Terminal. To rebuild after a source edit, quit the running copy and start in **Dorian Dynamics**, one directory above this file. The existing project environment has the required tools. For another checkout, first follow the [environment setup](experiments/01-solar-system/README.md#run-on-this-mac).
+
+```sh
+source Perihelion/.venv/bin/activate
+cmake -S Perihelion -B Perihelion/build -DCMAKE_BUILD_TYPE=Release
+cmake --build Perihelion/build --parallel
+ctest --test-dir Perihelion/build --output-on-failure
+cmake --install Perihelion/build --prefix "$PWD/Perihelion"
+codesign --verify --strict --verbose=2 Perihelion/Perihelion.app
+open Perihelion/Perihelion.app
+```
+
+CMake builds a local app bundle and gives it an ad hoc signature. The install step copies it from `build/` to this folder. It stays local to the project. This version uses Apple's AppKit and Core Graphics for the Mac interface and C++ for the solver, camera and sphere shading.
+
+All nine tests passed on this Mac. The rendering test writes four sample views into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
+
+```sh
+cmake --build Perihelion/build --target demo01
+```
+
+## Experiments
+
+- [01 · Solar system](experiments/01-solar-system/README.md)
+- [02 · The Roadster](experiments/02-roadster/README.md)
+- [03 · Routes to Mars](experiments/03-mars-transfers/README.md)
+- [05 · Three-body chaos](experiments/05-three-body/README.md)
+
+[Full series](../README.md) · [Current progress](../PROGRESS.md)

@@ -1,0 +1,98 @@
+# Perihelion 0.2 · From orbital mechanics to a Mac window
+
+[Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. The orbit starts automatically. The application is self-contained on this Mac.
+
+## A first flight
+
+1. **Press Space.** Freeze the bodies. Drag vertically until you are looking along the orbital plane. The two circles collapse into apparent line segments. Drag back toward a pole and they become circles again. Gravity has stayed the same.
+2. **Press 2.** Zoom toward the blue body. Press Space to follow it while time passes. Its path now looks very different because the camera is moving. The speed beside the body is still measured in the original inertial frame.
+3. **Press R.** Return to the opening view. Choose the minus sign beside the playback rate. One orbit now takes 64 seconds. Use the magnifier on the right to change the distance without changing playback.
+4. **Press H.** The interface disappears. Press H again to restore it. Use the question mark in the lower right to see the shortcuts.
+
+| Action | Input |
+| --- | --- |
+| Orbit the camera | Drag the background or use arrow keys |
+| Move the point of interest | Shift-drag or right-drag |
+| Zoom | Pinch, scroll, use the right-side magnifiers or press `+` / `−` |
+| Roll around the viewing direction | Two-finger rotation gesture |
+| Follow the primary or secondary | Click a sphere or press `1` / `2` |
+| Center on the barycenter and keep the angle | `0` |
+| Reset distance, pan, angle and focus | `R` |
+| Pause or resume | Space or the round play control |
+| Advance to the next whole solver step and pause | `.` or the step button |
+| Slow down or speed up | `[` / `]` or bottom minus / plus, from 0.25× through 8× |
+| Restart the simulation at normal playback | Return or the circular arrow |
+| Toggle orbit guides or labels | `T` or `L` |
+| Toggle all interface elements | `H` |
+| Controls | `?` or `/` |
+| Quit | Command-Q |
+
+## 1. Four different times
+
+The C++ solver still advances the two point masses from [`circle.hpp`](../experiments/01-solar-system/circle.hpp) with the same [Velocity Verlet step](../engine/src/binary.cpp) as 0.1. Its inputs are SI values. Camera motion supplies no forces.
+
+| Quantity | Meaning |
+| --- | --- |
+| $T=200000\pi$ s | One physical revolution, about 7.2722 days |
+| $h=T/4000=157.0796326795$ s | One integration step, fixed throughout the run |
+| $32/4000=0.008$ s | Wall time per step at the default playback rate |
+| Frame interval | Time between display updates, which can vary |
+
+At normal playback, 1 wall second requests 125 steps. A 60 Hz timer usually requests 2 or 3 steps per callback. The unused fraction carries over. If a frame arrives after 40 ms, five steps are due. Advancing once using $5h$ would change the truncation error and spoil the accuracy comparison.
+
+**Read** `Playback::advance` in [scene.cpp](scene.cpp). An integer accumulator measures fractions of a step in quarter-nanoseconds. At 1× it adds four units per wall nanosecond. The threshold is 32 million units. Integer arithmetic avoids frame-by-frame rounding of fractional steps. Changing speed changes the rate at which this accumulator fills. `OrbitView::updateClock` in [main.mm](main.mm) skips fully obscured or minimized intervals and ignores gaps over two seconds to avoid replaying hours of sleep.
+
+Between solver steps, `Playback::positions` displays the fraction $\alpha$ of the straight line between the current positions and one step ahead. A disposable copy computes that next step.
+
+$$
+\mathbf r_{\mathrm{display}}=(1-\alpha)\mathbf r_k+\alpha\mathbf r_{k+1}.
+$$
+
+That straight chord is slightly inside the curve. For radius $r=80{,}000$ km the expected midpoint gap is approximately $r(1-\cos(\pi/4000))=24.67$ m. The first midpoint differed from a separate half-step integration by **24.674 m**. This compares two approximations. The interpolated position is never used for force evaluation, conservation tests or the CSV export.
+
+## 2. An orbiting camera in three dimensions
+
+The orbit lies in the inertial $xy$ plane. Point-mass gravity cannot create out-of-plane motion from these initial conditions. A viewpoint above or below the plane produces the changing perspective.
+
+`Camera::view` in [scene.cpp](scene.cpp) chooses the center of mass, a body or a panned offset as the target $\mathbf t$ in meters. The mass-weighted center is $0.8\mathbf r_1+0.2\mathbf r_2$ for this example. The forward unit vector $\hat{\mathbf f}$ points from the camera to the target. For azimuth $a$ and elevation $e$ in radians,
+
+$$
+\hat{\mathbf f}=(-\sin a\cos e,\ \cos a\cos e,\ -\sin e),\qquad
+\mathbf c=\mathbf t-D\hat{\mathbf f}.
+$$
+
+Here $\mathbf c$ is the camera position in meters and $D$ is the viewing distance. The right and up vectors are built from the same angles, then rotated for roll. Constructing the basis this way keeps both poles usable.
+
+To project a body at $\mathbf p$, subtract the camera in double precision, $\mathbf v=\mathbf p-\mathbf c$. Resolve that difference onto the right, up and forward axes. Similar triangles give
+
+$$
+d=\mathbf v\cdot\hat{\mathbf f},\quad
+x=x_0+f\frac{\mathbf v\cdot\hat{\mathbf r}}d,\qquad
+y=y_0+f\frac{\mathbf v\cdot\hat{\mathbf u}}d.
+$$
+
+$d$ is depth in meters and $f$ is focal length in Mac screen points. A point behind the camera has $d\le0$ and must not be drawn. For $f=1320$ points and a lateral offset of 10,000 km, the projected offset is 132 points at a depth of 100,000 km and 66 at 200,000 km. The automated test confirms both values.
+
+Dragging changes azimuth and elevation by 0.006 radians per point. Zoom multiplies $D$ by an exponential, so opposite increments undo each other away from the bounds. Panning moves the target by approximately $D/f$ meters per screen point. The scale bar is calibrated at the focus plane. Different depths have different scales.
+
+## 3. From projected centers to shaded spheres
+
+[`globe` and `shade`](spheres.cpp) treat the bodies as enlarged display spheres. The physics model assigns no surface radii. The display starts from visual radii of 6,400 km and 4,100 km, with minimum and maximum on-screen sizes for legibility. The colors, bands, stars, atmospheric rim and camera-relative lighting are illustrative. No physical atmosphere, rotation or surface model is simulated.
+
+For each pixel near a projected body, `View::ray` supplies a unit direction $\mathbf d$. Let $\mathbf w$ point from the camera to the center of the sphere. The ray passes the center at perpendicular distance $b=\lVert(\mathbf w\cdot\mathbf d)\mathbf d-\mathbf w\rVert$. A positive forward projection and $b<r$ give a hit. For example, at $b=0.6r$, the half chord length is $\sqrt{r^2-b^2}=0.8r$. The normal at the near intersection controls the shading. Evaluating a fixed three-dimensional noise field at that normal keeps the cloud pattern attached to the body while you move around it.
+
+[`Display::draw`](display.mm) paints the sky, guide lines, center mark, depth-ordered spheres, labels and controls. `Playback::predictOrbit` calculates 801 guide points from an independent simulation copy at the start of each revolution, saving every fifth step. Brighter segments indicate the direction of motion near each body. They are a visual emphasis on the computed curve. The guide shows a forecast. It is drawn behind the spheres. Overlays can simplify depth relationships when the camera is nearly edge-on.
+
+## 4. What was verified
+
+- [`scene_tests.cpp`](tests/scene_tests.cpp) supplied 24, 60 and 120 Hz callback schedules for 32 seconds. Every run reached step 4,000 with both position and velocity vectors exactly matching the headless C++ run. This checks scheduling independence. It does not measure screen refresh performance.
+- The same tests checked focus at both poles, projection at two depths, translation by trillions of meters, panning, pause, speed changes, the first display midpoint and a single step.
+- [`render.mm`](tests/render.mm) renders four views using the same display code and checks the controls and simulation state. CTest writes `binary.png`, `follow.png`, `edge.png` and `help.png` into the build directory.
+- In the running app, a drag at paused step 40 changed the azimuth from −26.4° to −95.1° and the elevation from 32.7° to 70.5°. Wheel zoom moved the camera from 255,000 km to 372,883 km and back, still on step 40. Body focus, view reset, speed changes and restart were also exercised. Pinch and trackpad rotation have handlers but were not physically tested.
+- [Experiment 01](../experiments/01-solar-system/README.md) measured **516.771 m** relative closing error at 4,000 steps. The app can continue into more revolutions, but the precision claim covers only the tested single period.
+
+## 5. Build and reopen
+
+Use the [Mac build commands](../README.md#build-and-test-on-this-mac) from the project root. For a useful exercise, pause the app and try to predict whether the projected orbit will look larger or smaller when you double the distance. Then zoom while keeping the same orientation. The measured velocities should stay the same.

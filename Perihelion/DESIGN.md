@@ -1,0 +1,229 @@
+# Perihelion · Engineering design
+
+**Version 0.2 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
+
+[First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
+
+**Product direction.** Build an interactive model of our Solar System first. Open Perihelion, watch the planets move, select Earth, follow the Moon, accelerate time and inspect the orbit of Mars. All of that should work with no mission loaded. Later, choose a mission, start from its epoch and compare alternate outcomes in the same application. Films and scientific reports draw on those runs.
+
+**Implemented in 0.1.** A headless C++20 binary integrator with independent clocks, fixed steps, CSV recording and six CTest checks. Python evaluates the closed-form solution, conservation and order, then produces two plots. All three resolutions passed the original numerical thresholds.
+
+**Implemented in 0.2.** The [Mac application](app/README.md) runs the same binary in a perspective view. It adds orbital camera controls, panning, zoom, focus, orbit forecasts, pause, single stepping and adjustable time compression. It uses 4,000 velocity Verlet steps per orbit and interpolates for display only. Visual radii are enlarged. The engine still treats both bodies as point masses. The map contains a synthetic binary. Real ephemerides and missions are future work.
+
+**Future modes.** Reference will display external ephemerides with provenance. Simulation will use one starting state and independently integrate forward. Sandbox will allow edited copies of starting conditions. Keep the distinction visible to users. No mode framework is needed for the current analytic test.
+
+## The machine and the tools
+
+Local inspection found an arm64 MacBook Pro with an M1 Pro, six performance and two efficiency CPU cores, 14 GPU cores, 16 GB unified memory on the test machine. macOS reported 27.2.1. These are inventory observations. Throughput, runtime and memory use have yet to be benchmarked.
+
+| Choice | Observed locally | Use and trade-off |
+| --- | --- | --- |
+| C++20 | Apple Clang 21.0.0, Command Line Tools selected, SDK 26.5, LLDB, Xcode 27.3 installed | Use portable value types, explicit memory ownership and plain loops. The Release build and tests ran with binary64 checks and contraction disabled in the gravity library. Python alone would shorten initial prototyping. C++ makes layout, arithmetic order and later CPU parallelism inspectable in the core. |
+| CMake and CTest | 4.5.1 installed in `Perihelion/.venv`. GNU Make 3.81 available. | The [CMake project](CMakeLists.txt) builds the library, Mac application, experiment and tests with the existing Make backend. The `demo01` target runs simulation, evaluation and plotting. |
+| Python | Homebrew 3.11.18 in the local environment, `uv` 0.13.5, Matplotlib 3.11.2. | Python's standard library suffices for measurement. Matplotlib generates figures. [Pinned dependencies](requirements.txt) include the local CMake tools. |
+| Graphics and compute | AppKit and Core Graphics ship with macOS. The camera, playback clock and sphere shading use C++20. | The Mac-specific code in `app/*.mm` handles windows, events and drawing. This keeps the app self-contained on the target Mac. A port would require a new platform layer. Keep double-precision dynamics on the CPU and profile the app before considering Metal. |
+| Versioning | Git 2.50.1 available. Project sources are tracked in Git. | Track small inputs, reference fixtures, tests and selected reports. Keep private notes, builds, environments and bulk outputs out of releases. |
+
+## Architecture
+
+This diagram shows the target application. Version 0.2 implements the interactive and command-line paths for the same binary, with independent analysis of recorded states. No graphics library enters the solver.
+
+```text
+      Interactive map                  Batch runner
+      Controls and snapshots           Tests and searches
+              ↕                              ↕
+    ┌────────────── Simulation session ─────────────┐
+    │ Solar System, epoch, clock, checkpoints       │
+    │ Optional mission, events and measurements     │
+    └──────────────────────┬────────────────────────┘
+                           ↕
+               C++ gravitational dynamics
+
+    Recorded run → Python checks, replay and film
+    Held-out reference data → Python checks only
+```
+
+### One Solar System, independent missions
+
+- **World.** The shared Solar System definition names the bodies, their gravitational parameters, the coordinate conventions and a versioned starting snapshot. The engine advances them even with no mission. A synthetic binary or three-body case can use the same clock and camera with a different set of bodies.
+- **Session.** Each run owns a copy of the changing state. Pause, single-step and time acceleration control how many physics steps to request. Seeking backward restores a saved state and replays forward. Save enough to resume the same step, including the solver state, pending events and random generator state when applicable. Distinguish the requested date from the simulated date if computation falls behind.
+- **Mission.** Specify the starting epoch, additional objects, events, stop condition and measurements. Start each trial from the same immutable snapshot for that epoch. Changing a Mars departure must leave the baseline and the other trials untouched. A Roadster run can start from a fresh 2018 snapshot of all bodies even if the validation case began in 2000.
+- **Scale.** For a batch of massless spacecraft, the planets follow the same path in every trial. First verify a combined run. Later reuse a sampled planetary trajectory if interpolation tests meet the mission's error budget. If an added object affects the planets, evolve that branch as a coupled system.
+- **Map.** Start with simple spheres, readable labels, sparse trails, selection, zoom and a clock. Distinguish past motion from a forecast. A change of focus subtracts the selected body's position for drawing, leaving the underlying inertial states alone. Display enlarged markers at interplanetary distances with an explicit scale indicator. Defer terrain, detailed surface materials and cinematic lighting.
+
+### Numerical responsibilities
+
+1. **Input boundary.** Validate finite values, unique IDs, gravitational parameters, compatible units, epoch and coordinate frame. Reject a duplicated source of mass. Convert to SI here. A synthetic case can be specified by one small fixture. Fetching real data later is a separate, explicit operation.
+2. **State.** Store an ordered array of bodies with stable IDs, $\mu_i=Gm_i$, three Cartesian position components in meters and three velocity components in m/s. All dynamics use binary64. Keep names, colors, radii for display and textures outside the state. Store elapsed seconds separately from the epoch to avoid repeatedly adding tiny steps to a large date.
+3. **Force evaluation.** Read one consistent set of positions, clear the acceleration array and sum unordered pairs in a fixed order. Allocate scratch space once. Keep the function independent of time stepping. A massless tracer later feels gravity and contributes zero acceleration to massive bodies.
+4. **Integration.** The stepper updates all bodies as a group. It owns the cached accelerations. Recompute them after resets or state changes. Start with one ordinary function per method, without a plugin framework. Keep future impulses, event finding and transfer searches outside the gravity law.
+5. **Driver and diagnostics.** The driver owns the step count, output schedule and stopping criteria. Diagnostics read synchronized states every step, even if a large run saves fewer snapshots. Invalid input, singular separations and nonfinite states fail visibly with IDs, time and a reason. No hidden softening, recentering or energy correction.
+6. **Results.** Start with a human-readable manifest and CSV rows containing step, elapsed seconds, body ID, position and velocity in SI. Preserve round-trip precision, up to 17 significant decimal digits for binary64. Include a schema version, exact starting state, frame, epoch and scale, constants, data provenance, forces and omissions, solver, step or tolerances, duration, output cadence, optional seed, source revision, compiler flags and dependency versions. Record failures. Move to chunked binary data only after measuring I/O or storage cost.
+7. **Independent checks and rendering.** A separate evaluator reads the results and the reference. Only one starting epoch reaches the runner. A renderer samples stored states by physical time. Interpolate positions using stored velocities for display if needed, and check interpolation against withheld samples. Keep raw steps for numerical tests. Subtract the camera origin in double precision before converting coordinates to graphics floats. Label every magnified distance, body radius and time compression.
+
+A 24 fps and a 60 fps replay should use the same trajectory file. Changing the camera, frame rate or export resolution must leave every physics sample unchanged. For interactive playback, skip frames or slow the playback clock if the display falls behind. Never enlarge the physics step to catch up.
+
+### Folder map
+
+The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.2. The map below also includes future directories. The simulation currently lives in the engine, and the viewer owns playback. A shared session layer, world catalogue and checkpoints are future work.
+
+```text
+Perihelion/
+  README.md                    entry point and study index
+  DESIGN.md                    decisions, current scope and acceptance tests
+  CMakeLists.txt               build the engine, optional app, experiments and tests
+  app/                         orbital map, camera, selection and time controls
+  simulation/                  session clock, snapshots and later mission events
+  worlds/solar-system/         shared body catalogue and versioned starting epochs
+  engine/
+    include/perihelion/        public state, gravity, stepping and diagnostic interfaces
+    src/                       algorithms and internal scratch buffers
+    tests/                     force, symmetry, integrator and invariant checks
+  experiments/
+    01-solar-system/
+      README.md                question, run instructions and measured findings
+      BENCHMARK.md             analytic solution and predictions for the first test
+      inputs/                  test fixtures and references to shared starting epochs
+      reference/               withheld comparison data and provenance
+      main.cpp                 assemble and run this specific experiment
+      tests/                   convergence and end-to-end acceptance checks
+      analysis/                independent reference, error tables and plots
+      visuals/                 camera, typography, annotations and film recipe
+      outputs/                 generated runs, plots and videos, ignored by Git
+    02-roadster/               future tracer study
+    03-mars-transfers/         future search and reintegration study
+    05-three-body/             future perturbation study
+  build/                       local generated build files, ignored by Git
+```
+
+Create each directory when needed. The app and benchmark share the initial conditions in `circle.hpp`. Add the Solar System catalogue and importer when real data arrives. Keep comparison data in each experiment and never expose it to the live integrator. Each experiment folder can supply a mission to the app and a batch run for its tests. The engine library has no Python dependency. The full project configuration locates Python for acceptance tests and demo analysis. The demo needs no network, JPL data, display or GPU.
+
+## Mathematical model
+
+Assume constant point masses, Newtonian gravity, an inertial Cartesian frame and no external forces. Write $\mathbf d_{ij}=\mathbf r_j-\mathbf r_i$ and $r_{ij}=\lVert\mathbf d_{ij}\rVert$. Multiplying the inverse-square force magnitude by a unit vector toward body $j$ and dividing by $m_i$ yields
+
+$$
+\dot{\mathbf r}_i=\mathbf v_i,\qquad
+\dot{\mathbf v}_i=\mathbf a_i=\sum_{j\ne i}\mu_j\frac{\mathbf d_{ij}}{r_{ij}^3}.
+$$
+
+The cube in the denominator includes one power for direction. The result has units of $\mathrm{m/s^2}$. For each pair compute $\mathbf s=\mathbf d_{ij}/r_{ij}^3$ once. Add $\mu_j\mathbf s$ to $\mathbf a_i$ and subtract $\mu_i\mathbf s$ from $\mathbf a_j$. The forces are equal and opposite in exact arithmetic. The accelerations generally differ. Computing all accelerations before moving any body prevents a mixture of old and new positions.
+
+A direct evaluation uses $N(N-1)/2$ pairs, $O(N^2)$ work and $O(N)$ storage. The Sun and eight planetary systems require just **36 pairs** per evaluation. Approximate tree methods would introduce another error source with little motivation here. A million independent transfers would be a different workload from a million mutually gravitating bodies.
+
+### Conservation checks
+
+For massive bodies, define $M=\sum_i m_i$ and use a single inertial origin throughout.
+
+$$
+E=\frac12\sum_i m_i|\mathbf v_i|^2-\sum_{i<j}\frac{Gm_im_j}{r_{ij}},\qquad
+\mathbf P=\sum_i m_i\mathbf v_i,\qquad
+\mathbf L=\sum_i m_i\mathbf r_i\times\mathbf v_i .
+$$
+
+$$
+\mathbf R_{\rm cm}=\frac1M\sum_i m_i\mathbf r_i,\qquad
+\Delta\mathbf R(t)=\mathbf R_{\rm cm}(t)-\mathbf R_{\rm cm}(0)-\frac{\mathbf P(0)}{M}t .
+$$
+
+Pair forces cancel in the total linear momentum balance. Their torques cancel because each force lies along the separation. The time-independent potential gives constant total energy. Report maximum and final departures from these predictions. Subtracting the expected uniform drift matters when the selected bodies omit part of the solar system. A freely moving center of mass is physically allowed.
+
+Use absolute or explicitly scaled errors for near-zero conserved quantities. Exclude massless tracers from system balances and test their positions directly. For external forces or impulses, account for the supplied work and momentum before interpreting changes.
+
+## Which integrator?
+
+Global order describes error at a **fixed physical time** as step $h$ decreases for smooth, resolved motion. Cost below counts new force evaluations per full step after startup, with acceleration reuse where applicable.
+
+| Method | Global order | Cost | Scientific role |
+| --- | ---: | ---: | --- |
+| Forward Euler | 1 | 1 | Useful failure example. It moves along the tangent before gravity can bend the path. On a circular start both radius and speed increase in the first step. |
+| Classical RK4 | 4 | 4 | Accurate over many short, smooth problems. Non-symplectic, so long-run energy behavior must be checked. Useful comparison at equal cost. |
+| Staggered leapfrog | 2 | 1 | Fixed-step, reversible and symplectic for this model. Positions and velocities live half a step apart. Align them before evaluating energy. |
+| **Velocity Verlet** | **2** | **1** | Kick–drift–kick leapfrog with positions and velocities available together at full steps. Same position sequence with matched initialization. Best first fit for diagnostics and replay. |
+| Adaptive DOP853 | 8 | Variable | Independent high-accuracy check through SciPy. Controls an estimate of local error, with possible rejected steps. Verify by tightening tolerances. |
+| Adaptive IAS15 | 15 | Variable | Later independent comparison for high eccentricity or close approaches. Greater complexity than needed for a circle. |
+
+For background see [Hairer, Lubich and Wanner on Störmer–Verlet](https://www.math.mcgill.ca/gantumur/docs/down/gniverlet.pdf), [UBC notes on Runge–Kutta methods](https://www.cs.ubc.ca/~ascher/520/chap16.pdf#page=15), [SciPy's DOP853 documentation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.solve_ivp.html) and [Rein and Spiegel on IAS15](https://arxiv.org/abs/1409.4779).
+
+### Why start with velocity Verlet?
+
+With gravity depending only on position, decompose motion into a kick at fixed position and a drift at fixed velocity. Bracket a full drift with two half kicks. All symbols below denote arrays for the whole system.
+
+$$
+\begin{aligned}
+\mathbf v_{n+1/2}&=\mathbf v_n+\tfrac h2\mathbf a(\mathbf r_n),\\
+\mathbf r_{n+1}&=\mathbf r_n+h\mathbf v_{n+1/2},\\
+\mathbf v_{n+1}&=\mathbf v_{n+1/2}+\tfrac h2\mathbf a(\mathbf r_{n+1}).
+\end{aligned}
+$$
+
+The middle line expands to $\mathbf r_n+h\mathbf v_n+h^2\mathbf a_n/2$, matching the position Taylor series through second order. The velocity change averages the endpoint accelerations. Both local errors are $O(h^3)$, giving $O(h^2)$ accumulated error on a fixed smooth interval. Cache the last acceleration for the next step.
+
+Each kick or drift is an exact Hamiltonian subflow for the potential or kinetic energy. Their composition preserves the canonical geometry of position and momentum, called **symplecticity**. The symmetric sequence also undoes itself under $h\to-h$ in exact arithmetic. For well-resolved regular motion the energy error can oscillate within a small envelope even as orbital phase drifts. Exact energy conservation and a correct arrival time require separate checks.
+
+A close encounter can become much faster than the original orbital period. Monitor pair distances and compare $h$ with $\sqrt{r_{ij}^3/(\mu_i+\mu_j)}$ and the crossing time $r_{ij}/|\mathbf v_j-\mathbf v_i|$ where defined. Flag unresolved runs and repeat with finer steps or an independently checked adaptive solver. Naively making $h$ depend on the current state generally loses the standard symplectic guarantee. A true point collision lies outside this model.
+
+Compare methods by error against wall time and force evaluations at a common endpoint. For instance, 1,000 Verlet steps after initialization and 250 RK4 steps use about the same number of force evaluations. Which wins on phase error is a measurement to make.
+
+## Roadmap
+
+The stage 1 and 2 binary checks passed in 0.1. The engine is restricted to pairs, so a lone-body test belongs with the later generalization. Output sampling independence passed. In 0.2, three synthetic display schedules also passed. Sustained frame times remain unmeasured. Remaining thresholds are proposed engineering targets.
+
+**Interactive milestones alongside the physics tests**
+
+1. **Explore the binary · completed in 0.2.** The camera can orbit, pan, zoom and follow a selected body while playback runs or pauses. With 24, 60 and 120 Hz simulated callbacks the [playback test](app/tests/scene_tests.cpp) reached step 4,000 with both bodies' positions and velocities exactly equal to those of a headless run on this build.
+2. **During stages 3–6, expand the map.** Extend selection and forecasts to more bodies. Add history trails, an epoch readout and checkpoint replay. Switching focus must preserve the state. Verify that restarting from a checkpoint reproduces the uninterrupted run at a common step. Label the Earth–Moon barycenter correctly until the bodies are resolved.
+3. **After stage 7, open the Solar System with no mission.** Follow Earth and the Moon, switch to Mars, accelerate time, rewind and resume. Measure frame times and memory on the M1 Pro. A proposed target is a 95th-percentile frame time below 16.7 ms at 1920 × 1080 during a 60-second recorded camera path at normal playback. Record achieved simulation speed separately. Only then add the Roadster as the first mission.
+
+| Stage | What we learn | Proposed evidence for advancing |
+| --- | --- | --- |
+| 1 · Forces and units | Verify the sign, magnitude, direction and symmetry before integrating. | Meet the [two known accelerations](experiments/01-solar-system/BENCHMARK.md). Double separation and recover one quarter the magnitude within $10^{-12}$ relative. Swapping the pair or rotating the axes transforms the result accordingly. Coincident positions fail explicitly. |
+| 2 · Circular binary | Do both bodies arrive on time? | Run 1,000, 2,000 and 4,000 steps to the same $T$. Pass every [benchmark criterion](experiments/01-solar-system/BENCHMARK.md), including $1.9\le p\le2.1$, maximum relative energy error below $10^{-8}$ and center drift below 1 mm. Produce an overlay, magnified residuals and a machine-readable table. The stride test compares every shared sample. The 0.2 playback tests compare the final state across three display schedules. |
+| 3 · Eccentric binary | Changing speed exposes mistakes a circle can hide. | Keep the same total $\mu$ and semimajor axis $a=R$, set eccentricity $e=0.5$, start at periapsis and incline the plane by 30°. Compare all 128 equally spaced phases with an independent Kepler solution. Start at 4,096 steps/period and double twice. Require maximum position error below $10^{-4}a$ at the finest step and order 1.8–2.2. Over 100 periods require peak relative energy error below $10^{-5}$ at the finest step and report accumulated phase error. |
+| 4 · Three and more bodies | Check genuine superposition, indexing and motion in 3D. | Put three equal masses at the corners of a tilted equilateral triangle of side $R$. Compare with rigid rotation for one period. Require maximum vertex error below $10^{-4}R$ at 2,000 steps and order 1.8–2.2 across 1,000, 2,000 and 4,000. For a separate asymmetric four-body state, compare initial accelerations to an independent ordered sum within $10^{-12}$ of the largest acceleration, including after reordering IDs. |
+| 5 · Real data boundary | Prove we know what each vector means. | Round-trip every initial vector through SI conversion to within $10^{-14}$ of its input vector norm. Confirm every ID, origin, plane, time scale, epoch and mass source. Reject fixtures with mismatched units, epoch, frame or overlapping mass. Re-run offline from frozen inputs. |
+| 6 · Nine-body solar system | Compare the Sun plus eight planetary systems to withheld Horizons vectors. | At all six dated checkpoints below, require successive step refinements to change each position by less than 1 km on the finest pair, with a second-order trend on resolved errors. Cross-check the same equations with DOP853. Report all 54 position and velocity residuals, including the worst body and date. |
+| 7 · Resolve Earth and Moon | Check whether a more detailed model improves a specific observable. | Replace system 3 with 399 and 301. Recover their starting barycenter within 1 km of system 3. Check both bodies against their own held-out vectors and the reconstructed barycenter against 3. Repeat the numerical budget of stage 6. Only claim improvement for an observable if it exceeds the combined numerical uncertainty. |
+
+**Two independent solutions for stages 3 and 4.** For the ellipse, start at $r_p=a(1-e)$ with $v_p=\sqrt{\mu(1+e)/(a(1-e))}$. Solve [Kepler's equation](https://orbital-mechanics.space/time-since-periapsis-and-keplers-equation/elliptical-orbits.html) $u-e\sin u=\sqrt{\mu/a^3}\,t$ by bisection to a residual below $10^{-13}$ radians for one period. Form $a(\cos u-e,\sqrt{1-e^2}\sin u,0)$ and rotate it to the test plane. This reference uses no force stepping. For the triangle, all pair denominators equal $R^3$ and $\sum_j\mu_j\mathbf r_j=0$ at the barycenter. Thus $\mathbf a_i=-(\sum_j\mu_j)\mathbf r_i/R^3$ and the exact rotation rate is $\sqrt{\sum_j\mu_j/R^3}$. Use a short window because perturbations can grow in that configuration.
+
+### A reproducible solar-system comparison
+
+- **Define the model before collecting results.** Proposed epoch JD 2451545.0 TDB. Use geometric state vectors at the solar system barycenter (SSB, ID 0), ICRF frame axes, seconds of barycentric dynamical time (TDB) from the starting epoch. Keep the Sun free to move. Preserve this origin even if the subset's center of mass moves. Use common offsets of 1, 7, 30, 90, 180 and 365 days of 86,400 s. Save only the starting states in the runner's input.
+- **Request the coordinates explicitly.** Select `EPHEM_TYPE=VECTORS`, `CENTER=500@0`, `VEC_TABLE=2`, `VEC_CORR=NONE`, `REF_SYSTEM=ICRF`, `REF_PLANE=FRAME`, `TIME_TYPE=TDB` and `OUT_UNITS=KM-S`. Verify the returned header and center for every object. The [Horizons API](https://ssd-api.jpl.nasa.gov/doc/horizons.html) otherwise defaults to an ecliptic reference plane and geocentric origin. Multiply km and km/s by $10^3$ and km³/s² by $10^9$. Archive requests, raw responses, retrieval date, ephemeris identifiers and checksums.
+- **Match positions to masses.** Use the Sun (10) and [planetary system barycenters 1 through 8](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/FORTRAN/req/naif_ids.html) with the corresponding [JPL gravitational parameters](https://ssd.jpl.nasa.gov/astro_par.html). Use Earth plus Moon GM for 3. System 3 and Earth center 399 describe different trajectories, as the [Horizons manual](https://ssd.jpl.nasa.gov/horizons/manual.html) explains. Splitting a system requires replacing its aggregate mass. Confirm data versions and document any mismatch.
+- **Measure numerical uncertainty first.** Begin with steps of 3,600, 1,800 and 900 s, then keep halving as needed. At identical epochs compare $D_h=\lVert\mathbf r_h-\mathbf r_{h/2}\rVert$ and $D_{h/2}$. Where resolved, target $1.8\le\log_2(D_h/D_{h/2})\le2.2$. When that trend holds, the estimated error of the finest solution is $D_{h/2}/3$ because its leading term is one quarter of the preceding error. This is an estimate, with no rigorous upper bound. Flag cancellations and roundoff. Check against a separately implemented DOP853 solution, scaling position and velocity tolerances by units. Require its positions to change by less than 0.1 km on tightening and to agree with the finest Verlet positions within 1 km. Record invariant histories and force costs too.
+- **Then open the comparison data.** Report the norms of the position and velocity differences in km and m/s at each date. Mark differences as unresolved if the numerical uncertainty is comparable. A proposed question for the film is whether the Earth–Moon barycenter comes within 1,000 km of Horizons after 365 days. That round target is independent of the 1 km numerical budget. A well-explained miss is informative. Do not tune the starting state on the withheld dates.
+
+The nine-body case is complete for the declared Sun-plus-eight-system model. Separate moons, Pluto, asteroids, oblateness and relativistic effects are omitted in this baseline. [JPL's ephemeris model](https://ssd.jpl.nasa.gov/doc/Park.2021.AJ.DE440.pdf) includes additional physics and bodies. Step refinement tests the numerical solution of our equations. A difference from Horizons can also reflect force assumptions, parameters, coordinate conversion or starting data. Change one assumption at a time and reserve fresh dates when testing a revised model.
+
+### Missions after the Solar System
+
+The map, timeline, scenario selection and replay can be shared across studies. Each project retains its own physical model.
+
+- **02 · Roadster.** A massless tracer from one post-burn 2018 state. Compare solar-only and multi-body results at identical epochs including eight years. Require adding the tracer to leave massive trajectories unchanged within roundoff. Resolve the difference between models with finer steps before claiming a benefit. The later JPL path is a reference prediction.
+- **03 · Mars.** Define the arrival condition, then use a two-body Lambert solver to connect departure and arrival positions for specified flight times. Reintegrate finalists, report miss distance, departure and arrival excess speeds and maneuver assumptions. Increase grid density only if it changes the trade-off curve. Evaluate gravity assists later with explicit flyby constraints.
+- **04 · Booster catches.** Select an Earth site and launch Vector's local flight model from the same app. The mission supplies the site frame, time and initial conditions. Vector owns the atmosphere, vehicle, controls and much shorter integration step. Test the conversion between Earth-centered and site coordinates before comparing 10,000 independent trials. Show a distribution and replay selected approaches without drawing every vehicle live.
+- **05 · Chaos.** Verify that the initial perturbation survives binary64 rounding. Compare nearby solutions, a refined time step and an independent solver. Show where numerical disagreement becomes comparable with the initial-condition signal. Give sampling uncertainty for any outcome fractions.
+- **06 · Wind tunnel.** Aether can supply a separate laboratory view with shared replay and export controls. Its flow calculations can run independently of planetary motion.
+
+For performance, time a release build without rendering, record force calls, wall time and peak memory, and repeat identical workloads. Compare the median of at least five timed runs after warm-up. Keep serial binary64 as the reference. Parallelize independent trials across CPU cores before changing force arithmetic. On a 16 GB machine, stream batch summaries and retain full paths only for selected cases. A different backend must pass the same accuracy tests and demonstrate a measured end-to-end benefit.
+
+## First film
+
+**“The orbit looks perfect. Did it arrive on time?”** A proposed 35-second film from stage 2.
+
+| Time | Picture | What the viewer learns |
+| --- | --- | --- |
+| 0–5 s | Two lights trace their unequal circles around a quiet crosshair on black. Freeze one period later. | Both bodies move. At ordinary scale the paths overlap. |
+| 5–13 s | Switch to a labeled relative view. A thin white analytic circle meets a cyan computed trace. Zoom continuously into the endpoint and keep a scale bar visible. | A timing error is hiding along the tangent. |
+| 13–23 s | Hold the same zoom. Play 1,000 and 2,000 steps side by side, both ending at exactly $T$. | Changing one numerical choice changes the gap. |
+| 23–35 s | Show the measured distances, reduction factor and observed order. Add a small separate plot of energy error through the revolution. | Position accuracy and energy conservation answer different questions. |
+
+Use the same physical time map in both panels. Distinguish reference and calculation by line style as well as color. Mark enlarged body symbols and any residual magnification. Use the measured values from the exact recording being shown. If the measured order disagrees with the prediction, explain the discrepancy before making a claim.
+
+## Verified macOS workflow
+
+From the Dorian Dynamics root, [build, test and open the Mac application](README.md#build-and-test-on-this-mac). To regenerate the numerical evidence, use the [experiment commands](experiments/01-solar-system/README.md#run-on-this-mac). The `demo01` target writes all three recordings, a manifest, diagnostics, a summary and two figures. The [walkthrough](experiments/01-solar-system/WALKTHROUGH.md) connects the measurements to the implementation.
+
+The current manifest stores run inputs, compiler identity and step schedules. The initial measurements predate version control. The local setup and build options are documented separately. A full automatic provenance record remains a future improvement.

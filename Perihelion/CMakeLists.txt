@@ -1,0 +1,76 @@
+cmake_minimum_required(VERSION 3.24)
+project(Perihelion VERSION 0.2.0 LANGUAGES CXX)
+include(CTest)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(perihelion engine/src/binary.cpp)
+target_include_directories(perihelion PUBLIC engine/include)
+target_compile_features(perihelion PUBLIC cxx_std_20)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+  target_compile_options(perihelion PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
+endif()
+
+set(study "${CMAKE_CURRENT_SOURCE_DIR}/experiments/01-solar-system")
+add_library(orbital_scene app/scene.cpp)
+target_include_directories(orbital_scene PUBLIC app PRIVATE "${study}")
+target_link_libraries(orbital_scene PUBLIC perihelion)
+add_executable(orbit01 "${study}/main.cpp")
+target_link_libraries(orbit01 PRIVATE perihelion)
+target_compile_definitions(orbit01 PRIVATE
+  COMPILER_ID="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+if(BUILD_TESTING)
+  add_executable(scene_tests app/tests/scene_tests.cpp)
+  target_include_directories(scene_tests PRIVATE "${study}")
+  target_link_libraries(scene_tests PRIVATE orbital_scene)
+  add_test(NAME playback_clock COMMAND scene_tests clock)
+  add_test(NAME camera_projection COMMAND scene_tests camera)
+  add_executable(engine_tests engine/tests/binary_tests.cpp)
+  target_link_libraries(engine_tests PRIVATE perihelion)
+  add_test(NAME binary_forces COMMAND engine_tests forces)
+  add_test(NAME verlet_step COMMAND engine_tests integration)
+  add_test(NAME isolated_simulations COMMAND engine_tests independence)
+  add_executable(initial_tests "${study}/tests/initial.cpp")
+  target_link_libraries(initial_tests PRIVATE perihelion)
+  add_test(NAME circular_start COMMAND initial_tests)
+  add_test(NAME output_cadence COMMAND "${Python3_EXECUTABLE}"
+    "${study}/tests/recording.py" $<TARGET_FILE:orbit01>)
+  add_test(NAME circular_accuracy COMMAND "${Python3_EXECUTABLE}"
+    "${study}/tests/accuracy.py" $<TARGET_FILE:orbit01>)
+endif()
+
+add_custom_target(demo01
+  COMMAND $<TARGET_FILE:orbit01> "${study}/outputs"
+  COMMAND "${Python3_EXECUTABLE}" "${study}/analysis/measure.py"
+  COMMAND "${Python3_EXECUTABLE}" "${study}/analysis/plot.py"
+  DEPENDS orbit01
+  VERBATIM)
+
+if(APPLE)
+  enable_language(OBJCXX)
+  set(CMAKE_OBJCXX_STANDARD 20)
+  set(CMAKE_OBJCXX_STANDARD_REQUIRED YES)
+  add_library(mac_map app/display.mm app/spheres.cpp)
+  target_link_libraries(mac_map PUBLIC orbital_scene "-framework AppKit" "-framework CoreGraphics")
+  target_compile_options(mac_map PUBLIC -Wall -Wextra "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
+  if(BUILD_TESTING)
+    add_executable(render_tests app/tests/render.mm)
+    target_link_libraries(render_tests PRIVATE mac_map)
+    add_test(NAME map_render COMMAND render_tests)
+  endif()
+  add_executable(PerihelionApp MACOSX_BUNDLE app/main.mm app/Perihelion.icns)
+  set_source_files_properties(app/Perihelion.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  set_target_properties(PerihelionApp PROPERTIES
+    OUTPUT_NAME "Perihelion"
+    MACOSX_BUNDLE_BUNDLE_NAME "Perihelion"
+    MACOSX_BUNDLE_ICON_FILE "Perihelion.icns"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "com.doriandynamics.perihelion"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+  target_link_libraries(PerihelionApp PRIVATE mac_map)
+  add_custom_command(TARGET PerihelionApp POST_BUILD
+    COMMAND /usr/bin/codesign --force --sign - "$<TARGET_BUNDLE_DIR:PerihelionApp>"
+    VERBATIM)
+  install(TARGETS PerihelionApp BUNDLE DESTINATION .)
+endif()

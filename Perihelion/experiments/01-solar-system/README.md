@@ -1,0 +1,84 @@
+# 01 · Solar system
+
+**Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
+
+## Perihelion 0.2 · Explore the orbit
+
+Double-click **Perihelion.app** in the Perihelion folder. Drag the background to change viewing angle, scroll to zoom and press Space to pause. The [interactive guide](../../app/README.md) explains the camera and timing. The [project tour](../../../STRUCTURE.md) shows how the viewer and the experiment share one solver.
+
+## Perihelion 0.1 · A circular binary
+
+Two unequal point masses orbit their common center of mass. The C++20 engine advances both in three dimensions. A separate Python evaluator compares every sample with the exact orbit. This is a synthetic Newtonian test in an inertial frame with no external force, collision model, randomness or astronomical date.
+
+[Study the walkthrough](WALKTHROUGH.md) · [Check the prediction and limits](BENCHMARK.md) · [See the roadmap](../../DESIGN.md#roadmap)
+
+## Run on this Mac
+
+Start in the Dorian Dynamics folder. The local environment already contains CMake, CTest and Matplotlib. The following commands were verified with Apple Clang 21, CMake 4.5.1, Python 3.11.18 and Matplotlib 3.11.2 on the M1 Pro.
+
+```sh
+source Perihelion/.venv/bin/activate
+cmake -S Perihelion -B Perihelion/build -DCMAKE_BUILD_TYPE=Release
+cmake --build Perihelion/build --parallel
+ctest --test-dir Perihelion/build --output-on-failure
+cmake --build Perihelion/build --target demo01
+```
+
+On a fresh checkout with the same Homebrew Python 3.11 and `uv`, prepare the environment once before the commands above. These packages stay inside the project.
+
+```sh
+uv venv --no-cache --python /opt/homebrew/bin/python3.11 Perihelion/.venv
+uv pip install --no-cache --python Perihelion/.venv/bin/python -r Perihelion/requirements.txt
+```
+
+To run the stages separately after activation and build, use these commands in order. The last line alone redraws the figures from a complete recorded and evaluated run.
+
+```sh
+Perihelion/build/orbit01 Perihelion/experiments/01-solar-system/outputs
+python Perihelion/experiments/01-solar-system/analysis/measure.py
+python Perihelion/experiments/01-solar-system/analysis/plot.py
+```
+
+The executable takes an output directory and optionally `--stride 37` to record every 37th step plus both endpoints. Use a separate directory for sparse exports. Full error histories require stride 1. The demo overwrites its generated files on each run. No window, network or GPU is needed after setup.
+
+## Measured results
+
+Release build on this Mac, 22 December 2026. $R=10^8$ m, $T=628{,}318.530718$ s, $h=T/N$. We compare the position of body 2 relative to body 1 with its exact value at each matched time. The error is a vector distance. Its final value can differ from its maximum.
+
+| Steps | Step (s) | Predicted final (m) | Measured final (m) | Maximum (m) | Peak step | Reduction | Order |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 628.318531 | 8,268.340 | 8,268.216 | 8,639.239 | 863 | — | — |
+| 2,000 | 314.159265 | 2,067.085 | 2,067.077 | 2,159.833 | 1,726 | 3.999955× | 1.999984 |
+| 4,000 | 157.079633 | 516.771 | 516.771 | 539.960 | 3,452 | 3.999989× | 1.999996 |
+
+| Steps | Peak relative energy error | Signed final ΔE / abs(E₀) | Peak relative angular momentum error | Peak center drift (m) | Peak momentum residual (kg m/s) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 3.8962 × 10⁻¹⁰ | +2.6418 × 10⁻¹⁵ | 2.6932 × 10⁻¹⁵ | 0 | 0 |
+| 2,000 | 2.4350 × 10⁻¹¹ | +4.2563 × 10⁻¹⁵ | 3.2704 × 10⁻¹⁵ | 0 | 0 |
+| 4,000 | 1.5415 × 10⁻¹² | +1.5558 × 10⁻¹⁴ | 1.0773 × 10⁻¹⁴ | 0 | 0 |
+
+All six original CTest cases passed in 0.1, including paired runs with interleaved steps and a comparison of strides 1 and 37. A second Release build in a fresh directory reproduced all seven CSVs byte for byte. The exact zero momentum and center residuals reflect the special binary ratio on this build. A separate asymmetric 3D test showed a center residual of about $1.02\times10^{-15}$ m. The [walkthrough](WALKTHROUGH.md) explains the energy pattern and why a small energy error does not guarantee timing accuracy.
+
+## Where to look
+
+- [`circle.hpp`](circle.hpp) specifies the initial conditions. [`main.cpp`](main.cpp) runs the three independent fixed-step simulations and writes the data.
+- [`measure.py`](analysis/measure.py) evaluates every step and enforces the benchmark limits. [`plot.py`](analysis/plot.py) renders the measured data.
+- `outputs/orbits.png` and `outputs/position-error.png` are 2240 × 1280 images. Open them in Preview. White dashes denote the analytic paths. The markers are enlarged for visibility.
+- `outputs/manifest.json` records the protocol. Each `trajectory_N.csv` records step, seconds, position (m), velocity (m/s) and acceleration (m/s²) for both bodies. The row at step zero records initial conditions.
+- `diagnostics_N.csv` contains matched reference coordinates, radial and tangential error, energy, angular momentum error, center drift and momentum residuals. `summary.csv` contains peak steps, measured errors and convergence. All generated outputs are ignored by Git.
+
+## Limits
+
+These results cover one idealized circular period. Close approaches, real ephemerides, eccentric orbits, many-body dynamics, performance and interactive display rates remain unvalidated. Gravity rejects coincident point masses at evaluated states. It does not detect all collisions between steps. Exports used binary64 round-trip precision. Different compilers or hardware can change the last digits.
+
+## From the first orbit to the interactive Solar System
+
+The 0.2 build passed all nine tests. Driving the viewer with simulated 24, 60 and 120 Hz callbacks gave exactly the same positions and velocities as the headless simulation at step 4,000. A fresh 0.2 build also reproduced the seven 0.1 CSVs byte for byte. These comparisons test the separation of playback from physics. They do not measure screen performance.
+
+Extend the solver to many bodies. Initialize from one epoch of [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/app.html) and reserve later dates for comparison. Document time scale, origin, axes, units and any bodies omitted. Avoid counting both a planetary system barycenter's full mass and its individual members.
+
+Before adding the Roadster, demonstrate the Solar System with no mission loaded. Follow Earth and the Moon, select Mars, rewind from a saved state and resume. See the [interactive milestones](../../DESIGN.md#roadmap).
+
+**Opening shot** — Two nearly overlapping orbits fill the screen. Zoom in on the closing gap, halve the time step and repeat.
+
+[Back to Perihelion](../../README.md) · [Full series](../../../README.md)
