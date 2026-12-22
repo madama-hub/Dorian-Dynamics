@@ -11,19 +11,25 @@ enum class Action {
     center, primary, secondary, third, fourth, fifth, sixth, seventh, eighth, ninth, fit, zoomIn, zoomOut, hide,
     edit, cancel, apply, eccentricity, inclination, lessE, moreE, lessI, moreI, circle, example, panel,
     add, vectors, mass, radius, angle, speed, tilt, previousField, nextField, decrease, increase,
-    atlas, inner, full, ssb, sun, lunar, moon, earthOrigin, lookSun, edgeOn
+    atlas, inner, full, ssb, sun, lunar, moon, earthOrigin, lookSun, edgeOn,
+    spacecraft, planCraft, launchCraft, abortCraft, removeCraft, insertionTime,
+    altitude, orbitTilt, lowerOrbit, raiseOrbit, lowerTilt, raiseTilt, lowOrbit, polarOrbit, highOrbit
 };
 
 constexpr Action follow(int number) {
     return static_cast<Action>(int(Action::center)+number);
 }
 constexpr bool isSlider(Action action) {
-    return action==Action::eccentricity || action==Action::inclination ||
+    return action==Action::altitude || action==Action::orbitTilt || action==Action::eccentricity || action==Action::inclination ||
            (action>=Action::mass && action<=Action::tilt);
 }
 NSString* bodyTitle(int index);
 
 struct Atlas : SolarSnapshot {
+    std::optional<solar::Orbit> draft;
+    Camera previousCamera;
+    bool local() const { return draft.has_value() || craftView; }
+    solar::Orbit settings() const { return draft ? *draft : time.run().flight()->orbit; }
     const perihelion::Bodies& bodies() const { return time.run().state().bodies(); }
     Atlas();
     explicit Atlas(SolarSnapshot saved) : SolarSnapshot(std::move(saved)) {}

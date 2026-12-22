@@ -1,6 +1,7 @@
 #pragma once
 
-#include "catalogue.hpp"
+#include "flight.hpp"
+#include <optional>
 #include <chrono>
 
 namespace solar {
@@ -12,6 +13,8 @@ class Run {
 public:
     explicit Run(std::uint32_t stepsPerDay, Model model = Model::resolved);
     void advanceTo(std::uint64_t step);
+    const std::optional<Flight>& flight() const { return flight_; }
+    bool inFlight() const { return flight_ && current_.steps()>=flight_->insertion; }
     const perihelion::Simulation& state() const { return current_; }
     std::uint32_t stepsPerDay() const { return perDay_; }
     double julianDate() const { return jdTDB + double(current_.steps())/perDay_; }
@@ -21,21 +24,32 @@ public:
 
 private:
     friend class Timeline;
+    std::optional<Flight> flight_;
     std::uint32_t perDay_;
     perihelion::Simulation current_;
     std::vector<perihelion::Bodies> daily_; // one per elapsed day from noon TDB
 };
 
-// Fractions are accumulated in integer ticks. Only whole states are published,
-// so the clock, telemetry and markers always refer to the same instant.
+// Only whole world states are published. The flight view alone can sample
+// the fractional playhead with a temporary coast for smooth motion.
 class Timeline {
 public:
     using Ticks = std::uint64_t;
     static constexpr unsigned perDay = 3072; // 28.125 s
     static constexpr Ticks ticksPerStep = 1'000'000'000;
     static constexpr Ticks limit = 73050ULL * perDay * ticksPerStep;
-    static constexpr std::array rates{.125,.25,.5,1.,2.,4.,8.,16.,32.,64.,128.,256.,512.};
+    // Every rate times perDay must be an integer number of steps per second.
+    static constexpr int solarMinimum=7;
+    static constexpr std::array rates{1./1024,1./512,1./256,1./128,1./64,1./32,1./16,.125,.25,.5,1.,2.,4.,8.,16.,32.,64.,128.,256.,512.};
 
+    void place(Orbit orbit);
+    void removeFlight();
+    void seekInsertion();
+    perihelion::Tracer displayCraft() const;
+    double flightSeconds() const {
+        return double(now_)/ticksPerStep*run_.state().step_seconds();
+    }
+    double minimumRate() const { return run_.flight_ ? rates.front() : rates[solarMinimum]; }
     const Run& run() const { return run_; }
     double rate() const { return rates[speed_]; } // model days per wall second
     double fraction() const { return latest_ ? double(now_)/latest_ : 0; }
@@ -54,12 +68,12 @@ public:
     Ticks currentTicks() const { return now_; }
     Ticks latestTicks() const { return latest_; }
     static Timeline restore(Ticks now, Ticks latest, double rate,
-                            std::vector<perihelion::Bodies> daily);
+                            std::vector<perihelion::Bodies> daily, std::optional<Flight> flight = {});
 
 private:
     Run run_{perDay};
     Ticks now_ = 0, latest_ = 0;
-    int speed_ = 6;
+    int speed_ = solarMinimum+6;
     bool paused_ = false, reverse_ = false;
     void moveTo(Ticks target);
 };

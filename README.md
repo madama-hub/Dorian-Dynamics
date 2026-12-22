@@ -2,7 +2,7 @@
 
 Perihelion is growing into a [scientific spaceflight game](Perihelion/DESIGN.md#how-missions-should-play) set in our Solar System. The goal is to design spacecraft, plan and fly missions, then replay a flight to understand how each decision changed the outcome.
 
-[Perihelion 0.9](Perihelion/README.md) opens a live 3D view of Earth and the Moon. Watch their orbit together with a Sun-centered overview. All ten bodies pull on each other. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/LUNAR.md).
+[Perihelion 0.10](Perihelion/README.md) lets you [place a probe in Earth orbit](Perihelion/experiments/01-solar-system/SPACECRAFT.md), follow it in 3D, save a flight and rewind through placement. You can also explore the ten mutually gravitating bodies with no spacecraft present. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/LUNAR.md).
 
 ## Getting started on your Mac
 
@@ -14,7 +14,7 @@ The repository contains source code. On a fresh checkout, follow the [environmen
 | [Vector](Vector/README.md) | Booster flight and tower catches |
 | [Aether](Aether/README.md) | Computational fluid dynamics and wind tunnel experiments |
 
-### Open Perihelion 0.9
+### Open Perihelion 0.10
 
 After building, open **Perihelion** and double-click **Perihelion.app**. You can also launch it from this folder in Terminal.
 
@@ -23,6 +23,8 @@ open Perihelion/Perihelion.app
 ```
 
 The Solar System starts on 1 January 2000 at 12:00 TDB. Press `M` for the Earth–Moon view, `0` for the full system, `I` for the inner planets and `1`–`9` to select. Use `F` and `S` for speed, `J` to rewind, Space to pause or resume and `G` for position and velocity. Drag to rotate and scroll to zoom.
+
+Press **C** to choose an Earth orbit. Adjust altitude and inclination or pick Low, Polar or High. Press **Return** to place a coasting spacecraft. Use **M** to zoom out to Earth and the Moon, **C** to go back to your spacecraft, and **N** to replace it. Save first to keep the previous flight.
 
 In the lunar view, press `L` to face the distant Sun or `K` to see Earth and the Moon edge-on. Save with ⌘S, then quit and reopen the saved `.perihelion` file with ⌘O. Press `J` to rewind. [How saving and replay work](Perihelion/app/TIMELINE.md#solar-system-snapshots-in-09)
 

@@ -1,14 +1,24 @@
 # Perihelion
 
-**0.9 · Solar System snapshots and replay for macOS**
+**0.10 · A first spacecraft in Earth orbit for macOS**
 
 Double-click **Perihelion.app** in this folder. The Moon starts moving at two simulated days per second from noon TDB on 1 January 2000. Watch the blue dot in the left panel as the Moon moves across the main view. The dot shows their shared center of mass orbiting the Sun. Perihelion runs offline.
+
+### Put a spacecraft in orbit
+
+1. Press **C** or click **Place spacecraft**. Time holds while you adjust altitude and inclination. Compare **1** (Low), **2** (Polar) and **3** (High). **Escape** cancels.
+2. Press **Return** to start at the selected date. The default 400 km, 51.6° orbit takes about 33 seconds to watch at 168.75×. Drag to rotate and scroll to zoom. **T** hides the orbit guide.
+3. Press **M** to see Earth and the Moon, then **C** to return to the probe. In flight view, **Return** goes to insertion and pauses. **N** lets you replace the orbit. Save first to preserve the old flight and any later history.
+
+One unpowered probe feels gravity from all ten sources. [Work through the initial velocity and check one day of flight](experiments/01-solar-system/SPACECRAFT.md).
+
+### Explore the Solar System
 
 - **⌘S** saves a `.perihelion` file. Reopen with **⌘O** or double-click the saved file. It opens paused. **J** rewinds, **Latest** goes to the furthest recorded time, and **Space** resumes. [How replay works](app/TIMELINE.md#solar-system-snapshots-in-09)
 - **L** turns the lunar camera toward the Sun. **K** lines up the Moon behind Earth. Earth becomes translucent during overlap, and the Moon stays labeled and selectable. Press **R** to return to the tilted view.
 - Press **M** to frame the pair and select the Moon. **E** shows its position and velocity relative to Earth. **G** restores the overview. **4** selects Earth.
 - Press **I** to see the inner planets and **0** for the full system. **1–9** select the Sun and planets. Drag to rotate, Shift-drag to pan and scroll to zoom. **R** resets the camera and **T** toggles the guides.
-- **F / S** speed up or slow down. **J** rewinds. **Space** pauses or resumes. Drag the timeline to inspect history. **Return** clears history and restarts in the current view.
+- **F / S** speed up or slow down. **J** rewinds. **Space** pauses or resumes. Drag the timeline to inspect history. In Moon, Inner and Full views, **Return** clears history, including any flight, and restarts in the current view.
 - Read [the Earth–Moon walkthrough](experiments/01-solar-system/LUNAR.md) for the physics, enlarged markers and year-long measurements. The [nine-body baseline](experiments/01-solar-system/SOLAR.md) is available for comparison with `--baseline`.
 
 ## Orbit sandbox
@@ -44,7 +54,7 @@ open Perihelion/Perihelion.app
 
 CMake builds a local app bundle and gives it an ad hoc signature. The install step copies it from `build/` to this folder. It stays local to the project. This version uses Apple's AppKit and Core Graphics for the Mac interface and C++ for the solver, camera and sphere shading.
 
-All 32 tests passed on this Mac. Run `cmake --build Perihelion/build --target solar_report` for the solar comparisons. Run `Perihelion/build/epoch01` to inspect the SI catalogue and `ctest --test-dir Perihelion/build -R 'lunar_|solar_' -V` to repeat the import and map checks. Run `Perihelion/build/nbody_tests` for the triangle and four-body checks, then `Perihelion/build/scene_tests many` for the insertion and replay tests. Run `Perihelion/build/ellipse_tests` for the numerical comparisons and `Perihelion/build/scene_tests elements` for snapshot compatibility and replay. The rendering tests write sample views including `sunward.png`, `behind-earth.png`, `lunar.png`, `insertion.png` and `gravity.png` into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
+All 35 tests passed on this Mac. Run `ctest --test-dir Perihelion/build -R spacecraft -V` to repeat the flight checks and create `Perihelion/build/First-orbit.perihelion`. Run `cmake --build Perihelion/build --target solar_report` for the solar comparisons. Run `Perihelion/build/epoch01` to inspect the SI catalogue and `ctest --test-dir Perihelion/build -R 'lunar_|solar_' -V` to repeat the import and map checks. Run `Perihelion/build/nbody_tests` for the triangle and four-body checks, then `Perihelion/build/scene_tests many` for the insertion and replay tests. Run `Perihelion/build/ellipse_tests` for the numerical comparisons and `Perihelion/build/scene_tests elements` for snapshot compatibility and replay. The rendering tests write sample views including `sunward.png`, `behind-earth.png`, `lunar.png`, `insertion.png` and `gravity.png` into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
 
 ```sh
 cmake --build Perihelion/build --target demo01

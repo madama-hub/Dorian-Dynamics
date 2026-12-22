@@ -1,4 +1,5 @@
 #include "display.hpp"
+#include "spacecraft.hpp"
 #include "drawing.hpp"
 #include "spheres.hpp"
 
@@ -713,6 +714,7 @@ void Display::updateInsertion() {
 }
 
 void Display::slide(Action slider, double x) {
+    if (atlas) return spacecraft::slide(*atlas,slider,x);
     if (!preview) return;
     if (insertion) {
         if (slider<Action::mass || slider>Action::tilt) return;
@@ -735,7 +737,9 @@ void Display::slide(Action slider, double x) {
 
 void Display::perform(Action action) {
     if (atlas) {
-        if (action==Action::atlas || action==Action::cancel) atlas.swap(parkedAtlas);
+        if (atlas->draft && (action==Action::cancel || action==Action::atlas))
+            atlas->perform(Action::abortCraft);
+        else if (action==Action::atlas || action==Action::cancel) atlas.swap(parkedAtlas);
         else atlas->perform(action);
         return;
     }
@@ -789,7 +793,7 @@ void Display::perform(Action action) {
         return;
     }
     if (action==Action::lunar || action==Action::inner || action==Action::full ||
-        action==Action::lookSun || action==Action::edgeOn) {
+        action==Action::lookSun || action==Action::edgeOn || action==Action::spacecraft) {
         perform(Action::atlas);
         atlas->perform(action);
         return;

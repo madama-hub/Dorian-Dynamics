@@ -87,6 +87,7 @@ struct Pixel {
 struct View {
     Vec3 eye, right, up, forward;
     double cx, cy, focal;
+    bool operator==(const View&) const = default;
     Pixel project(Vec3 point) const;
     Vec3 ray(double x, double y) const;
 };

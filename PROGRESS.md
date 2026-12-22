@@ -1,38 +1,36 @@
 # Where we left off
 
-**Active** · Perihelion 0.9 · Experiment 01 · 22 December 2026
+**Active** · Perihelion 0.10 · Experiment 01 · 22 December 2026
 
-**On this Mac** · Open `Perihelion/Perihelion.app`. ⌘S saves the active run. ⌘O opens a snapshot paused. **J** rewinds, **Latest** goes to the furthest recorded time, **Space** plays. **L** faces the Sun in the lunar map. **K** puts the Moon behind translucent Earth, **R** restores the tilted view. **I** and **0** change scale, **M** returns to the pair, **P** switches to the sandbox. [Controls](Perihelion/app/README.md) · [Solar snapshots](Perihelion/app/TIMELINE.md#solar-system-snapshots-in-09) · [Physics](Perihelion/experiments/01-solar-system/LUNAR.md) · [Structure](STRUCTURE.md) · [Roadmap](Perihelion/DESIGN.md#roadmap)
+**On this Mac** · Open `Perihelion/Perihelion.app`. **C** opens the Earth orbit preview or tracks the existing probe. Pick **1 / 2 / 3** for Low, Polar or High. Adjust altitude and inclination and press **Return** to fly. In flight, **Return** pauses at placement. **N** previews a replacement. Confirming replaces the flight and clears later history. **⌘S / ⌘O** save and reopen paused. **J** rewinds, **Space** plays, **F / S** change speed. **M** returns to the Earth–Moon view. **P** switches to the independent sandbox.
 
-**Version control** · [0.8](https://github.com/madama-hub/Dorian-Dynamics/commit/289543f96152d966ab0a155a6f1d22ba05ad4186) was pushed to main and verified under the configured author with no coauthor trailer. 0.9 is local. Preserve the JPL archives and control data. Keep private notes, snapshots, builds and generated output out of Git.
+[Flight walkthrough](Perihelion/experiments/01-solar-system/SPACECRAFT.md) · [Controls](Perihelion/app/README.md) · [Replay](Perihelion/app/TIMELINE.md) · [Structure](STRUCTURE.md) · [Roadmap](Perihelion/DESIGN.md#roadmap) · [Architecture](Perihelion/engine/ARCHITECTURE.md)
 
-**Design** · [Stock vehicle study](Perihelion/design/KSP-STUDY.md) · [Engine architecture](Perihelion/engine/ARCHITECTURE.md) · [Interactive fuel exercise](Perihelion/design/feed-study.html). The [solar session](Perihelion/simulation/solar.hpp) implements the first milestone. Vehicles, powered flight and missions remain proposals.
+**Version control** · [0.9](https://github.com/madama-hub/Dorian-Dynamics/commit/c72b4c1ec0f96b8a0dd48dcac3fd72b3d01deaf5) passed 32 tests and was pushed to main and verified under madama-hub with no coauthor trailer. 0.10 is local. Preserve the JPL archives and control data. Keep private notes, snapshots, builds and generated output out of Git.
 
 ## Repeat on the configured Mac
 
-Start in Dorian Dynamics. The configured environment includes SciPy 1.17.1 for analysis only. For a fresh install follow the [environment setup](Perihelion/experiments/01-solar-system/README.md#run-on-this-mac). Quit any old copy before installation. The report target regenerates eight daily histories and `comparison.csv` in each of `Perihelion/experiments/01-solar-system/outputs/lunar/` and `outputs/solar/`.
+Start in Dorian Dynamics. Quit the running copy before installing. For another checkout use the [environment setup](Perihelion/experiments/01-solar-system/README.md#run-on-this-mac).
 
 ```sh
 source Perihelion/.venv/bin/activate
 cmake -S Perihelion -B Perihelion/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Perihelion/build --parallel
-ctest --test-dir Perihelion/build --output-on-failure
-Perihelion/build/epoch01
-ctest --test-dir Perihelion/build -R 'solar_snapshot|solar_files|lunar_geometry' -V
-cmake --build Perihelion/build --target solar_report
+ctest --test-dir Perihelion/build --output-on-failure -j3
+ctest --test-dir Perihelion/build -R spacecraft -V
+Perihelion/build/render_tests craft-benchmark
 cmake --install Perihelion/build --prefix "$PWD/Perihelion"
 codesign --verify --strict --verbose=2 Perihelion/Perihelion.app
-open Perihelion/Perihelion.app
+open -n -a "$PWD/Perihelion/Perihelion.app" "$PWD/Perihelion/build/First-orbit.perihelion"
 ```
 
 ## Evidence and limits
 
-- All 32 tests passed in both Release builds (`build` and `build/check-09`). All 30 generated views and six test snapshot files matched byte for byte. Installed version 0.9.0 matched the built executable and passed signature verification. The existing 0.8 window was left running to protect its in-memory run. Its old bundle was moved to `Perihelion/build/Previous-0.8.app`.
-- Separate save and load processes reproduced the exact clock, positions, velocities and acceleration cache through step 1,160,228. Tests also cover corrupt files, independent sandbox sessions, background Sun tracking over 52 weeks, label attachment and both overlap directions. In a separate live test copy, cold launch restored step 870,475 with endpoint 1,146,576. The native ⌘S and ⌘O panels saved and restored a January 8 run and rewind reached January 5. The temporary test app was removed.
-- `Perihelion/build/solar_snapshot_tests limit` saved 73,050 days in 35,065,373 bytes. Decoding took 71 ms excluding disk I/O. Rewind and replay matched at step 224,409,600. Snapshots are manual, open paused and save only the active world. Earlier sandbox formats retain their previous behavior.
-- The ten-body model is unchanged. The solver uses geometric SSB/ICRF states from DE441 and DE440 GM at JD 2451545.0 TDB with 28.125 s steps. At 365 days the Moon relative to Earth differed from Horizons by 19.45 km. Accuracy beyond one year remains untested. The visual transparency is for enlarged markers and does not model eclipses.
-- The 0.8 offscreen benchmark reached a 95th percentile of 11.28 ms at 1920 × 1080. Live display timing is still open.
+- All 35 tests passed in both Release builds (`build` and `build/check-10`). All 37 test images and seven snapshot files matched byte for byte. The format 4 control matched 0.9 exactly. The installed 0.10.0 executable matched the build and passed signature verification.
+- The installed app opened the sample flight paused at step 6,177. The live editor changed the polar preset to 810 km and 91°. Cancel restored the 400 km, 51.6° flight. Return reached insertion at 6,144, J reached Pending at 6,142 and Latest recovered 6,177. The format 5 test matched uninterrupted flight through step 93,261. Adding the probe preserved all massive states and cached accelerations exactly.
+- The ten-body world retains the [0.8 inputs and limits](Perihelion/experiments/01-solar-system/LUNAR.md) with 28.125 s velocity Verlet steps. One Earth-relative test particle takes four RK4 substeps per world step. The isolated 400 km orbit closed within 3.88 mm at 800 steps per period. From JD 2451545.0 TDB, the maximum difference from a simultaneous DOP853 solution at 25 hourly samples was 0.10408 m. This checks one simulated day. No tracking data, drag, oblateness, thrust or spin model.
+- At 1920 × 1080 the 240-frame offscreen test with a fixed camera gave a 3.44 ms 95th percentile and a 38.76 ms maximum. Camera motion and lighting changes require fresh shading. Sustained live window performance remains unmeasured.
 
 ## Next useful step
 
-Measure live window performance during a repeatable camera path with save, quit, reopen and rewind. Keep the world usable without a mission before moving on to the first spacecraft study.
+Try one idealized prograde velocity change. Predict the new apogee with orbital energy, compare it with the propagated state and verify replay across the burn before adding propulsion hardware.

@@ -29,7 +29,9 @@ using Clock = std::chrono::steady_clock;
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString*)accessibilityRole { return NSAccessibilityGroupRole; }
 - (NSString*)accessibilityLabel {
-    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, M for Earth and Moon, L to face the Sun, K for edge-on, I for inner, 0 for full, G for vectors. Command S saves and Command O opens a snapshot. P opens the sandbox.";
+    if (display.atlas && display.atlas->draft) return @"Earth orbit preview. Up and down change altitude. Left and right change inclination. Return places the probe, Escape cancels.";
+    if (display.atlas && display.atlas->craftView) return @"Earth orbit. Space pauses or plays. J rewinds. Return jumps to placement. N edits the orbit. M shows Earth and Moon.";
+    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, C for spacecraft, M for Earth and Moon, L to face the Sun, K for edge-on, I for inner, 0 for full, G for vectors. Command S saves and Command O opens a snapshot. P opens the sandbox.";
     if (display.insertion) return @"Add body preview. Up and down select a field. Left and right adjust. Return adds and runs, Escape cancels.";
     return display.preview ? @"Orbit preview. Left and right change eccentricity, up and down change inclination. Return starts a new timeline, Escape cancels." :
                              @"Press B to add a body, E to configure a binary, G for gravity arrows or question mark for controls"; }
@@ -78,7 +80,7 @@ using Clock = std::chrono::steady_clock;
     if (elapsed > std::chrono::seconds(2)) return;
     if (display.atlas) {
         auto& time=display.atlas->time;
-        if (time.paused()) return;
+        if (time.paused() || display.atlas->draft) return;
         // Bound catch-up work after a stall without changing the Verlet step.
         time.advance(std::min(elapsed,std::chrono::nanoseconds(50'000'000)));
     } else {
@@ -110,7 +112,7 @@ using Clock = std::chrono::steady_clock;
 }
 
 - (BOOL)openSnapshot:(NSURL*)url {
-    if (choosingFile || display.preview) return NO;
+    if (choosingFile || display.preview || (display.atlas && display.atlas->draft)) return NO;
     choosingFile=YES;
     const BOOL success=[self transferSnapshot:url saving:NO];
     lastUpdate=Clock::now();
@@ -143,7 +145,7 @@ using Clock = std::chrono::steady_clock;
     if (choosingFile) return;
     [self updateClock];
     if (action == Action::save || action == Action::open) {
-        if (display.preview) NSBeep();
+        if (display.preview || (display.atlas && display.atlas->draft)) NSBeep();
         else [self chooseSnapshot:action==Action::save];
     }
     else display.perform(action);
@@ -236,8 +238,24 @@ using Clock = std::chrono::steady_clock;
     if (!key.length) return;
     Action action = Action::none;
     if (display.atlas) {
+        if (display.atlas->draft) {
+            switch ([key characterAtIndex:0]) {
+                case '\r': action=Action::launchCraft; break;
+                case NSUpArrowFunctionKey: action=Action::raiseOrbit; break;
+                case NSDownArrowFunctionKey: action=Action::lowerOrbit; break;
+                case NSLeftArrowFunctionKey: action=Action::lowerTilt; break;
+                case NSRightArrowFunctionKey: action=Action::raiseTilt; break;
+                case '1': action=Action::lowOrbit; break;
+                case '2': action=Action::polarOrbit; break;
+                case '3': action=Action::highOrbit; break;
+                default: break;
+            }
+            if (action!=Action::none) { [self control:action]; return; }
+        }
         switch ([key characterAtIndex:0]) {
             case 27: case 'p': action=Action::cancel; break;
+            case 'c': action=Action::spacecraft; break;
+            case 'n': action=Action::planCraft; break;
             case 'i': action=Action::inner; break;
             case 'm': action=Action::lunar; break;
             case 'k': action=Action::edgeOn; break;
@@ -365,6 +383,7 @@ using Clock = std::chrono::steady_clock;
         entry.target = self;
     };
     item(@"Switch Solar System / Sandbox",Action::atlas);
+    item(@"Earth Orbit Spacecraft",Action::spacecraft);
     item(@"Earth and Moon",Action::lunar);
     item(@"Face the Sun from Earth",Action::lookSun);
     item(@"Earth and Moon Edge-On",Action::edgeOn);

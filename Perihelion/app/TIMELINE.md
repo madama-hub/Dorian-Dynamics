@@ -1,6 +1,16 @@
-# Rewinding a simulation · Perihelion 0.3 through 0.9
+# Rewinding a simulation · Perihelion 0.3 through 0.10
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+## Spacecraft snapshots in 0.10
+
+Press **C**, then **Return**. Follow the spacecraft for a few seconds. Save with **⌘S**, reopen with **⌘O** and press **Return** in flight view to pause at insertion. A step backward with comma now shows Pending if you placed it after the epoch. A step forward with period makes it reappear. **Latest** restores the endpoint.
+
+[Format 5](solar_snapshot.cpp) extends the solar records with the flight view flag, spherical Earth radius, RK4 subdivision count, insertion step, altitude, inclination in tenths of a degree and current Earth-relative position and velocity. The first flight checkpoint is the initial state. Later records hold six binary64 values each at whole-day boundaries after insertion. A save before insertion retains the future start and all its recorded history. Files without a flight still use format 4. The sandbox uses formats 1–3. Earlier app versions cannot read format 5.
+
+[The timeline](../simulation/solar.cpp) verifies the checkpoint count and initial state, reconstructs the current complete step, and checks both the ten massive bodies and the spacecraft against the file. The renderer recomputes any fractional flight sample from the saved clock. The replay test recovered the same state through step 93,261. Checkpoint replay verifies consistency around the current time. It does not recompute the entire history.
+
+**N** opens a preview. Escape keeps the existing timeline. Confirming with Return snaps to the displayed whole solar step and replaces the probe and its flight records. It preserves the planetary past and truncates the timeline there. Removing the probe keeps the visited solar interval. **Return in a planetary view** restarts the solar world and removes the flight. Save before changing it.
 
 ## Solar System snapshots in 0.9
 

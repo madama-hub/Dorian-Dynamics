@@ -1,8 +1,27 @@
-# Perihelion 0.9 · From orbital mechanics to a Mac window
+# Perihelion 0.10 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
 In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. The orbit starts automatically. The application is self-contained on this Mac.
+
+## Fly the first spacecraft
+
+Press **C** in the Solar System to open the preview, or to return to an existing probe. The game freezes the clock during preview. **N** always opens the editor from a Solar System view. [Try the two orbit experiments](../experiments/01-solar-system/SPACECRAFT.md).
+
+| Action | Control |
+| --- | --- |
+| Preview a low, polar or high orbit | 1 / 2 / 3 while editing |
+| Set altitude from 200 to 36,000 km | Top slider, ↑ / ↓ or + / − for 10 km steps |
+| Set inclination from 0° to 180° | Lower slider, ← / → or + / − for 1° steps |
+| Place or replace a spacecraft at the current complete step | Return in preview |
+| Cancel and restore the old camera | Escape in preview |
+| Pause at placement | Return in flight or To insertion |
+| Follow Earth and the Moon while the probe coasts | M, then C to return |
+| Discard the probe and keep the planetary timeline | Remove probe |
+
+**Placement replaces any previous probe and clears later history.** Use ⌘S before editing to preserve the previous flight. The new flight starts at 168.75 simulated seconds per second. With a flight present, the slowest rate is 84.375×. Use J to rewind past insertion. The panel switches to Pending, shows planned values and draws the guide without the spacecraft. The probe returns at the original step. Use ⌘O to reopen a saved flight paused.
+
+The local map shows the orbit and Earth at a shared scale. The illustrative satellite is enlarged. A dashed segment indicates that Earth blocks the line of sight. The period is the current two-body estimate. [How flight checkpoints work](TIMELINE.md#spacecraft-snapshots-in-010)
 
 ## Explore the moving Solar System
 
@@ -29,7 +48,7 @@ Try **M**, then **E**. The components describe how the Moon moves relative to Ea
 | Rotate, zoom, pan or reset the camera | Drag, scroll, Shift-drag or R |
 | Switch to the sandbox | P or Escape |
 
-The clock starts at 2 simulated days per wall second. Switching views preserves time and rate. Return restarts at 2 d/s in Moon view or 8 d/s in Inner and Full. Rates range from 0.125 to 512 d/s. The timeline spans the period from the epoch to the furthest time reached. Its handle stays at the right edge while history grows. The two runs have separate cameras and clocks. [Solar snapshots](TIMELINE.md#solar-system-snapshots-in-09) preserve the full recorded interval. Use ⌘S before quitting. After reopening, press **J** to rewind, drag the timeline to any earlier time or choose **Latest**. Opening replaces the saved file’s kind of run and keeps the other world in memory.
+The clock starts at 2 simulated days per wall second. Switching views preserves time and rate. Return restarts at 2 d/s in Moon view or 8 d/s in Inner and Full. Without a flight, rates range from 0.125 to 512 d/s. The timeline spans the period from the epoch to the furthest time reached. Its handle stays at the right edge while history grows. The two runs have separate cameras and clocks. [Solar snapshots](TIMELINE.md#solar-system-snapshots-in-09) preserve the full recorded interval. Use ⌘S before quitting. After reopening, press **J** to rewind, drag the timeline to any earlier time or choose **Latest**. Opening replaces the saved file’s kind of run and keeps the other world in memory.
 
 For a slow crossing, pause, press **K**, slow to 0.125 d/s with **S**, then resume. The Moon starts exactly behind Earth. The camera holds this orientation as the orbit evolves. Earth fades only when the projected disks overlap and the Moon is farther from the camera. The label follows the Moon and a line connects it to the marker. Click the label to select it. Press **L** to follow the Sun’s direction, or **M** for the usual tilted view.
 

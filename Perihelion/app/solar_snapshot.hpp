@@ -9,11 +9,14 @@ struct SolarSnapshot {
     Camera camera;
     solar::Timeline time;
     int selected = 3;
+    bool craftView = false;
     bool lunar = false, relativeToEarth = false, sunFacing = false;
     bool inner = true, relativeToSun = false, details = false, guides = true;
 
     static constexpr std::string_view header =
         "Perihelion 4 | solar | SSB ICRF SI | JD TDB | velocity Verlet | LE64\n";
+    static constexpr std::string_view flightHeader =
+        "Perihelion 5 | solar + Earth tracer | SSB ICRF SI | JD TDB | velocity Verlet + RK4 | LE64\n";
     std::string encode() const;
     static SolarSnapshot decode(std::string_view data);
 };

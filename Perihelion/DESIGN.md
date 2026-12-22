@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.9 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.10 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -26,9 +26,11 @@
 
 **Implemented in 0.9.** [Solar snapshots](app/TIMELINE.md#solar-system-snapshots-in-09) preserve the entire visited interval, including the part after a rewound playhead. The restored run starts paused and verifies the current state by replay. A separate process matched uninterrupted integration after extending the reopened run. File versions 1 to 3 retain the sandbox's original branching behavior.
 
+**Implemented in 0.10.** [The first probe](experiments/01-solar-system/SPACECRAFT.md) is a test particle moving relative to Earth along nonrotating ICRF axes. It experiences Earth's central field and each external body's differential acceleration. The world still uses 28.125 s velocity Verlet steps. Four local RK4 steps per world step resolved a 400 km, 51.6° orbit with a maximum sampled one-day position difference of 0.10408 m against DOP853. Flight checkpoints and the insertion event travel with the solar clock in [format 5](app/TIMELINE.md#spacecraft-snapshots-in-010).
+
 **Camera geometry.** [The Moon view](app/lunar.mm) projects the Sun from the same ten-body state using the [IAU nominal solar radius](https://www.iau.org/common/Uploaded%20files/IAUGA2015-Resolution-B3-recommended-nominal-conversion.pdf#page=2) of $6.957\times10^8$ m with a minimum marker size. **L** follows the Sun with an angular offset so the disk clears Earth. **K** places the camera along the current Earth-to-Moon vector and rolls it to make relative motion horizontal. It then holds that orientation. The Moon label uses its own projected center as anchor. If the Moon is farther away and the projected marker disks overlap, Earth smoothly fades to 45% opacity at full overlap. This makes the Moon visible through the enlarged Earth marker. It is a display aid, with no eclipse or shadow model.
 
-**Next study.** Measure frame delivery in a live window and test a complete exploration and replay session before adding a mission. Keep the C++20 engine, native Mac viewer and independent Python validation for this stage. Revisit graphics and CPU libraries with a measured workload.
+**Next study.** Measure sustained frame delivery while moving the camera. A useful next flight experiment would be a single instantaneous velocity change with a prediction from orbital energy and replay across the event. Keep the C++20 engine, native Mac viewer and independent Python validation for this stage. Revisit graphics and CPU libraries with a measured workload.
 
 ## The machine and the tools
 
@@ -44,9 +46,9 @@ Local inspection found an arm64 MacBook Pro with an M1 Pro, six performance and 
 
 ## Architecture
 
-The [solar session](simulation/solar.hpp) gives the mission-free world its own dated clock and explicit frame. The sandbox retains its original clock. Later, keep massive sources and small spacecraft separate. Plan a flight on a copy and send timed commands to the live session. The [detailed design](engine/ARCHITECTURE.md) covers future resource routing, event ordering and replay.
+The [solar session](simulation/solar.hpp) gives the mission-free world its own dated clock and explicit frame. The sandbox retains its original clock. The first probe has its own state alongside the massive sources. Future flight planning can use a copy and send timed commands to the live session. The [detailed design](engine/ARCHITECTURE.md) covers future resource routing, event ordering and replay.
 
-This diagram shows the target application. Version 0.9 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
+This diagram shows the target application. Version 0.10 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
 
 ```text
       Interactive map                  Batch runner
@@ -75,7 +77,7 @@ This diagram shows the target application. Version 0.9 uses the same engine for 
 
 1. **Input boundary.** Validate finite values, unique IDs, gravitational parameters, compatible units, epoch and coordinate frame. Reject a duplicated source of mass. Convert to SI here. A synthetic case can be specified by one small fixture. Fetching real data later is a separate, explicit operation.
 2. **State.** Store an ordered array of bodies with stable IDs, $\mu_i=Gm_i$, three Cartesian position components in meters and three velocity components in m/s. All dynamics use binary64. Keep names, colors, radii for display and textures outside the state. Store elapsed seconds separately from the epoch to avoid repeatedly adding tiny steps to a large date.
-3. **Force evaluation.** Read one consistent set of positions, clear the acceleration array and sum unordered pairs in a fixed order. Allocate scratch space once. Keep the function independent of time stepping. A massless tracer later feels gravity and contributes zero acceleration to massive bodies.
+3. **Force evaluation.** Read one consistent set of positions, clear the acceleration array and sum unordered pairs in a fixed order. Allocate scratch space once. Keep the function independent of time stepping. The optional test particle feels gravity and contributes zero acceleration to massive bodies.
 4. **Integration.** The stepper updates all bodies as a group. It owns the cached accelerations. Recompute them after resets or state changes. Start with one ordinary function per method, without a plugin framework. Keep future impulses, event finding and transfer searches outside the gravity law.
 5. **Driver and diagnostics.** The driver owns the step count, output schedule and stopping criteria. Diagnostics read synchronized states every step, even if a large run saves fewer snapshots. Invalid input, singular separations and nonfinite states fail visibly with IDs, time and a reason. No hidden softening, recentering or energy correction.
 6. **Results.** Start with a human-readable manifest and CSV rows containing step, elapsed seconds, body ID, position and velocity in SI. Preserve round-trip precision, up to 17 significant decimal digits for binary64. Include a schema version, exact starting state, frame, epoch and scale, constants, data provenance, forces and omissions, solver, step or tolerances, duration, output cadence, optional seed, source revision, compiler flags and dependency versions. Record failures. Move to chunked binary data only after measuring I/O or storage cost.
@@ -85,7 +87,7 @@ A 24 fps and a 60 fps replay should use the same trajectory file. Changing the c
 
 ### Folder map
 
-The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.9. The map below also includes future directories. The solar session handles time and checkpoints independently of the sandbox. A general mission layer is future work.
+The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.10. The map below also includes future directories. The solar session handles time and checkpoints independently of the sandbox. A general mission layer is future work.
 
 ```text
 Perihelion/
@@ -198,6 +200,7 @@ The stage 1 and 2 binary checks passed in 0.1. The stage 3 [Kepler and energy ch
 3. **Change eccentricity and inclination · completed in 0.4.** In the 0.50 / 30° case, the largest sampled one-period error fell to 659.031 m at 16,384 steps. Over 100 periods the peak relative energy error was 3.997 × 10⁻⁷ and the angular error at return was −0.001318 rad.
 4. **Expand the map · synthetic systems completed in 0.5.** Selection, forecasts, elapsed paths, snapshots and replay work for up to nine bodies. Restoring a three-body run matched uninterrupted integration at step 54,665. The 0.6 reference adds a fixed epoch and distinguishes the Earth–Moon barycenter from Earth. The 0.7 solar clock supports variable playback speed, rewind, seeking and step controls.
 5. **After stage 7, open the Solar System with no mission.** Follow Earth and the Moon, switch to Mars, accelerate time, rewind and resume. Measure frame times and memory on the M1 Pro. A proposed target is a 95th-percentile frame time below 16.7 ms at 1920 × 1080 during a 60-second recorded camera path at normal playback. Record achieved simulation speed separately. Only then add the Roadster as the first mission.
+6. **Place one unpowered spacecraft · completed in 0.10.** Choose an altitude and inclination, compare the starting speed and period, switch map scales and replay through insertion. The isolated 400 km orbit closed within 3.9 mm at 800 equal steps per period. The current model omits spin, oblateness, thrust and drag.
 
 | Stage | What we learn | Proposed evidence for advancing |
 | --- | --- | --- |
@@ -223,7 +226,7 @@ The nine-body catalogue is complete for the declared Sun-plus-eight-system model
 
 ### How missions should play
 
-These are design goals for future missions. The synthetic sandbox and the Solar System both run independently in 0.9.
+These are design goals for future missions. The synthetic sandbox and the Solar System both run independently in 0.10.
 
 Consider a player trying to reach Mars. They choose a vehicle and departure date, then drag a planned burn along the orbit. As they adjust its direction and duration, the map updates the predicted closest approach, arrival speed and propellant remaining. A flyby and an arrival with enough fuel to enter orbit are different achievements.
 

@@ -2,6 +2,8 @@
 
 **Architecture proposal · review after 0.6**
 
+**0.10 update.** [The first spacecraft](../experiments/01-solar-system/SPACECRAFT.md) implements the unpowered case. A separate [test particle](include/perihelion/tracer.hpp) feels gravity from the ten sources. [Flight](../simulation/flight.hpp) stores the orbit, insertion step and replay states. Powered vehicles, part assembly and mission events remain proposals.
+
 **0.7 update.** [The first world session](../simulation/solar.hpp) now drives [the moving Solar System](../experiments/01-solar-system/SOLAR.md) and its command-line experiment. The first implementation milestone below is complete. Vehicle and mission sections remain proposals.
 
 [Current implementation](README.md) · [Evidence from the stock file study](../design/KSP-STUDY.md) · [Interactive tank example](../design/feed-study.html) · [Development sequence](#implementation-order)

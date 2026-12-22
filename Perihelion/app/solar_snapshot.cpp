@@ -59,7 +59,9 @@ struct Reader {
 std::string SolarSnapshot::encode() const {
     Writer out;
     const auto count=1+time.latestTicks()/Timeline::ticksPerStep/Timeline::perDay;
-    out.bytes.reserve(1024+count*stateBytes);
+    const auto& flight=time.run().flight();
+    if (flight) out.bytes=flightHeader;
+    out.bytes.reserve(1024+count*stateBytes+(flight ? 48*flight->checkpoints.size() : 0));
     out.number(solar::jdTDB);
     out.number(time.run().state().step_seconds());
     out.word(Timeline::ticksPerStep);
@@ -80,15 +82,31 @@ std::string SolarSnapshot::encode() const {
     out.vector(camera.offset);
     out.state(time.run().state().bodies());
     for (Word i=0;i<count;++i) out.state(time.run().checkpoint(i));
+    if (flight) {
+        out.word(craftView);
+        out.number(solar::earthRadius);
+        out.word(solar::flightSubsteps);
+        out.word(flight->insertion);
+        out.word(flight->orbit.altitudeKm);
+        out.word(flight->orbit.inclinationTenths);
+        out.vector(flight->state.position);
+        out.vector(flight->state.velocity);
+        for (auto sample:flight->checkpoints) {
+            out.vector(sample.position);
+            out.vector(sample.velocity);
+        }
+    }
     out.word(snapshotChecksum(out.bytes));
     return std::move(out.bytes);
 }
 
 SolarSnapshot SolarSnapshot::decode(std::string_view data) {
-    check(data.starts_with(header) && data.size()>=header.size()+8 && data.size()<=Snapshot::maxBytes);
+    const bool hasFlight=data.starts_with(flightHeader);
+    const auto prefix=hasFlight ? flightHeader : header;
+    check(data.starts_with(prefix) && data.size()>=prefix.size()+8 && data.size()<=Snapshot::maxBytes);
     const auto payload=data.substr(0,data.size()-8);
     check(Reader{data.substr(payload.size())}.word()==snapshotChecksum(payload));
-    Reader in{payload.substr(header.size())};
+    Reader in{payload.substr(prefix.size())};
     check(in.number()==solar::jdTDB && in.number()==double(solar::day)/Timeline::perDay &&
           in.word()==Timeline::ticksPerStep && in.word()==solar::initial.size());
     for (const auto& body:solar::initial)
@@ -124,12 +142,31 @@ SolarSnapshot SolarSnapshot::decode(std::string_view data) {
 
     // Deduce the only legal record count before allocating the daily history.
     const auto count=1+latest/Timeline::ticksPerStep/Timeline::perDay;
-    check(in.bytes.size()==(1+count)*stateBytes);
+    check(in.bytes.size()>=(1+count)*stateBytes);
     const auto expected=in.state();
     std::vector<Bodies> history;
     history.reserve(count);
     for (Word i=0;i<count;++i) history.push_back(in.state());
-    saved.time=Timeline::restore(now,latest,rate,std::move(history));
+    std::optional<solar::Flight> flight;
+    perihelion::Tracer expectedCraft;
+    if (hasFlight) {
+        saved.craftView=in.flag();
+        check(!saved.craftView || (!saved.lunar && !saved.inner && id==399));
+        check(in.number()==solar::earthRadius && in.word()==solar::flightSubsteps);
+        auto& f=flight.emplace();
+        f.insertion=in.word();
+        const auto altitude=in.word(), tilt=in.word();
+        check(f.insertion<=latest/Timeline::ticksPerStep && altitude<=36000 && tilt<=1800);
+        f.orbit={int(altitude),int(tilt)};
+        expectedCraft={in.vector(),in.vector()};
+        const auto steps=count-f.insertion/Timeline::perDay;
+        check(in.bytes.size()==steps*6*sizeof(Word));
+        f.checkpoints.reserve(steps);
+        for (Word i=0;i<steps;++i) f.checkpoints.push_back({in.vector(),in.vector()});
+    }
+    check(in.bytes.empty());
+    saved.time=Timeline::restore(now,latest,rate,std::move(history),std::move(flight));
+    if (hasFlight) check(saved.time.run().flight()->state==expectedCraft);
     check(saved.time.run().state().bodies()==expected);
     return saved;
 }

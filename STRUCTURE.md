@@ -4,7 +4,7 @@
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.9 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.10 belong to episode 01.
 
 ```text
 Dorian Dynamics/
@@ -34,7 +34,7 @@ Perihelion/
 │   ├── include/perihelion/   Interfaces used by the app and experiment
 │   ├── src/                  Implementations of those interfaces
 │   └── tests/                Checks for reusable numerical behavior
-├── simulation/               Solar timeline, playback speed and daily checkpoints
+├── simulation/               Solar timeline, optional Earth flight and checkpoints
 ├── worlds/solar-system/      Shared JPL epoch, import script and C++ catalogue
 │   ├── jd2451545-v1/         Starting system and shared DE440 gravity parameters
 │   └── earth-moon-v1/        Earth and Moon separately at the same epoch
@@ -71,6 +71,14 @@ The installed `Perihelion.app` is a macOS application bundle. Finder presents it
 
 A `.hpp` header tells other files what types and operations exist. A `.cpp` file supplies compiled C++ code. The `include/perihelion/` path lets clients include `perihelion/binary.hpp` by a stable name. CMake compiles the engine as one library and links that library into both programs. Changing gravity in one place affects both.
 
+### One spacecraft uses three layers
+
+1. [`engine/src/tracer.cpp`](Perihelion/engine/src/tracer.cpp) can advance a test particle relative to any primary. Give it SI vectors and the massive bodies at the start of a step. It has no Earth preset, buttons or file paths.
+2. [`simulation/flight.hpp`](Perihelion/simulation/flight.hpp) defines the Earth-specific settings, the insertion step and the stored flight states. [`simulation/solar.cpp`](Perihelion/simulation/solar.cpp) advances the optional spacecraft alongside the ten massive bodies, keeps daily checkpoints and replays the appropriate segment after a seek.
+3. [`app/spacecraft.mm`](Perihelion/app/spacecraft.mm) draws the preview, instrument panel and orbit guide. [`app/atlas.mm`](Perihelion/app/atlas.mm) switches between that view and the planetary maps without advancing time. Pressing **C** opens the preview or frames a live flight. Pressing **Return** in preview calls `Timeline::place` with the requested orbit.
+
+To trace a result independently, start with [the derivation](Perihelion/experiments/01-solar-system/SPACECRAFT.md), then read [the C++ tests](Perihelion/experiments/01-solar-system/tests/spacecraft.cpp) and [the SciPy comparison](Perihelion/experiments/01-solar-system/analysis/spacecraft.py). Only the tests require SciPy.
+
 ### The world catalogue defines the starting state
 
 [`worlds/solar-system`](Perihelion/worlds/solar-system) holds a single versioned starting epoch. `sources.py` can explicitly download a separate archive. During the build, `import_epoch.py` validates the local files and writes two SI tables into the build directory. `catalogue.cpp` compiles these read-only starting states. The app and `epoch01` use the ten-body model. `epoch01 --baseline` and `solar01 3072 --baseline` retain the original nine bodies. Each run copies only one roster, so the aggregate mass never appears together with Earth and the Moon. The Sun-relative control stays in the experiment's [reference folder](Perihelion/experiments/01-solar-system/reference). Only the tests read it. The [epoch walkthrough](Perihelion/experiments/01-solar-system/EPOCH.md) follows one vector through those steps.
@@ -91,7 +99,7 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 
 - [`main.mm`](Perihelion/app/main.mm) is the desktop entry point. It opens the window, installs the menu and routes timer ticks, keys, drags and gestures. `.mm` means Objective-C++. The same file can call Apple's AppKit methods and C++ objects directly.
 - [`scene.hpp`](Perihelion/app/scene.hpp) and [`scene.cpp`](Perihelion/app/scene.cpp) contain `Insertion`, `Playback`, `Camera` and `View`. Playback decides how many fixed steps are due. Camera stores where you are looking. View projects world positions into screen coordinates for this frame. These classes are plain C++ and can be tested without opening a Mac window.
-- [`solar_snapshot.hpp`](Perihelion/app/solar_snapshot.hpp) and [`solar_snapshot.cpp`](Perihelion/app/solar_snapshot.cpp) save the map and solar clock as format 4. [`Timeline::restore`](Perihelion/simulation/solar.cpp) validates the daily history and replays the current partial day. [`Info.plist.in`](Perihelion/app/Info.plist.in) declares the Finder file type.
+- [`solar_snapshot.hpp`](Perihelion/app/solar_snapshot.hpp) and [`solar_snapshot.cpp`](Perihelion/app/solar_snapshot.cpp) save the map and solar clock as format 4, or format 5 when a flight is present. [`Timeline::restore`](Perihelion/simulation/solar.cpp) validates the daily history and replays the current partial day. [`Info.plist.in`](Perihelion/app/Info.plist.in) declares the Finder file type.
 - [`snapshot.hpp`](Perihelion/app/snapshot.hpp) and [`snapshot.cpp`](Perihelion/app/snapshot.cpp) store and validate sandbox snapshots as versioned text. [`snapshot_file.mm`](Perihelion/app/snapshot_file.mm) handles atomic writes and file loading with macOS Foundation. The file picker stays in `main.mm`.
 - [`display.hpp`](Perihelion/app/display.hpp) and [`display.mm`](Perihelion/app/display.mm) define the on-screen controls, convert clicks into actions and draw the map. The same button rectangles drive drawing and hit detection.
 - [`spheres.hpp`](Perihelion/app/spheres.hpp) and [`spheres.cpp`](Perihelion/app/spheres.cpp) produce the enlarged shaded spheres. Their colors and visual radii have no influence on mass or gravity. `icon.svg` is the icon artwork. `Perihelion.icns` contains the Mac icon sizes packaged by CMake.
@@ -158,6 +166,7 @@ Each path creates its own simulation from the same starting data. The live app d
 | `solar_catalogue` | Checks local JPL inputs, converts them to SI and builds the C++ table. |
 | `solar_snapshot` | Saves and restores the solar timeline and camera without AppKit. |
 | `solar_session` | Advances dated states, stores daily checkpoints and supports rewind. |
+| `spacecraft_tests` | Checks placement, isolated orbits and flight replay. Also exports hourly states for the independent one-day comparison. |
 | `solar01` | Emits a full year of daily states and invariant diagnostics for the chosen steps per day. |
 | `solar_report` | Verifies refinement, DOP853 and 72 comparisons for 0.8 alongside 54 for the 0.7 control. |
 | `epoch01` | Prints the ten initial states (nine with `--baseline`) as CSV for inspection and validation. |

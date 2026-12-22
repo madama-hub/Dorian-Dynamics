@@ -12,10 +12,21 @@ Run::Run(std::uint32_t stepsPerDay, Model model)
 void Run::advanceTo(std::uint64_t step) {
     const auto index = std::min<std::uint64_t>(daily_.size()-1, step/perDay_);
     const auto anchor = index*perDay_;
-    if (step < current_.steps() || anchor > current_.steps())
+    if (step < current_.steps() || anchor > current_.steps()) {
         current_ = perihelion::Simulation(daily_[index], current_.step_seconds(), anchor);
+        if (flight_) {
+            const auto startDay=flight_->insertion/perDay_;
+            flight_->state=flight_->checkpoints.at(index>startDay ? index-startDay : 0);
+        }
+    }
     while (current_.steps() < step) {
+        if (inFlight() && !flight_->landed())
+            flight_->state=coast(flight_->state,current_.bodies(),earthIndex,
+                                 current_.step_seconds(),flightSubsteps,earthRadius);
         current_.step();
+        if (inFlight() && current_.steps()%perDay_==0 &&
+            current_.steps()/perDay_-flight_->insertion/perDay_==flight_->checkpoints.size())
+            flight_->checkpoints.push_back(flight_->state);
         if (current_.steps() == daily_.size()*perDay_)
             daily_.push_back(current_.bodies());
     }
@@ -42,7 +53,7 @@ void Timeline::advance(std::chrono::nanoseconds elapsed) {
 }
 
 void Timeline::changeSpeed(int direction) {
-    speed_ = std::clamp(speed_+direction, 0, int(rates.size())-1);
+    speed_ = std::clamp(speed_+direction, run_.flight_ ? 0 : solarMinimum, int(rates.size())-1);
 }
 
 void Timeline::toggle() {
@@ -71,10 +82,44 @@ void Timeline::singleStep(int direction) {
     moveTo(std::min(limit,next*ticksPerStep));
 }
 
+void Timeline::place(Orbit orbit) {
+    const auto initial=orbit.insert();
+    const auto step=run_.current_.steps();
+    // Branch at the last displayed whole step. Retain the entire solar past.
+    run_.flight_=Flight{orbit,step,{initial},initial};
+    run_.daily_.resize(1+step/perDay);
+    now_=latest_=step*ticksPerStep;
+    speed_=1; // 168.75 simulated seconds per second
+    paused_=finished();
+    reverse_=false;
+}
+
+void Timeline::removeFlight() {
+    run_.flight_.reset();
+    speed_=std::max(speed_,solarMinimum);
+}
+
+void Timeline::seekInsertion() {
+    if (!run_.flight_) return;
+    paused_=true;
+    reverse_=false;
+    moveTo(run_.flight_->insertion*ticksPerStep);
+}
+
+perihelion::Tracer Timeline::displayCraft() const {
+    if (!run_.inFlight()) throw std::logic_error("No spacecraft at this time");
+    const auto& flight=*run_.flight_;
+    const auto remainder=now_%ticksPerStep;
+    if (!remainder || flight.landed()) return flight.state;
+    // A partial sample keeps slow playback smooth. Never feed it into the solver.
+    return coast(flight.state,run_.state().bodies(),earthIndex,
+                 run_.state().step_seconds()*double(remainder)/ticksPerStep,flightSubsteps,earthRadius);
+}
+
 void Timeline::restart() { *this = Timeline{}; }
 
 Timeline Timeline::restore(Ticks now, Ticks latest, double rate,
-                           std::vector<perihelion::Bodies> daily) {
+                           std::vector<perihelion::Bodies> daily, std::optional<Flight> flight) {
     const auto speed=std::find(rates.begin(),rates.end(),rate);
     if (now>latest || latest>limit || speed==rates.end() ||
         daily.size()!=1+latest/ticksPerStep/perDay || daily.front()!=initialState())
@@ -90,7 +135,21 @@ Timeline Timeline::restore(Ticks now, Ticks latest, double rate,
                     throw std::invalid_argument("Overlapping solar checkpoint bodies");
         }
     }
+    if (flight) {
+        const auto start=flight->insertion;
+        if (start>latest/ticksPerStep ||
+            flight->checkpoints.size()!=daily.size()-start/perDay ||
+            flight->checkpoints.front()!=flight->orbit.insert())
+            throw std::invalid_argument("Invalid spacecraft insertion or history");
+        for (auto sample:flight->checkpoints)
+            if (!(norm(sample.position)>1e6 && norm(sample.position)<1e16 && norm(sample.velocity)<1e6))
+                throw std::invalid_argument("Invalid spacecraft checkpoint");
+        flight->state=flight->checkpoints.front();
+    } else if (rate<rates[solarMinimum]) {
+        throw std::invalid_argument("Invalid solar playback rate");
+    }
     Timeline t;
+    t.run_.flight_=std::move(flight);
     t.run_.daily_=std::move(daily);
     t.speed_=int(speed-rates.begin());
     t.latest_=latest;

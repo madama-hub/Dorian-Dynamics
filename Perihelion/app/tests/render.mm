@@ -223,13 +223,17 @@ static void addBodies() {
 
 // Timed separately from CTest. One minute of paced playback, offscreen at 1x.
 // Include stepping, projection, stars, shading, text and UI, exclude PNG export.
-static void lunarBenchmark() {
+static void mapBenchmark(bool craft) {
     using namespace std::chrono;
     Display d;
     d.perform(Action::atlas);
     auto& a=*d.atlas;
+    if (craft) {
+        d.perform(Action::spacecraft);
+        d.perform(Action::launchCraft);
+    }
     const auto home=a.camera;
-    constexpr int frames=3600;
+    const int frames=craft ? 240 : 3600;
     auto bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:1920
         pixelsHigh:1080 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
         colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
@@ -241,10 +245,10 @@ static void lunarBenchmark() {
     const auto start=steady_clock::now();
     for (long long k=0;k<frames;++k) {
         const auto instant=[](long long frame) { return nanoseconds(1'000'000'000LL*frame/60); };
-        std::this_thread::sleep_until(start+instant(k));
+        if (!craft) std::this_thread::sleep_until(start+instant(k));
         const auto tick=steady_clock::now();
         @autoreleasepool {
-            const double angle=2*std::numbers::pi*k/frames;
+            const double angle=craft ? 0 : 2*std::numbers::pi*k/frames;
             a.camera.azimuth=home.azimuth+angle;
             a.camera.elevation=home.elevation+.29*std::sin(2*angle);
             a.camera.distance=home.distance*(1+.12*std::sin(3*angle));
@@ -253,7 +257,7 @@ static void lunarBenchmark() {
         }
         cost.push_back(duration<double,std::milli>(steady_clock::now()-tick).count());
     }
-    std::this_thread::sleep_until(start+seconds(60));
+    if (!craft) std::this_thread::sleep_until(start+seconds(60));
     const auto elapsed=duration<double>(steady_clock::now()-start).count();
     [NSGraphicsContext restoreGraphicsState];
     std::sort(cost.begin(),cost.end());
@@ -515,6 +519,85 @@ static void solarAtlas() {
     std::cout << "Solar clock, rewind, controls, origins, selection and sandbox isolation passed\n";
 }
 
+static void spacecraftMap() {
+    Display d;
+    d.perform(Action::atlas);
+    auto& a=*d.atlas;
+    const auto size=NSMakeSize(1280,800);
+    auto click=[&](double x,double y) { d.perform(d.pick(NSMakePoint(x,y),size)); };
+    a.time.advance(std::chrono::seconds(1));
+    const auto before=a.encode();
+    if (d.pick({201,42},NSMakeSize(800,540))!=Action::spacecraft)
+        throw std::runtime_error("Compact spacecraft button missing");
+    click(133,138);
+    if (!a.draft || a.time.run().flight()) throw std::runtime_error("Preview mutated the world");
+    capture(d,@"orbit-preview.png",1280,800);
+    capture(d,@"orbit-preview-compact.png",800,540);
+    d.slide(d.pick({130,536},size),234);
+    d.slide(d.pick({145,456},size),57);
+    if (a.draft->altitudeKm!=36000 || a.draft->inclinationTenths!=0)
+        throw std::runtime_error("Insertion slider limits");
+    click(145,619);
+    if (a.draft->altitudeKm!=800 || a.draft->inclinationTenths!=900)
+        throw std::runtime_error("Polar preset");
+    click(215,619);
+    if (a.draft->altitudeKm!=35786 || a.draft->inclinationTenths!=0)
+        throw std::runtime_error("High preset");
+    capture(d,@"orbit-high.png",1280,800);
+    d.activeCamera().orbit(200,40);
+    click(994,61);
+    if (a.draft || before!=a.encode() || a.time.paused()) throw std::runtime_error("Cancel changed solar run");
+
+    d.perform(Action::spacecraft);
+    click(239,566);
+    click(239,486);
+    if (a.draft->altitudeKm!=410 || a.draft->inclinationTenths!=526)
+        throw std::runtime_error("Orbit increment controls");
+    click(71,620);
+    click(1154,60);
+    if (a.draft || !a.craftView || !a.time.run().inFlight() || a.time.rate()!=1./512)
+        throw std::runtime_error("Place in orbit");
+    a.time.advance(std::chrono::milliseconds(5570));
+    d.perform(Action::play);
+    const auto saved=a.encode();
+    capture(d,@"spacecraft.png",1280,800);
+    capture(d,@"spacecraft-compact.png",800,540);
+    if (saved!=a.encode()) throw std::runtime_error("Draw mutated probe");
+    NSURL* url=[NSURL fileURLWithPath:@"First-orbit.perihelion"];
+    saveFile(url,d);
+    Display other;
+    openFile(url,other);
+    if (!other.atlas || !other.atlas->craftView || !other.atlas->time.paused() || other.atlas->encode()!=saved)
+        throw std::runtime_error("Could not resume flight");
+    other.perform(Action::insertionTime);
+    other.activeCamera().azimuth=-std::numbers::pi/2;
+    other.activeCamera().elevation=0;
+    capture(other,@"spacecraft-far.png",1280,800);
+    d.perform(Action::lunar);
+    if (a.craftView || !a.lunar || !a.time.run().inFlight()) throw std::runtime_error("Moon during flight");
+    click(133,138);
+    const auto tracked=a.encode();
+    click(140,90);
+    if (!a.draft) throw std::runtime_error("Edit flight");
+    d.perform(Action::cancel);
+    if (a.encode()!=tracked) throw std::runtime_error("Cancel replaced flight");
+    d.scrub(390,size);
+    if (a.time.run().inFlight()) throw std::runtime_error("Probe appeared before placement");
+    capture(d,@"spacecraft-pending.png",1280,800);
+    click(1072,167);
+    if (!a.time.run().inFlight() || !a.time.paused() || a.time.run().flight()->state!=a.settings().insert())
+        throw std::runtime_error("Return to insertion");
+    d.perform(Action::latest);
+    if (tracked!=a.encode()) throw std::runtime_error("Lost future flight");
+    d.perform(Action::planCraft);
+    d.perform(Action::polarOrbit);
+    d.perform(Action::launchCraft);
+    if (a.settings().inclinationTenths!=900) throw std::runtime_error("Apply with Return");
+    click(1190,167);
+    if (a.time.run().flight() || !a.lunar || a.craftView) throw std::runtime_error("Remove probe");
+    std::cout << "Orbit preview, placement, flight controls and Mac file replay passed\n";
+}
+
 int main(int argc, char** argv) {
     @autoreleasepool {
         if (argc>1) {
@@ -522,9 +605,11 @@ int main(int argc, char** argv) {
             else if (std::string_view(argv[1])=="add") addBodies();
             else if (std::string_view(argv[1])=="atlas") solarAtlas();
             else if (std::string_view(argv[1])=="lunar") lunarAtlas();
-            else if (std::string_view(argv[1])=="lunar-benchmark") lunarBenchmark();
+            else if (std::string_view(argv[1])=="lunar-benchmark") mapBenchmark(false);
+            else if (std::string_view(argv[1])=="craft-benchmark") mapBenchmark(true);
             else if (std::string_view(argv[1])=="geometry") lunarGeometry();
             else if (std::string_view(argv[1])=="solar-files") solarFiles();
+            else if (std::string_view(argv[1])=="craft") spacecraftMap();
             else fileTest();
             return 0;
         }
