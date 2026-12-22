@@ -1,10 +1,10 @@
 # Perihelion · Engineering design
 
-**Version 0.5 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.6 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
-**Product direction.** Build an interactive model of our Solar System first. Open Perihelion, watch the planets move, select Earth, follow the Moon, accelerate time and inspect the orbit of Mars. All of that should work with no mission loaded. Later, choose a mission, start from its epoch and compare alternate outcomes in the same application. Films and scientific reports draw on those runs.
+**Product direction.** Perihelion is being built as a scientific spaceflight game set in our Solar System. The player should be able to explore with no mission loaded, design a spacecraft, fly it, see where the plan went wrong and try again. A lightweight 3D map should make the next decision easy to see. Put the measurements and equations one level deeper so players can investigate a surprising result. [How missions should play](#how-missions-should-play)
 
 **Implemented in 0.1.** A headless C++20 binary integrator with independent clocks, fixed steps, CSV recording and six CTest checks. Python evaluates the closed-form solution, conservation and order, then produces two plots. All three resolutions passed the original numerical thresholds.
 
@@ -16,7 +16,9 @@
 
 **Implemented in 0.5.** [Mutual gravity](experiments/01-solar-system/MUTUAL-GRAVITY.md) advances an ordered list of massive bodies. The editor appends bodies up to a total of nine, moves to the new barycentric frame and starts a fresh timeline. It shows a forecast, elapsed paths, gravity directions and a breakdown of the acceleration of a selected body. Three or more bodies use snapshot format 3. Close approaches that violate the step guard pause playback.
 
-**Next study.** Import one frozen Solar System epoch. Verify the units, origin, time scale and mass assignments before integrating real data.
+**Implemented in 0.6.** [The fixed Solar System reference](experiments/01-solar-system/EPOCH.md) shows nine archived geometric ICRF states at JD 2451545.0 TDB. The importer validates the returned DE441 metadata and joins the corresponding DE440 gravitational parameters by system ID. The Mac map and `epoch01` share a compiled SI catalogue. The optional Sun-relative display subtracts the solar state without changing the model. The interactive sandbox continues to use synthetic initial conditions.
+
+**Next study.** Start one Newtonian run from that epoch and independently compare its predictions with later ephemerides. Keep those dates out of the runner.
 
 ## The machine and the tools
 
@@ -32,7 +34,7 @@ Local inspection found an arm64 MacBook Pro with an M1 Pro, six performance and 
 
 ## Architecture
 
-This diagram shows the target application. Version 0.5 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
+This diagram shows the target application. Version 0.6 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
 
 ```text
       Interactive map                  Batch runner
@@ -71,7 +73,7 @@ A 24 fps and a 60 fps replay should use the same trajectory file. Changing the c
 
 ### Folder map
 
-The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.5. The map below also includes future directories. The simulation currently lives in the engine, and the viewer owns playback. The app owns the playback checkpoints. A general session layer and world catalogue are future work.
+The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.6. The map below also includes future directories. The simulation currently lives in the engine, and the viewer owns playback. The app owns the playback checkpoints. The first world catalogue is implemented. A general session layer is future work.
 
 ```text
 Perihelion/
@@ -102,7 +104,7 @@ Perihelion/
   build/                       local generated build files, ignored by Git
 ```
 
-Create each directory when needed. The app and benchmark share the initial conditions in `circle.hpp`. Add the Solar System catalogue and importer when real data arrives. Keep comparison data in each experiment and never expose it to the live integrator. Each experiment folder can supply a mission to the app and a batch run for its tests. The engine library has no Python dependency. The full project configuration locates Python for acceptance tests and demo analysis. The demo needs no network, JPL data, display or GPU.
+Create each directory when needed. The app and benchmark share the initial conditions in `circle.hpp`. The fixed Solar System reference uses `worlds/solar-system/`. Keep comparison data in each experiment and never expose it to the live integrator. Each experiment folder can supply a mission to the app and a batch run for its tests. The engine library has no Python dependency. The full project configuration locates Python for offline source validation, acceptance tests and demo analysis. The circular binary demo alone needs no JPL data.
 
 ## Mathematical model
 
@@ -173,14 +175,14 @@ Compare methods by error against wall time and force evaluations at a common end
 
 ## Roadmap
 
-The stage 1 and 2 binary checks passed in 0.1. The stage 3 [Kepler and energy checks](experiments/01-solar-system/ELLIPSE.md) passed in 0.4. A lone-body test and the stage 4 [rotating triangle and four-body checks](experiments/01-solar-system/MUTUAL-GRAVITY.md) passed in 0.5. Output sampling independence passed. In 0.2, three synthetic display schedules also passed. Sustained frame times remain unmeasured. Remaining thresholds are proposed engineering targets.
+The stage 1 and 2 binary checks passed in 0.1. The stage 3 [Kepler and energy checks](experiments/01-solar-system/ELLIPSE.md) passed in 0.4. A lone-body test and the stage 4 [rotating triangle and four-body checks](experiments/01-solar-system/MUTUAL-GRAVITY.md) passed in 0.5. The stage 5 [input checks](experiments/01-solar-system/EPOCH.md) passed for all nine bodies in 0.6. Output sampling independence passed. In 0.2, three synthetic display schedules also passed. Sustained frame times remain unmeasured. Remaining thresholds are proposed engineering targets.
 
 **Interactive milestones alongside the physics tests**
 
 1. **Explore the binary · completed in 0.2.** The camera can orbit, pan, zoom and follow a selected body while playback runs or pauses. With 24, 60 and 120 Hz simulated callbacks the [playback test](app/tests/scene_tests.cpp) reached step 4,000 with both bodies' positions and velocities exactly equal to those of a headless run on this build.
 2. **Rewind and restore · completed for the binary in 0.3.** Loading, rewinding and resuming reproduced the uninterrupted state at step 400,000 on this Mac. The 100-period position error relative to the analytical solution decreased from 51,677.076 m to 12,919.303 m when the step was halved.
 3. **Change eccentricity and inclination · completed in 0.4.** In the 0.50 / 30° case, the largest sampled one-period error fell to 659.031 m at 16,384 steps. Over 100 periods the peak relative energy error was 3.997 × 10⁻⁷ and the angular error at return was −0.001318 rad.
-4. **Expand the map · synthetic systems completed in 0.5.** Selection, forecasts, elapsed paths, snapshots and replay work for up to nine bodies. Restoring a three-body run matched uninterrupted integration at step 54,665. Stages 5–6 still need an astronomical epoch readout and accurate labeling of the Earth–Moon barycenter until the bodies are resolved.
+4. **Expand the map · synthetic systems completed in 0.5.** Selection, forecasts, elapsed paths, snapshots and replay work for up to nine bodies. Restoring a three-body run matched uninterrupted integration at step 54,665. The 0.6 reference adds a fixed epoch and distinguishes the Earth–Moon barycenter from Earth. The next stage needs a running astronomical clock.
 5. **After stage 7, open the Solar System with no mission.** Follow Earth and the Moon, switch to Mars, accelerate time, rewind and resume. Measure frame times and memory on the M1 Pro. A proposed target is a 95th-percentile frame time below 16.7 ms at 1920 × 1080 during a 60-second recorded camera path at normal playback. Record achieved simulation speed separately. Only then add the Roadster as the first mission.
 
 | Stage | What we learn | Proposed evidence for advancing |
@@ -197,13 +199,23 @@ The stage 1 and 2 binary checks passed in 0.1. The stage 3 [Kepler and energy ch
 
 ### A reproducible solar-system comparison
 
-- **Define the model before collecting results.** Proposed epoch JD 2451545.0 TDB. Use geometric state vectors at the solar system barycenter (SSB, ID 0), ICRF frame axes, seconds of barycentric dynamical time (TDB) from the starting epoch. Keep the Sun free to move. Preserve this origin even if the subset's center of mass moves. Use common offsets of 1, 7, 30, 90, 180 and 365 days of 86,400 s. Save only the starting states in the runner's input.
+- **Define the model before collecting results.** The archived epoch is JD 2451545.0 TDB. Use geometric state vectors at the solar system barycenter (SSB, ID 0), ICRF frame axes, seconds of barycentric dynamical time (TDB) from the starting epoch. Keep the Sun free to move. Preserve this origin even if the subset's center of mass moves. Use common offsets of 1, 7, 30, 90, 180 and 365 days of 86,400 s. Save only the starting states in the runner's input.
 - **Request the coordinates explicitly.** Select `EPHEM_TYPE=VECTORS`, `CENTER=500@0`, `VEC_TABLE=2`, `VEC_CORR=NONE`, `REF_SYSTEM=ICRF`, `REF_PLANE=FRAME`, `TIME_TYPE=TDB` and `OUT_UNITS=KM-S`. Verify the returned header and center for every object. The [Horizons API](https://ssd-api.jpl.nasa.gov/doc/horizons.html) otherwise defaults to an ecliptic reference plane and geocentric origin. Multiply km and km/s by $10^3$ and km³/s² by $10^9$. Archive requests, raw responses, retrieval date, ephemeris identifiers and checksums.
 - **Match positions to masses.** Use the Sun (10) and [planetary system barycenters 1 through 8](https://naif.jpl.nasa.gov/pub/naif/toolkit_docs/FORTRAN/req/naif_ids.html) with the corresponding [JPL gravitational parameters](https://ssd.jpl.nasa.gov/astro_par.html). Use Earth plus Moon GM for 3. System 3 and Earth center 399 describe different trajectories, as the [Horizons manual](https://ssd.jpl.nasa.gov/horizons/manual.html) explains. Splitting a system requires replacing its aggregate mass. Confirm data versions and document any mismatch.
 - **Measure numerical uncertainty first.** Begin with steps of 3,600, 1,800 and 900 s, then keep halving as needed. At identical epochs compare $D_h=\lVert\mathbf r_h-\mathbf r_{h/2}\rVert$ and $D_{h/2}$. Where resolved, target $1.8\le\log_2(D_h/D_{h/2})\le2.2$. When that trend holds, the estimated error of the finest solution is $D_{h/2}/3$ because its leading term is one quarter of the preceding error. This is an estimate, with no rigorous upper bound. Flag cancellations and roundoff. Check against a separately implemented DOP853 solution, scaling position and velocity tolerances by units. Require its positions to change by less than 0.1 km on tightening and to agree with the finest Verlet positions within 1 km. Record invariant histories and force costs too.
 - **Then open the comparison data.** Report the norms of the position and velocity differences in km and m/s at each date. Mark differences as unresolved if the numerical uncertainty is comparable. A proposed question for the film is whether the Earth–Moon barycenter comes within 1,000 km of Horizons after 365 days. That round target is independent of the 1 km numerical budget. A well-explained miss is informative. Do not tune the starting state on the withheld dates.
 
-The proposed model contains the Sun and eight planetary systems. Separate moons, Pluto, asteroids, oblateness and relativistic effects are omitted in this baseline. [JPL's ephemeris model](https://ssd.jpl.nasa.gov/doc/Park.2021.AJ.DE440.pdf) includes additional physics and bodies. Step refinement tests the numerical solution of our equations. A difference from Horizons can also reflect force assumptions, parameters, coordinate conversion or starting data. Change one assumption at a time and reserve fresh dates when testing a revised model.
+The nine-body catalogue is complete for the declared Sun-plus-eight-system model. Its trajectory comparison remains open. Separate moons, Pluto, asteroids, oblateness and relativistic effects are omitted in this baseline. [JPL's ephemeris model](https://ssd.jpl.nasa.gov/doc/Park.2021.AJ.DE440.pdf) includes additional physics and bodies. Step refinement tests the numerical solution of our equations. A difference from Horizons can also reflect force assumptions, parameters, coordinate conversion or starting data. Change one assumption at a time and reserve fresh dates when testing a revised model.
+
+### How missions should play
+
+These are design goals for future missions. In 0.6 the synthetic sandbox runs and the Solar System reference shows a single epoch.
+
+Consider a player trying to reach Mars. They choose a vehicle and departure date, then drag a planned burn along the orbit. As they adjust its direction and duration, the map updates the predicted closest approach, arrival speed and propellant remaining. A flyby and an arrival with enough fuel to enter orbit are different achievements.
+
+The player can fly the maneuver, coast under time acceleration and see the actual path beside the plan. On a miss, rewind to the burn, change just the ignition time and compare both attempts. A useful debrief answers *what changed and why* with numbers such as the timing error, the velocity change delivered and the miss distance. Automation can fly the same plan under the same physical constraints.
+
+The flight view and analysis should use the same physical model. Keep the assumed forces, units, reference frame, numerical error and source data inspectable. A saved attempt should contain enough information to reproduce it. A useful check for each future feature is whether it gives the player a meaningful choice and a way to test the consequences.
 
 ### Missions after the Solar System
 

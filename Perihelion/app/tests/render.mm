@@ -1,4 +1,5 @@
 #include "display.hpp"
+#include "catalogue.hpp"
 #include "snapshot_file.hpp"
 
 #include <iostream>
@@ -210,11 +211,62 @@ static void addBodies() {
     std::cout << "Add, adjust, cancel, apply, follow, save, restart and return to binary passed\n";
 }
 
+static void solarAtlas() {
+    Display d;
+    const auto size=NSMakeSize(1280,800);
+    auto click=[&](double x,double y) { d.perform(d.pick(NSMakePoint(x,y),size)); };
+    d.perform(Action::add);
+    d.perform(Action::apply);
+    d.playback.advance(std::chrono::milliseconds(12777));
+    d.perform(Action::third);
+    d.perform(Action::rewind);
+    const auto saved=Snapshot::encode(d.playback,d.camera);
+    const auto original=solar::initialState();
+    click(135,515);
+    if (!d.atlas || !d.atlas->inner || d.atlas->selected!=3)
+        throw std::runtime_error("Solar System button");
+    capture(d,@"solar.png",1280,800);
+    capture(d,@"solar-compact.png",800,540);
+    for (int i=0;i<5;++i) {
+        const auto p=d.projection(size).project(original[i].position);
+        click(p.x,p.y);
+        if (d.atlas->selected!=i) throw std::runtime_error("Selecting an inner body on map");
+    }
+    const auto eye=d.projection(size).eye;
+    click(1215,115);
+    if (!d.atlas->relativeToSun || d.projection(size).eye!=eye)
+        throw std::runtime_error("Changing origin moved the map");
+    click(412,737);
+    if (d.atlas->inner) throw std::runtime_error("Full view");
+    for (int i=0;i<9;++i) {
+        click(120,635-i*38);
+        if (d.atlas->selected!=i) throw std::runtime_error("Catalogue hit test");
+    }
+    capture(d,@"outer.png",1280,800);
+    d.activeCamera().orbit(19,24);
+    d.activeCamera().zoom(.2);
+    d.perform(Action::fit);
+    d.perform(Action::play);
+    d.perform(Action::reset);
+    d.perform(Action::add);
+    if (d.preview || d.atlas->selected!=8) throw std::runtime_error("Edited a fixed reference");
+    click(320,738);
+    click(1154,116);
+    if (!d.atlas->inner || d.atlas->relativeToSun) throw std::runtime_error("Inner or SSB");
+    d.perform(follow(7));
+    if (d.atlas->inner || d.atlas->selected!=6) throw std::runtime_error("Outer selection");
+    click(130,46);
+    if (d.atlas || saved!=Snapshot::encode(d.playback,d.camera) || !d.playback.reversing() ||
+        solar::initialState()!=original) throw std::runtime_error("Reference changed run");
+    std::cout << "Fixed epoch, reference origins, selection and sandbox isolation passed\n";
+}
+
 int main(int argc, char** argv) {
     @autoreleasepool {
         if (argc>1) {
             if (std::string_view(argv[1])=="edit") editOrbit();
             else if (std::string_view(argv[1])=="add") addBodies();
+            else if (std::string_view(argv[1])=="atlas") solarAtlas();
             else fileTest();
             return 0;
         }

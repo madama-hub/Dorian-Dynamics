@@ -1,4 +1,5 @@
 #include "display.hpp"
+#include "drawing.hpp"
 #include "spheres.hpp"
 
 #include <random>
@@ -21,16 +22,14 @@ NSString* Display::fieldValue(int index) const {
     return [NSString stringWithFormat:@"%d°",value];
 }
 
-namespace {
-using Color = unsigned;
-constexpr Color sky = 0x05080e, white = 0xf1f6fc, dim = 0x96a7bf, cyan = 0x79dffb;
-NSColor* ink(Color c, double a = 1) {
+namespace drawing {
+NSColor* ink(Color c, double a) {
     return [NSColor colorWithSRGBRed:(c>>16)/255. green:((c>>8)&255)/255.
                                blue:(c&255)/255. alpha:a];
 }
 CGContextRef context() { return NSGraphicsContext.currentContext.CGContext; }
 
-void line(double x, double y, double u, double v, Color c, double a, double width = 1) {
+void line(double x, double y, double u, double v, Color c, double a, double width) {
     auto g = context();
     CGContextSetStrokeColorWithColor(g,ink(c,a).CGColor);
     CGContextSetLineWidth(g,width);
@@ -39,7 +38,7 @@ void line(double x, double y, double u, double v, Color c, double a, double widt
     CGContextStrokePath(g);
 }
 
-void box(NSRect r, double radius, Color c, double opacity, double border = 0) {
+void box(NSRect r, double radius, Color c, double opacity, double border) {
     NSBezierPath* p = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
     [ink(c,opacity) setFill];
     [p fill];
@@ -56,7 +55,7 @@ void dotAt(double x, double y, double r, Color c, double alpha) {
 }
 
 void text(NSString* s, double x, double y, double size, Color color,
-          double align = 0, bool mono = false, double spacing = 0, bool bold = false) {
+          double align, bool mono, double spacing, bool bold) {
     auto weight = bold ? NSFontWeightSemibold : NSFontWeightRegular;
     NSFont *font = mono ? [NSFont monospacedSystemFontOfSize:size weight:weight]
                         : [NSFont systemFontOfSize:size weight:weight];
@@ -110,6 +109,10 @@ void skyDome(const View& view, NSSize size) {
     }
 }
 
+} // namespace drawing
+
+using namespace drawing;
+namespace {
 void paths(const Playback& clock, const View& view, NSSize size) {
     const auto& guide = clock.guide();
     double phase = std::fmod(clock.displayedStep()/clock.stepsPerOrbit(),1.0);
@@ -186,7 +189,7 @@ void bodyName(const Globe& b, NSSize size, Pixel center, double speed, double ac
         return !NSPointInRect(NSMakePoint(center.x,center.y),NSInsetRect(r,-8,-8)) &&
                NSMaxX(r)<=size.width-12 && NSMinX(r)>=10 && NSMinY(r)>=118 &&
                NSMaxY(r)<size.height-35 &&
-               !(NSMaxY(r)>size.height-267 && NSMinX(r)<268) &&
+               !(NSMaxY(r)>size.height-310 && NSMinX(r)<268) &&
                !(NSMaxX(r)>size.width-244 && NSMaxY(r)>size.height-185) &&
                !(NSMaxX(r)>size.width-76 && NSMinY(r)<255);
     };
@@ -250,6 +253,10 @@ NSRect addButton(NSSize size) {
 }
 NSRect vectorButton(NSSize size) {
     return NSMakeRect(32,size.height-257,223,30);
+}
+
+NSRect atlasButton(NSSize size) {
+    return NSMakeRect(32,size.height-302,223,35);
 }
 
 struct EditorButton { Action action; NSRect rect; NSString *name; };
@@ -451,6 +458,11 @@ void controls(const Display& display, NSSize size) {
     symbol(@"arrow.up.right",51,NSMidY(vectors),14,display.vectors?cyan:dim);
     text(@"Gravity arrows",68,NSMidY(vectors),12,white,0,false,0,true);
     text(display.vectors?@"On   G":@"Off   G",242,NSMidY(vectors),11,display.vectors?cyan:dim,1,true);
+    const auto atlas=atlasButton(size);
+    box(atlas,10,display.hovered==Action::atlas?0x374b64:0x192333,.96,.2);
+    symbol(@"sun.max",51,NSMidY(atlas),16,tint[0]);
+    text(@"Solar System",68,NSMidY(atlas),13,white,0,false,0,true);
+    text(@"P",242,NSMidY(atlas),11,cyan,1,true);
     long t = long(clock.seconds());
     const auto status = clock.encounter() ? @"CLOSE ENCOUNTER" : clock.current()==clock.endTime() ? @"LIMIT" : clock.paused() ? @"PAUSED" : clock.reversing() ? @"REWINDING" : @"SIMULATING";
     const auto accent = clock.paused() ? tint[0] : clock.reversing() ? cyan : 0x67e3ba;
@@ -526,12 +538,12 @@ void controls(const Display& display, NSSize size) {
         NSArray* names = @[@"Orbit the camera",@"Pan",@"Zoom",@"Follow a body",
             @"Center on the system",@"Restore view",@"Play forward / pause",@"Rewind / pause",
             @"Step back / forward",@"Slower / faster",@"Seek through history",
-            @"Save / open snapshot",@"Paths / labels",@"Hide interface",@"Restart run",@"Edit / new binary",@"Add body",@"Gravity direction and magnitude"];
+            @"Save / open snapshot",@"Paths / labels",@"Hide interface",@"Restart run",@"Edit / new binary",@"Add body",@"Gravity direction and magnitude",@"Solar System reference"];
         NSArray* keys = @[@"Drag  /  arrows",@"Shift-drag  /  right drag",@"Scroll  /  pinch  /  + −",
             @"Click  /  1–9",@"0",@"R",@"Space",@"J",@",  /  .",@"S  /  F",@"Drag timeline",
-            @"⌘ S  /  ⌘ O",@"T  /  L",@"H",@"Return",@"E",@"B",@"G"];
+            @"⌘ S  /  ⌘ O",@"T  /  L",@"H",@"Return",@"E",@"B",@"G",@"P"];
         for (NSUInteger i=0;i<names.count;++i) {
-            const double y=cy+144-i*20;
+            const double y=cy+144-i*19;
             text(names[i],cx-190,y,13,white);
             text(keys[i],cx+190,y,12,dim,1,true);
         }
@@ -540,6 +552,7 @@ void controls(const Display& display, NSSize size) {
 } // namespace
 
 View Display::projection(NSSize size) const {
+    if (atlas) return atlas->projection(size);
     const auto points=visible().positions();
     const auto origin=visible().center(points);
     if (!preview) return camera.view(size.width,size.height,points,origin);
@@ -550,6 +563,7 @@ View Display::projection(NSSize size) const {
 }
 
 void Display::draw(NSSize size) const {
+    if (atlas) return atlas->draw(size,hovered);
     const auto& run = visible();
     auto positions = run.positions();
     const auto view = projection(size);
@@ -588,6 +602,7 @@ void Display::draw(NSSize size) const {
 }
 
 Action Display::pick(NSPoint point, NSSize size) const {
+    if (atlas) return atlas->pick(point,size);
     if (help) return Action::help;
     if (preview) {
         for (auto b:editorButtons(size)) {
@@ -608,6 +623,7 @@ Action Display::pick(NSPoint point, NSSize size) const {
     }
     if (!hidden) {
         if (NSPointInRect(point,addButton(size))) return playback.count()<maxBodies ? Action::add : Action::panel;
+        if (NSPointInRect(point,atlasButton(size))) return Action::atlas;
         if (NSPointInRect(point,vectorButton(size))) return Action::vectors;
         if (NSPointInRect(point,editButton(size))) return Action::edit;
         for (auto a : {Action::save,Action::open})
@@ -677,6 +693,11 @@ void Display::slide(Action slider, double x) {
 }
 
 void Display::perform(Action action) {
+    if (atlas) {
+        if (action==Action::atlas || action==Action::cancel) atlas.reset();
+        else atlas->perform(action);
+        return;
+    }
     if (preview) {
         if (action==Action::cancel || action==Action::edit || action==Action::add) {
             preview.reset();
@@ -732,6 +753,10 @@ void Display::perform(Action action) {
         return;
     }
     switch (action) {
+        case Action::atlas:
+            help=false;
+            atlas.emplace();
+            break;
         case Action::add:
             if (playback.count()>=maxBodies) return;
             hidden=help=false;

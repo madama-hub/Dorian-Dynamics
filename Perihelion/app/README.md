@@ -1,8 +1,22 @@
-# Perihelion 0.5 · From orbital mechanics to a Mac window
+# Perihelion 0.6 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
 In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. The orbit starts automatically. The application is self-contained on this Mac.
+
+## Explore the Solar System reference
+
+Press **P** or choose **Solar System**. The simulation waits while the map shows a fixed set of [JPL positions and velocities](../experiments/01-solar-system/EPOCH.md). It starts with the Earth–Moon barycenter selected. The numbers next to names are keyboard shortcuts. The ID in the lower panel identifies the mass in the model. Distances in the list always use the Sun as the origin.
+
+| Action in the reference | Control |
+| --- | --- |
+| Select a system | Click its marker or list entry, or use 1–9 |
+| Fit the inner or full system | Inner / I or Full / 0 |
+| Change the origin of the coordinate readout | SSB / S for the solar system barycenter, Sun / H for heliocentric coordinates |
+| Rotate, zoom, pan or reset | Drag, scroll, Shift-drag or R |
+| Return to the same simulation | Back to simulation, Escape or P |
+
+The grid shows distances from the Sun. All markers are enlarged and can overlap in the full view. The date is fixed at JD 2451545.0 TDB. Playback, editing and snapshot commands apply in the simulation. The controls below describe that simulation.
 
 ## Add a body
 
@@ -124,6 +138,8 @@ For each pixel near a projected body, `View::ray` supplies a unit direction $\ma
 [`Display::draw`](display.mm) paints the sky, guide lines, center mark, depth-ordered spheres, labels and controls. `Playback::predictOrbit` calculates 801 guide points for circles and 1,025 for ellipses from an independent simulation copy at the start of each nominal period. Brighter segments indicate the direction of motion near each body. They are a visual emphasis on the computed curve. The guide shows a forecast. It is drawn behind the spheres. Overlays can simplify depth relationships when the camera is nearly edge-on.
 
 ## 4. What was verified
+
+- The [0.6 reference](atlas.mm) uses the offline C++ catalogue. The map test exercises all nine selection rows, inner markers, camera, coordinate origins, disabled editing and session restoration. It writes `solar.png`, `outer.png` and `solar-compact.png`.
 
 - The [0.5 tests](../experiments/01-solar-system/MUTUAL-GRAVITY.md) cover selection through body nine, insertion slider limits, cancel, restart, a coincident position, close-encounter stopping, loading a nine-body run and replaying through multiple checkpoints. The installed app was exercised with keyboard controls for additions, focus, speed, rewind and centering.
 

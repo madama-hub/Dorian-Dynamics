@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Perihelion VERSION 0.5.0 LANGUAGES CXX)
+project(Perihelion VERSION 0.6.0 LANGUAGES CXX)
 include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -20,7 +20,27 @@ target_link_libraries(orbit01 PRIVATE perihelion)
 target_compile_definitions(orbit01 PRIVATE
   COMPILER_ID="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+
+# Validate the archived responses during an offline build. Reference checks
+# stay outside this target, so the app receives only the single starting epoch.
+set(world "${CMAKE_CURRENT_SOURCE_DIR}/worlds/solar-system")
+set(epoch_include "${CMAKE_CURRENT_BINARY_DIR}/jd2451545.inc")
+file(GLOB epoch_sources CONFIGURE_DEPENDS "${world}/jd2451545-v1/*.json")
+add_custom_command(OUTPUT "${epoch_include}"
+  COMMAND "${Python3_EXECUTABLE}" "${world}/import_epoch.py" "${epoch_include}"
+  DEPENDS "${world}/import_epoch.py" "${world}/sources.py" ${epoch_sources}
+  COMMENT "Checking JPL metadata and compiling geometric ICRF vectors in SI"
+  VERBATIM)
+add_library(solar_catalogue "${world}/catalogue.cpp" "${epoch_include}")
+target_include_directories(solar_catalogue PUBLIC "${world}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(solar_catalogue PUBLIC perihelion)
+add_executable(epoch01 "${study}/epoch.cpp")
+target_link_libraries(epoch01 PRIVATE solar_catalogue)
+
 if(BUILD_TESTING)
+  add_test(NAME solar_epoch COMMAND "${Python3_EXECUTABLE}" "${study}/tests/epoch.py"
+           $<TARGET_FILE:epoch01>)
+  add_test(NAME solar_input_rejection COMMAND "${Python3_EXECUTABLE}" "${study}/tests/reject_epoch.py")
   add_executable(ellipse_tests "${study}/tests/ellipse.cpp")
   target_include_directories(ellipse_tests PRIVATE "${study}")
   target_link_libraries(ellipse_tests PRIVATE perihelion)
@@ -62,8 +82,8 @@ if(APPLE)
   enable_language(OBJCXX)
   set(CMAKE_OBJCXX_STANDARD 20)
   set(CMAKE_OBJCXX_STANDARD_REQUIRED YES)
-  add_library(mac_map app/display.mm app/spheres.cpp app/snapshot_file.mm)
-  target_link_libraries(mac_map PUBLIC orbital_scene "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework CoreGraphics")
+  add_library(mac_map app/display.mm app/atlas.mm app/spheres.cpp app/snapshot_file.mm)
+  target_link_libraries(mac_map PUBLIC orbital_scene solar_catalogue "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework CoreGraphics")
   target_compile_options(mac_map PUBLIC -Wall -Wextra "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
   if(BUILD_TESTING)
     add_executable(render_tests app/tests/render.mm)
@@ -71,6 +91,7 @@ if(APPLE)
     add_test(NAME map_render COMMAND render_tests)
     add_test(NAME orbit_editor COMMAND render_tests edit)
     add_test(NAME body_editor COMMAND render_tests add)
+    add_test(NAME solar_map COMMAND render_tests atlas)
     add_test(NAME snapshot_file COMMAND render_tests file)
   endif()
   add_executable(PerihelionApp MACOSX_BUNDLE app/main.mm app/Perihelion.icns)

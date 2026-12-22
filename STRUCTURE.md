@@ -4,7 +4,7 @@
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.5 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.6 belong to episode 01.
 
 ```text
 Dorian Dynamics/
@@ -32,11 +32,14 @@ Perihelion/
 │   ├── include/perihelion/   Interfaces used by the app and experiment
 │   ├── src/                  Implementations of those interfaces
 │   └── tests/                Checks for reusable numerical behavior
+├── worlds/solar-system/      Shared JPL epoch, import script and C++ catalogue
+│   └── jd2451545-v1/         Archived JPL requests and responses with checksums
 ├── app/                      Desktop viewer, camera and user controls
 │   └── tests/                Camera, clock, selection and rendering tests
 ├── experiments/              The scientific questions and their evidence
 │   ├── 01-solar-system/      Working binary and validation scripts
 │   │   ├── analysis/         Independent measurement and plotting
+│   │   ├── reference/        Same-epoch control data for tests only
 │   │   ├── tests/            Scenario and recording checks
 │   │   └── outputs/          Generated trajectories, metrics and plots
 │   ├── 02-roadster/          Future tracer study
@@ -64,6 +67,10 @@ The installed `Perihelion.app` is a macOS application bundle. Finder presents it
 
 A `.hpp` header tells other files what types and operations exist. A `.cpp` file supplies compiled C++ code. The `include/perihelion/` path lets clients include `perihelion/binary.hpp` by a stable name. CMake compiles the engine as one library and links that library into both programs. Changing gravity in one place affects both.
 
+### The world catalogue defines the starting state
+
+[`worlds/solar-system`](Perihelion/worlds/solar-system) holds a single versioned starting epoch. `sources.py` can explicitly download a separate archive. During the build, `import_epoch.py` validates the local files and writes the SI table into the build directory. `catalogue.cpp` compiles that table into a read-only array shared by the app and `epoch01`. The Sun-relative control stays in the experiment's [reference folder](Perihelion/experiments/01-solar-system/reference). Only the tests read it. The [epoch walkthrough](Perihelion/experiments/01-solar-system/EPOCH.md) follows one vector through those steps.
+
 ### Experiment 01 knows which question we are asking
 
 - [`circle.hpp`](Perihelion/experiments/01-solar-system/circle.hpp) owns the synthetic 4:1 scenario. Both executables call `initial_state()`. The camera currently uses fixed weights 0.8 and 0.2 for the center of mass, and the overlay names that ratio. If the masses change, derive the weights and label from the new fixture too.
@@ -74,6 +81,8 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 - [`BENCHMARK.md`](Perihelion/experiments/01-solar-system/BENCHMARK.md) records predictions and acceptance limits. [`WALKTHROUGH.md`](Perihelion/experiments/01-solar-system/WALKTHROUGH.md) explains the equations. [`README.md`](Perihelion/experiments/01-solar-system/README.md) records the measured results and commands.
 
 ### The app knows how to present the experiment
+
+- [`atlas.mm`](Perihelion/app/atlas.mm) draws the fixed Solar System reference with its own camera. [`drawing.hpp`](Perihelion/app/drawing.hpp) declares drawing functions shared with the simulation.
 
 - [`main.mm`](Perihelion/app/main.mm) is the desktop entry point. It opens the window, installs the menu and routes timer ticks, keys, drags and gestures. `.mm` means Objective-C++. The same file can call Apple's AppKit methods and C++ objects directly.
 - [`scene.hpp`](Perihelion/app/scene.hpp) and [`scene.cpp`](Perihelion/app/scene.cpp) contain `Insertion`, `Playback`, `Camera` and `View`. Playback decides how many fixed steps are due. Camera stores where you are looking. View projects world positions into screen coordinates for this frame. These classes are plain C++ and can be tested without opening a Mac window.
@@ -134,6 +143,8 @@ Each path creates its own simulation from the same starting data. The live app d
 | Target | Role |
 | --- | --- |
 | `perihelion` | Builds the reusable gravity and integration code. |
+| `solar_catalogue` | Checks local JPL inputs, converts them to SI and builds the C++ table. |
+| `epoch01` | Prints the nine initial states as CSV for inspection and validation. |
 | `orbit01` | Links the engine to the experiment's command-line entry point. |
 | `orbital_scene` | Links the engine to the C++ camera and playback code. |
 | `mac_map` | Adds native drawing and sphere shading to the scene on macOS. |
@@ -142,4 +153,4 @@ Each path creates its own simulation from the same starting data. The live app d
 
 CTest runs the registered checks. If a number looks wrong in the viewer, compare it with `orbit01` at the same whole step. Agreement narrows the search to the shared physics, the inputs or your reference. If only the image looks wrong, pause and test the camera and rendering separately.
 
-The Mac build has 19 registered tests. [Build and launch instructions](Perihelion/README.md#build-and-test-on-this-mac) include the command to refresh the Finder copy.
+The Mac build has 22 registered tests. [Build and launch instructions](Perihelion/README.md#build-and-test-on-this-mac) include the command to refresh the Finder copy.

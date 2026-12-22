@@ -28,10 +28,13 @@ using Clock = std::chrono::steady_clock;
 - (BOOL)mouseDownCanMoveWindow { return NO; }
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString*)accessibilityRole { return NSAccessibilityGroupRole; }
-- (NSString*)accessibilityLabel { if (display.insertion) return @"Add body preview. Up and down select a field. Left and right adjust. Return adds and runs, Escape cancels.";
+- (NSString*)accessibilityLabel {
+    if (display.atlas) return @"Solar System. Frozen JPL reference. 1 through 9 to select, I for inner, 0 for full view, Escape to return.";
+    if (display.insertion) return @"Add body preview. Up and down select a field. Left and right adjust. Return adds and runs, Escape cancels.";
     return display.preview ? @"Orbit preview. Left and right change eccentricity, up and down change inclination. Return starts a new timeline, Escape cancels." :
                              @"Press B to add a body, E to configure a binary, G for gravity arrows or question mark for controls"; }
 - (NSString*)accessibilityValue {
+    if (display.atlas) return display.atlas->description();
     auto& c = display.activeCamera();
     const auto elements=display.visible().elements();
     NSString *focus = c.target == 0 ? @"Barycenter" : bodyTitle(c.target-1);
@@ -70,7 +73,7 @@ using Clock = std::chrono::steady_clock;
         display.notice = nil;
         self.needsDisplay = YES;
     }
-    if (display.preview || display.playback.paused() || self.window.miniaturized ||
+    if (display.atlas || display.preview || display.playback.paused() || self.window.miniaturized ||
         !(self.window.occlusionState & NSWindowOcclusionStateVisible)) return;
     // Do not simulate hours of laptop sleep on wake.
     if (elapsed <= std::chrono::seconds(2)) display.playback.advance(elapsed);
@@ -121,7 +124,7 @@ using Clock = std::chrono::steady_clock;
     if (choosingFile) return;
     [self updateClock];
     if (action == Action::save || action == Action::open) {
-        if (display.preview) NSBeep();
+        if (display.atlas || display.preview) NSBeep();
         else [self chooseSnapshot:action==Action::save];
     }
     else display.perform(action);
@@ -213,6 +216,27 @@ using Clock = std::chrono::steady_clock;
     NSString* key = event.charactersIgnoringModifiers.lowercaseString;
     if (!key.length) return;
     Action action = Action::none;
+    if (display.atlas) {
+        switch ([key characterAtIndex:0]) {
+            case 27: case 'p': action=Action::cancel; break;
+            case 'i': action=Action::inner; break;
+            case '0': action=Action::full; break;
+            case 's': action=Action::ssb; break;
+            case 'h': action=Action::sun; break;
+            case 'r': action=Action::fit; break;
+            case '-': action=Action::zoomOut; break;
+            case '+': case '=': action=Action::zoomIn; break;
+            case NSLeftArrowFunctionKey: display.activeCamera().orbit(-14,0); break;
+            case NSRightArrowFunctionKey: display.activeCamera().orbit(14,0); break;
+            case NSUpArrowFunctionKey: display.activeCamera().orbit(0,-14); break;
+            case NSDownArrowFunctionKey: display.activeCamera().orbit(0,14); break;
+            default:
+                if ([key characterAtIndex:0]<'1' || [key characterAtIndex:0]>'9') return;
+                action=follow([key characterAtIndex:0]-'0');
+        }
+        [self control:action];
+        return;
+    }
     if (display.preview) {
         switch ([key characterAtIndex:0]) {
             case 27: case 'e': case 'b': action=Action::cancel; break;
@@ -233,6 +257,7 @@ using Clock = std::chrono::steady_clock;
         case 'e': action=Action::edit; break;
         case 'b': action=Action::add; break;
         case 'g': action=Action::vectors; break;
+        case 'p': action=Action::atlas; break;
         case ' ': action=Action::play; break;
         case '.': action=Action::step; break;
         case ',': action=Action::back; break;
@@ -298,6 +323,7 @@ using Clock = std::chrono::steady_clock;
         entry.tag = NSInteger(action);
         entry.target = self;
     };
+    item(@"Solar System Reference",Action::atlas);
     item(@"Add Body…",Action::add);
     item(@"Edit Binary Orbit…",Action::edit);
     item(@"Toggle Gravity Arrows",Action::vectors);

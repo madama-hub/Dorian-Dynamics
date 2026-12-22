@@ -9,7 +9,8 @@ enum class Action {
     none, play, forward, rewind, back, step, scrub, start, latest, save, open, slower, faster, reset, labels, trails, help,
     center, primary, secondary, third, fourth, fifth, sixth, seventh, eighth, ninth, fit, zoomIn, zoomOut, hide,
     edit, cancel, apply, eccentricity, inclination, lessE, moreE, lessI, moreI, circle, example, panel,
-    add, vectors, mass, radius, angle, speed, tilt, previousField, nextField, decrease, increase
+    add, vectors, mass, radius, angle, speed, tilt, previousField, nextField, decrease, increase,
+    atlas, inner, full, ssb, sun
 };
 
 constexpr Action follow(int number) {
@@ -21,7 +22,22 @@ constexpr bool isSlider(Action action) {
 }
 NSString* bodyTitle(int index);
 
+// A frozen reference has a camera but no solver, timeline or checkpoint state.
+struct Atlas {
+    Camera camera;
+    int selected = 3; // row index for Earth-Moon
+    bool inner = true, relativeToSun = false;
+    Atlas();
+    void fit();
+    void perform(Action action);
+    View projection(NSSize size) const;
+    Action pick(NSPoint point, NSSize size) const;
+    void draw(NSSize size, Action hovered) const;
+    NSString* description() const;
+};
+
 struct Display {
+    std::optional<Atlas> atlas;
     Playback playback;
     Camera camera;
     std::optional<Playback> preview;
@@ -32,7 +48,7 @@ struct Display {
     void updateInsertion();
     NSString* fieldName(int index) const;
     NSString* fieldValue(int index) const;
-    Camera& activeCamera() { return preview ? previewCamera : camera; }
+    Camera& activeCamera() { return atlas ? atlas->camera : preview ? previewCamera : camera; }
     const Playback& visible() const { return preview && validInsertion ? *preview : playback; }
     void setPreview(Elements settings);
     void slide(Action slider, double x);

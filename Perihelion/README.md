@@ -1,8 +1,10 @@
 # Perihelion
 
-**0.5 · Interactive gravity simulator for macOS**
+**0.6 · Interactive gravity simulator for macOS**
 
 Double-click **Perihelion.app** in this folder. The two bodies start moving immediately. Drag to rotate, scroll to zoom, Shift-drag to pan and click a body to follow it. Try Space to pause, `.` to advance one step and `R` to reset the view. Press `?` for help.
+
+Press `P` for **Solar System**. The map shows [one fixed JPL epoch](experiments/01-solar-system/EPOCH.md) for the Sun and eight planetary systems. Choose **Inner** or **Full**, select a body and compare **SSB** with **Sun** in the vector panel. The circles show distances. Escape returns to your synthetic run. All reference data is included in the app and works offline.
 
 Press `B` to **Add body**. Adjust mass, distance, azimuth, speed and tilt. **Add & run** keeps the existing relative motion and starts a fresh timeline with one more body. Repeat up to nine bodies. Save the previous run with ⌘S first if you want to keep it. Press `G` and select a body with `1` through `9` to see the contribution of each neighbor to its acceleration. Press `0` to return to the center of mass. [Try the experiment and check the math](experiments/01-solar-system/MUTUAL-GRAVITY.md).
 
@@ -32,7 +34,7 @@ open Perihelion/Perihelion.app
 
 CMake builds a local app bundle and gives it an ad hoc signature. The install step copies it from `build/` to this folder. It stays local to the project. This version uses Apple's AppKit and Core Graphics for the Mac interface and C++ for the solver, camera and sphere shading.
 
-All 19 tests passed on this Mac. Run `Perihelion/build/nbody_tests` for the triangle and four-body checks, then `Perihelion/build/scene_tests many` for the insertion and replay tests. Run `Perihelion/build/ellipse_tests` for the numerical comparisons and `Perihelion/build/scene_tests elements` for snapshot compatibility and replay. The rendering tests write sample views including `insertion.png` and `gravity.png` into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
+All 22 tests passed on this Mac. Run `Perihelion/build/epoch01` to inspect the SI catalogue and `ctest --test-dir Perihelion/build -R solar_ -V` to repeat the import and map checks. Run `Perihelion/build/nbody_tests` for the triangle and four-body checks, then `Perihelion/build/scene_tests many` for the insertion and replay tests. Run `Perihelion/build/ellipse_tests` for the numerical comparisons and `Perihelion/build/scene_tests elements` for snapshot compatibility and replay. The rendering tests write sample views including `insertion.png` and `gravity.png` into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
 
 ```sh
 cmake --build Perihelion/build --target demo01
