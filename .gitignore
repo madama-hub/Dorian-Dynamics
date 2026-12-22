@@ -10,3 +10,6 @@ outputs/
 .venv/
 __pycache__/
 *.pyc
+
+# User-created simulation snapshots
+*.perihelion

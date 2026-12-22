@@ -1,6 +1,6 @@
 # Dorian Dynamics
 
-The first goal is an interactive Solar System. Explore it freely, then use the same application to run aerospace missions, compare results and produce short films. [Perihelion 0.2](Perihelion/README.md) opens a live 3D view of two bodies orbiting their shared center of mass. The first experiment measures the error against an exact circular orbit.
+The first goal is an interactive Solar System. Explore it freely, then use the same application to run aerospace missions, compare results and produce short films. [Perihelion 0.3](Perihelion/README.md) opens a live 3D view of two bodies orbiting their shared center of mass. The first experiment measures the error against an exact circular orbit.
 
 ## Getting started on your Mac
 
@@ -12,7 +12,7 @@ The repository contains source code. On a fresh checkout, follow the [environmen
 | [Vector](Vector/README.md) | Booster flight and tower catches |
 | [Aether](Aether/README.md) | Computational fluid dynamics and wind tunnel experiments |
 
-### Open Perihelion 0.2
+### Open Perihelion 0.3
 
 After building, open **Perihelion** and double-click **Perihelion.app**. You can also launch it from this folder in Terminal.
 
@@ -20,7 +20,9 @@ After building, open **Perihelion** and double-click **Perihelion.app**. You can
 open Perihelion/Perihelion.app
 ```
 
-Drag to orbit the camera, scroll to zoom, click either body to follow it and press Space to pause. Press `R` to reset the camera or `?` for all controls.
+Drag to orbit the camera, scroll to zoom, click either body to follow it and press Space to pause. Press `F` to accelerate, `S` to slow down and `J` to rewind. Drag the timeline to inspect history. Save with ⌘S and reopen a `.perihelion` snapshot with ⌘O. Press `R` to reset the camera or `?` for all controls.
+
+- [Learn how rewind and snapshots work](Perihelion/app/TIMELINE.md) and check the measured drift after 100 orbits.
 
 - [Take a detailed tour of the project](STRUCTURE.md) and follow a drag or a physics step through the source.
 - [Explore the camera and playback controls](Perihelion/app/README.md) and learn how projection works.

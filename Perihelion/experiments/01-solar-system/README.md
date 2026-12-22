@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.3 · Time and replay
+
+Use F and S to change speed, J to rewind and ⌘S / ⌘O to save and open simulations. All 13 tests passed. A snapshot replay matched the uninterrupted run at step 400,000. After 100 nominal periods, relative-position error against the exact circle was 51,677.076 m at 4,000 steps per period and 12,919.303 m at 8,000. The [timeline walkthrough](../../app/TIMELINE.md) describes the procedure and its limits.
+
 ## Perihelion 0.2 · Explore the orbit
 
 Double-click **Perihelion.app** in the Perihelion folder. Drag the background to change viewing angle, scroll to zoom and press Space to pause. The [interactive guide](../../app/README.md) explains the camera and timing. The [project tour](../../../STRUCTURE.md) shows how the viewer and the experiment share one solver.
@@ -69,7 +73,7 @@ All six original CTest cases passed in 0.1, including paired runs with interleav
 
 ## Limits
 
-These results cover one idealized circular period. Close approaches, real ephemerides, eccentric orbits, many-body dynamics, performance and interactive display rates remain unvalidated. Gravity rejects coincident point masses at evaluated states. It does not detect all collisions between steps. Exports used binary64 round-trip precision. Different compilers or hardware can change the last digits.
+The tables cover one idealized circular period. The 0.3 test adds a separate 100-period endpoint check. Close approaches, real ephemerides, eccentric orbits, many-body dynamics, performance and interactive display rates remain unvalidated. Gravity rejects coincident point masses at evaluated states. It does not detect all collisions between steps. Exports used binary64 round-trip precision. Different compilers or hardware can change the last digits.
 
 ## From the first orbit to the interactive Solar System
 

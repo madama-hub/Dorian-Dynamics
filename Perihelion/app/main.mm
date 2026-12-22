@@ -1,6 +1,8 @@
 #import <AppKit/AppKit.h>
 
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "display.hpp"
+#include "snapshot_file.hpp"
 #include <numbers>
 
 using namespace viewer;
@@ -12,7 +14,8 @@ using Clock = std::chrono::steady_clock;
 
 @implementation OrbitView {
     Display display;
-    Clock::time_point lastUpdate;
+    Clock::time_point lastUpdate, noticeUntil;
+    BOOL choosingFile;
     NSTimer *timer;
     NSPoint start, previous;
     Action pressed;
@@ -30,10 +33,11 @@ using Clock = std::chrono::steady_clock;
     auto& c = display.camera;
     NSString *focus = c.target == 0 ? @"Barycenter" : c.target == 1 ? @"Primary" : @"Secondary";
     return [NSString stringWithFormat:@"%@, %@, azimuth %.1f degrees, elevation %.1f degrees, "
-            @"distance %.0f km, %.3g times playback, step %llu",
-            focus,display.playback.paused() ? @"paused" : @"running",
+            @"distance %.0f km, %.3g times playback, step %llu, latest step %llu, %@",
+            focus,display.playback.paused() ? @"paused" : display.playback.reversing() ? @"rewinding" : @"running",
             c.azimuth*180/std::numbers::pi,c.elevation*180/std::numbers::pi,c.distance/1000,
-            display.playback.speed(),(unsigned long long)display.playback.simulation().steps()];
+            display.playback.speed(),(unsigned long long)display.playback.simulation().steps(),
+            (unsigned long long)(display.playback.latest()/Playback::tick),display.notice ?: @""];
 }
 
 - (void)viewDidMoveToWindow {
@@ -52,6 +56,11 @@ using Clock = std::chrono::steady_clock;
     const auto now = Clock::now();
     auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(now-lastUpdate);
     lastUpdate = now;
+    if (choosingFile) return;
+    if (display.notice && now>=noticeUntil) {
+        display.notice = nil;
+        self.needsDisplay = YES;
+    }
     if (display.playback.paused() || self.window.miniaturized ||
         !(self.window.occlusionState & NSWindowOcclusionStateVisible)) return;
     // Do not simulate hours of laptop sleep on wake.
@@ -63,9 +72,45 @@ using Clock = std::chrono::steady_clock;
     if (self.bounds.size.width>0 && self.bounds.size.height>0) display.draw(self.bounds.size);
 }
 
+- (void)chooseSnapshot:(BOOL)saving {
+    choosingFile = YES;
+    NSSavePanel *panel = saving ? NSSavePanel.savePanel : NSOpenPanel.openPanel;
+    panel.title = saving ? @"Save simulation snapshot" : @"Open simulation snapshot";
+    panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"perihelion"]];
+    if (saving) {
+        panel.nameFieldStringValue = [NSString stringWithFormat:@"Binary orbit - Step %llu.perihelion",
+            (unsigned long long)display.playback.simulation().steps()];
+    }
+    if ([panel runModal] == NSModalResponseOK) {
+        try {
+            if (saving) {
+                saveFile(panel.URL,display.playback,display.camera);
+            } else {
+                auto loaded = openFile(panel.URL);
+                display.playback = std::move(loaded.playback);
+                display.camera = loaded.camera;
+            }
+            display.hidden = display.help = false;
+            display.notice = saving ? @"Snapshot saved" : @"Snapshot opened";
+            noticeUntil = Clock::now()+std::chrono::seconds(2);
+        } catch (const std::exception& e) {
+            NSAlert *alert = [NSAlert new];
+            alert.messageText = saving ? @"Couldn’t save snapshot" : @"Couldn’t open snapshot";
+            alert.informativeText = [NSString stringWithUTF8String:e.what()];
+            [alert runModal];
+        }
+    }
+    // Time spent in the panel should never be billed to the solver.
+    lastUpdate = Clock::now();
+    choosingFile = NO;
+    [self.window makeFirstResponder:self];
+}
+
 - (void)control:(Action)action {
+    if (choosingFile) return;
     [self updateClock];
-    display.perform(action);
+    if (action == Action::save || action == Action::open) [self chooseSnapshot:action==Action::save];
+    else display.perform(action);
     self.needsDisplay = YES;
 }
 
@@ -87,12 +132,22 @@ using Clock = std::chrono::steady_clock;
     previous = start = [self point:event];
     pressed = display.pick(start,self.bounds.size);
     dragged = NO;
+    if (pressed==Action::scrub) {
+        [self updateClock];
+        display.scrub(start.x,self.bounds.size);
+        self.needsDisplay = YES;
+    }
 }
 - (void)rightMouseDown:(NSEvent*)event { [self mouseDown:event]; }
 
 - (void)mouseDragged:(NSEvent*)event {
     if (display.help) return;
     const auto p = [self point:event];
+    if (pressed==Action::scrub) {
+        display.scrub(p.x,self.bounds.size);
+        self.needsDisplay = YES;
+        return;
+    }
     if (!dragged && std::hypot(p.x-start.x,p.y-start.y)<3) return;
     dragged = YES;
     [NSCursor.closedHandCursor set];
@@ -137,6 +192,10 @@ using Clock = std::chrono::steady_clock;
     switch ([key characterAtIndex:0]) {
         case ' ': action=Action::play; break;
         case '.': action=Action::step; break;
+        case ',': action=Action::back; break;
+        case 'j': action=Action::rewind; break;
+        case NSHomeFunctionKey: action=Action::start; break;
+        case NSEndFunctionKey: action=Action::latest; break;
         case '\r': action=Action::reset; break;
         case 'r': action=Action::fit; break;
         case '0': action=Action::center; break;
@@ -144,8 +203,8 @@ using Clock = std::chrono::steady_clock;
         case '2': action=Action::secondary; break;
         case '-': case '_': action=Action::zoomOut; break;
         case '+': case '=': action=Action::zoomIn; break;
-        case '[': action=Action::slower; break;
-        case ']': action=Action::faster; break;
+        case 's': case '[': action=Action::slower; break;
+        case 'f': case ']': action=Action::faster; break;
         case 'l': action=Action::labels; break;
         case 't': action=Action::trails; break;
         case 'h': action=Action::hide; break;
@@ -180,6 +239,15 @@ using Clock = std::chrono::steady_clock;
     [appMenu addItem:NSMenuItem.separatorItem];
     [appMenu addItemWithTitle:@"Hide Perihelion" action:@selector(hide:) keyEquivalent:@"h"];
     [appMenu addItemWithTitle:@"Quit Perihelion" action:@selector(terminate:) keyEquivalent:@"q"];
+    NSMenu *file = [[NSMenu alloc] initWithTitle:@"File"];
+    [bar addItemWithTitle:@"File" action:nil keyEquivalent:@""].submenu = file;
+    for (auto action : {Action::save,Action::open}) {
+        BOOL save = action==Action::save;
+        NSMenuItem *entry = [file addItemWithTitle:save ? @"Save Snapshot…" : @"Open Snapshot…"
+                                     action:@selector(menuAction:) keyEquivalent:save ? @"s" : @"o"];
+        entry.tag = NSInteger(action);
+        entry.target = self;
+    }
     NSMenu *view = [[NSMenu alloc] initWithTitle:@"View"];
     [bar addItemWithTitle:@"View" action:nil keyEquivalent:@""].submenu = view;
     auto item = [&](NSString *name,Action action) {
@@ -188,7 +256,13 @@ using Clock = std::chrono::steady_clock;
         entry.target = self;
     };
     item(@"Pause or Resume",Action::play);
-    item(@"Single Step",Action::step);
+    item(@"Rewind or Pause",Action::rewind);
+    item(@"Step Backward",Action::back);
+    item(@"Step Forward",Action::step);
+    item(@"Go to Start",Action::start);
+    item(@"Go to Latest",Action::latest);
+    item(@"Faster",Action::faster);
+    item(@"Slower",Action::slower);
     item(@"Restart Orbit",Action::reset);
     [view addItem:NSMenuItem.separatorItem];
     item(@"Follow Primary",Action::primary);

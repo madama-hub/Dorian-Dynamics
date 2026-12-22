@@ -11,36 +11,48 @@ using perihelion::Pair;
 using perihelion::Vec3;
 using Points = std::array<Vec3, 2>;
 
-// Elapsed wall time is accounted for in integer quarter-nanoseconds. A
-// fractional step is for rendering only. Neither screen nor camera lives here.
+// One unit of the playhead is a quarter nanosecond of 1x playback time.
+// Each history entry is a complete solver state, at the start of an orbit.
 class Playback {
 public:
+    using Ticks = std::uint64_t;
     static constexpr int stepsPerOrbit = 4000;
     static constexpr int guideStride = 5;
-    static constexpr std::array rates{1, 2, 4, 8, 16, 32}; // quarter-speeds
+    static constexpr std::array rates{1, 2, 4, 8, 16, 32, 64, 128, 256, 512};
+    static constexpr Ticks tick = 32'000'000; // 8 ms per whole step at 1x
+    static constexpr Ticks orbit = tick * stepsPerOrbit;
+    static constexpr Ticks limit = orbit * 100'000; // Bound checkpoint memory and file size.
 
     Playback();
     void advance(std::chrono::nanoseconds elapsed);
-    void singleStep();
-    void toggle() { paused_ = !paused_; }
+    void singleStep(int direction = 1);
+    void seek(double fraction);
+    void toggle();
+    void playForward();
+    void rewind();
     void changeSpeed(int delta) { speed_ = std::clamp(speed_ + delta, 0, int(rates.size())-1); }
     bool paused() const { return paused_; }
+    bool reversing() const { return reverse_; }
     double speed() const { return rates[speed_] / 4.0; }
-    double displayedStep() const { return double(sim_.steps()) + double(remainder_)/tick; }
+    Ticks current() const { return now_; }
+    Ticks latest() const { return latest_; }
+    double fraction() const { return latest_ ? double(now_)/latest_ : 0; }
+    double displayedStep() const { return double(now_)/tick; }
     double seconds() const { return displayedStep()*sim_.step_seconds(); }
     const perihelion::Simulation& simulation() const { return sim_; }
     const std::vector<Points>& guide() const { return guide_; }
     Points positions() const;
 
 private:
-    static constexpr std::int64_t tick = 32'000'000; // 8 ms at 1x
+    friend struct Snapshot;
     perihelion::Simulation sim_;
+    std::vector<perihelion::Simulation> history_;
     std::vector<Points> guide_;
-    std::int64_t remainder_ = 0;
-    bool paused_ = false;
+    Ticks now_ = 0, latest_ = 0;
     int speed_ = 2;
+    bool paused_ = false, reverse_ = false;
+    void moveTo(Ticks target);
     void predictOrbit();
-    void integrate();
 };
 
 inline double dot(Vec3 u, Vec3 v) { return u.x*v.x + u.y*v.y + u.z*v.z; }

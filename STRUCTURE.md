@@ -4,7 +4,7 @@
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 and 0.2 both belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.3 belong to episode 01.
 
 ```text
 Dorian Dynamics/
@@ -46,6 +46,8 @@ Perihelion/
 └── .venv/                    Local Python environment, CMake and plotting tools
 ```
 
+Saved `.perihelion` snapshots are personal simulation data. Put them wherever you choose outside generated folders. They are excluded from Git. Open them from the application's File menu.
+
 The installed `Perihelion.app` is a macOS application bundle. Finder presents it as one icon. Inside it, `Contents/MacOS/Perihelion` is the compiled executable, `Contents/Resources` contains the icon and `Info.plist` describes the app to macOS. You can run it without Python or a Terminal window. The separate `build/Perihelion.app` is a build product. Running the install command copies the latest version into the project folder. Quit an older running copy before opening an updated one.
 
 **What to preserve.** Keep the source, tests, documentation, icon resources, CMake configuration, dependency list, inputs and any irreplaceable observations. `.venv/`, `build/`, `outputs/` and the app bundle are generated locally. A rebuild can reproduce the example outputs. Keep a separate copy of any run you want to preserve before regenerating its files. Change source files outside the generated directories.
@@ -72,6 +74,7 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 
 - [`main.mm`](Perihelion/app/main.mm) is the desktop entry point. It opens the window, installs the menu and routes timer ticks, keys, drags and gestures. `.mm` means Objective-C++. The same file can call Apple's AppKit methods and C++ objects directly.
 - [`scene.hpp`](Perihelion/app/scene.hpp) and [`scene.cpp`](Perihelion/app/scene.cpp) contain `Playback`, `Camera` and `View`. Playback decides how many fixed steps are due. Camera stores where you are looking. View projects world positions into screen coordinates for this frame. These classes are plain C++ and can be tested without opening a Mac window.
+- [`snapshot.hpp`](Perihelion/app/snapshot.hpp) and [`snapshot.cpp`](Perihelion/app/snapshot.cpp) store and validate the run, camera and orbit checkpoints as versioned text. [`snapshot_file.mm`](Perihelion/app/snapshot_file.mm) handles atomic writes and file loading with macOS Foundation. The file picker stays in `main.mm`.
 - [`display.hpp`](Perihelion/app/display.hpp) and [`display.mm`](Perihelion/app/display.mm) define the on-screen controls, convert clicks into actions and draw the map. The same button rectangles drive drawing and hit detection.
 - [`spheres.hpp`](Perihelion/app/spheres.hpp) and [`spheres.cpp`](Perihelion/app/spheres.cpp) produce the enlarged shaded spheres. Their colors and visual radii have no influence on mass or gravity. `icon.svg` is the icon artwork. `Perihelion.icns` contains the Mac icon sizes packaged by CMake.
 - [`scene_tests.cpp`](Perihelion/app/tests/scene_tests.cpp) checks projection and timing. [`render.mm`](Perihelion/app/tests/render.mm) renders example frames and checks selection, zoom, reset and state preservation.
@@ -101,12 +104,16 @@ Each path creates its own simulation from the same starting data. The live app d
 
 **When time passes**, `updateClock` reads a monotonic clock. `Playback::advance` converts elapsed time into whole steps. `Simulation::step` applies gravity and velocity Verlet. `Playback::positions` interpolates a display sample for the unfinished fraction. Draw operations use that sample without feeding it back into the authoritative state.
 
+**When you rewind**, [`Playback::moveTo`](Perihelion/app/scene.cpp) restores the checkpoint at the start of the target orbit and runs forward to the requested step. The [timeline tutorial](Perihelion/app/TIMELINE.md) works through a fractional step and a 100-orbit test.
+
 ## 5. Where would I make a change?
 
 | Goal | Start in | First check |
 | --- | --- | --- |
 | Change gravity or the integrator | `engine/src/binary.cpp` | Force and Verlet tests, then circular accuracy |
 | Create a different physical scenario | A new fixture beside `circle.hpp` | Derive a new independent reference |
+| Change playback speeds | `app/scene.hpp` | Timeline and snapshot tests |
+| Change the saved data format | `app/snapshot.cpp` | Round-trip, version and corruption checks |
 | Change zoom sensitivity or viewing angle | `app/scene.cpp` and `app/main.mm` | Camera tests, pause and drag |
 | Change the planet colors | `app/spheres.cpp` | Render the system and close-up views |
 | Change labels and overlay placement | `app/display.mm` | Inspect the small-window and default views |
@@ -128,4 +135,4 @@ Each path creates its own simulation from the same starting data. The live app d
 
 CTest runs the registered checks. If a number looks wrong in the viewer, compare it with `orbit01` at the same whole step. Agreement narrows the search to the shared physics, the inputs or your reference. If only the image looks wrong, pause and test the camera and rendering separately.
 
-The Mac build has nine registered tests. [Build and launch instructions](Perihelion/README.md#build-and-test-on-this-mac) include the command to refresh the Finder copy.
+The Mac build has 13 registered tests. [Build and launch instructions](Perihelion/README.md#build-and-test-on-this-mac) include the command to refresh the Finder copy.

@@ -5,12 +5,13 @@
 
 namespace viewer {
 Playback::Playback() : sim_(circle::initial_state(), circle::period/stepsPerOrbit) {
+    history_.push_back(sim_);
     predictOrbit();
 }
 
 void Playback::predictOrbit() {
     // At the start of each revolution, use a private copy for the guide lines.
-    auto forecast = sim_;
+    auto forecast = history_.at(now_/orbit);
     guide_.clear();
     guide_.reserve(stepsPerOrbit/guideStride + 1);
     for (int k = 0; k <= stepsPerOrbit; ++k) {
@@ -21,33 +22,74 @@ void Playback::predictOrbit() {
     }
 }
 
-void Playback::integrate() {
-    sim_.step();
-    if (sim_.steps() % stepsPerOrbit == 0) predictOrbit();
+void Playback::moveTo(Ticks target) {
+    const auto index = target/orbit;
+    const auto step = target/tick;
+    // Restore the nearest earlier checkpoint when going backward or jumping
+    // over a known interval. All integration, including rewind, runs forward.
+    const auto& anchor = history_[std::min<std::size_t>(index,history_.size()-1)];
+    if (sim_.steps() > step || sim_.steps() < anchor.steps()) sim_ = anchor;
+    while (sim_.steps() < step) {
+        sim_.step();
+        if (sim_.steps() == history_.size()*stepsPerOrbit) history_.push_back(sim_);
+    }
+    const bool changedOrbit = index != now_/orbit;
+    now_ = target;
+    latest_ = std::max(latest_,now_);
+    if (changedOrbit) predictOrbit();
 }
 
 void Playback::advance(std::chrono::nanoseconds elapsed) {
     if (paused_ || elapsed.count() <= 0) return;
-    remainder_ += elapsed.count()*rates[speed_];
-    while (remainder_ >= tick) {
-        integrate();
-        remainder_ -= tick;
+    const Ticks available = reverse_ ? now_ : limit-now_;
+    const Ticks rate = rates[speed_];
+    const Ticks ns = elapsed.count();
+    const Ticks amount = ns > available/rate ? available : ns*rate;
+    moveTo(reverse_ ? now_-amount : now_+amount);
+    if (amount == available) {
+        paused_ = true;
+        reverse_ = false;
     }
 }
 
-void Playback::singleStep() {
+void Playback::toggle() {
+    paused_ = !paused_ || now_ == limit;
+    reverse_ = false;
+}
+
+void Playback::playForward() {
+    paused_ = now_ == limit;
+    reverse_ = false;
+}
+
+void Playback::rewind() {
+    paused_ = reverse_ || now_ == 0;
+    reverse_ = !paused_;
+}
+
+void Playback::singleStep(int direction) {
     paused_ = true;
-    remainder_ = 0;
-    integrate();
+    reverse_ = false;
+    if (direction < 0) moveTo(now_ ? (now_-1)/tick*tick : 0);
+    else moveTo(std::min(limit,(now_/tick+1)*tick));
+}
+
+void Playback::seek(double fraction) {
+    if (!std::isfinite(fraction)) return;
+    paused_ = true;
+    reverse_ = false;
+    if (fraction <= 0) moveTo(0);
+    else if (fraction >= 1) moveTo(latest_);
+    else moveTo(std::min(latest_,Ticks(std::llround(fraction*latest_))));
 }
 
 Points Playback::positions() const {
     const auto& b = sim_.bodies();
     Points result{b[0].position, b[1].position};
-    if (!remainder_) return result;
+    if (now_%tick == 0) return result;
     auto next = sim_;
     next.step();
-    const double t = double(remainder_)/tick;
+    const double t = double(now_%tick)/tick;
     for (int i = 0; i < 2; ++i) {
         result[i] = result[i] + t*(next.bodies()[i].position - result[i]);
     }

@@ -140,12 +140,12 @@ void bodyName(const Globe& b, NSSize size, Pixel center, double speed) {
     double side = x < center.x ? -1 : 1;
     const double anchor = b.size+14;
     if (x + side*(anchor+125) < 15 || x + side*(anchor+125)>size.width-15) side = -side;
-    double X = x+side*(anchor+17), Y = y+(y>size.height-160 ? -1 : 1)*std::max(37.,anchor*.8);
-    if (Y<100 || Y>size.height-65) return;
+    double X = x+side*(anchor+17), Y = y+(y>size.height-230 ? -1 : 1)*std::max(37.,anchor*.8);
+    if (Y<140 || Y>size.height-65) return;
     NSRect caption = NSMakeRect(side<0 ? X-87 : X-4,Y-26,92,38);
     if (NSPointInRect(NSMakePoint(center.x,center.y), NSInsetRect(caption,-8,-8)) ||
         NSMaxX(caption)>size.width-12 || NSMinX(caption)<10 ||
-        (NSMaxY(caption)>size.height-145 && (NSMinX(caption)<248 || NSMaxX(caption)>size.width-228)) ||
+        ((NSMaxY(caption)>size.height-145 && NSMinX(caption)<248) || (NSMaxX(caption)>size.width-244 && NSMaxY(caption)>size.height-171)) ||
         (NSMaxX(caption)>size.width-76 && NSMinY(caption)<255)) return;
     line(x+.85*side*b.size,y+std::copysign(.79*b.size,Y-y),X-8*side,Y,tint[b.index],.52);
     dotAt(X-8*side,Y,1.6,tint[b.index],1);
@@ -160,20 +160,28 @@ struct Button {
     NSString* icon;
 };
 
-std::array<Button,10> buttons(NSSize size) {
+constexpr double rail = 154;
+
+std::array<Button,12> buttons(NSSize size) {
     double x = size.width*.5;
     return {{
-        {Action::reset, NSMakeRect(x-152,30,38,38), @"arrow.counterclockwise"},
-        {Action::play, NSMakeRect(x-109,30,38,38), @"pause.fill"},
-        {Action::step, NSMakeRect(x-66,30,38,38), @"forward.end.fill"},
-        {Action::slower, NSMakeRect(x-3,30,38,38), @"minus"},
-        {Action::faster, NSMakeRect(x+113,30,38,38), @"plus"},
+        {Action::reset, NSMakeRect(x-211,27,38,38), @"arrow.counterclockwise"},
+        {Action::back, NSMakeRect(x-163,27,38,38), @"backward.end.fill"},
+        {Action::rewind, NSMakeRect(x-115,27,38,38), @"backward.fill"},
+        {Action::play, NSMakeRect(x-67,27,38,38), @"pause.fill"},
+        {Action::step, NSMakeRect(x-19,27,38,38), @"forward.end.fill"},
+        {Action::slower, NSMakeRect(x+54,27,38,38), @"minus"},
+        {Action::faster, NSMakeRect(x+173,27,38,38), @"plus"},
         {Action::zoomIn, NSMakeRect(size.width-68,168,38,38), @"plus.magnifyingglass"},
         {Action::zoomOut, NSMakeRect(size.width-68,127,38,38), @"minus.magnifyingglass"},
         {Action::fit, NSMakeRect(size.width-68,86,38,38), @"scope"},
         {Action::help, NSMakeRect(size.width-68,25,38,38), @"questionmark"},
         {Action::trails, NSMakeRect(size.width-68,209,38,38), @"circle.dotted"}
     }};
+}
+
+NSRect fileButton(NSSize size, Action a) {
+    return NSMakeRect(size.width-(a==Action::save ? 207 : 115),size.height-157,82,30);
 }
 
 void controls(const Display& display, NSSize size) {
@@ -183,11 +191,25 @@ void controls(const Display& display, NSSize size) {
     text(@"Binary orbit",32,h-88,28,white,0,false,0,true);
     text(@"Idealized system    /    4 : 1 mass ratio",34,h-119,12,dim);
     long t = long(clock.seconds());
-    dotAt(w-(clock.paused()?93:123),h-55,3,clock.paused()?tint[0]:0x67e3ba,1);
-    text(clock.paused() ? @"PAUSED" : @"SIMULATING",w-33,h-55,11,dim,1,true,1.2);
+    const auto status = clock.current()==Playback::limit ? @"LIMIT" : clock.paused() ? @"PAUSED" : clock.reversing() ? @"REWINDING" : @"SIMULATING";
+    const auto accent = clock.paused() ? tint[0] : clock.reversing() ? cyan : 0x67e3ba;
+    dotAt(w-43-8*status.length,h-55,3,accent,1);
+    text(status,w-33,h-55,11,dim,1,true,1.2);
     text([NSString stringWithFormat:@"%02ldd %02ld:%02ld:%02ld",
           t/86400,(t/3600)%24,(t/60)%60,t%60],w-33,h-84,19,white,1,true);
-    text([NSString stringWithFormat:@"%.3g s per orbit",32/clock.speed()],w-33,h-110,12,dim,1);
+    text([NSString stringWithFormat:@"Step %llu   /   %.3g s per orbit",
+          (unsigned long long)clock.simulation().steps(),32/clock.speed()],w-33,h-110,11,dim,1,true);
+    for (auto action : {Action::save,Action::open}) {
+        auto rect = fileButton(size,action);
+        const bool save = action==Action::save;
+        box(rect,9,display.hovered==action ? 0x244054 : 0x101924,.95,.18);
+        symbol(save ? @"square.and.arrow.down" : @"folder",rect.origin.x+19,NSMidY(rect),15,cyan);
+        text(save ? @"Save" : @"Open",rect.origin.x+34,NSMidY(rect),12,white,0,false,0,true);
+    }
+    if (display.notice) {
+        box(NSMakeRect(x-97,h-80,194,36),18,0x101924,.98,.18);
+        text(display.notice,x,h-62,13,cyan,.5,false,0,true);
+    }
 
     // The local scale is exact at the current focus plane.
     const auto v = display.projection(size);
@@ -200,37 +222,49 @@ void controls(const Display& display, NSSize size) {
     line(end,55,end,61,white,.72);
     text([NSString stringWithFormat:@"%.0f km",length],34,76,11,white,0,true);
     text(@"Body sizes enlarged",34,35,11,dim);
-    box(NSMakeRect(x-162,21,324,56),28,0x101924,.94,.13);
-    line(x-15,37,x-15,61,white,.16);
-    text([NSString stringWithFormat:@"%.3g×",clock.speed()],x+55,49,14,white,.5,true);
+    box(NSMakeRect(x-226,16,452,93),24,0x101924,.96,.16);
+    line(x+37,32,x+37,60,white,.16,1);
+    text([NSString stringWithFormat:@"%.3g×",clock.speed()],x+132,46,15,white,.5,true);
+    text(@"Start",x-192,85,11,dim,.5);
+    text(@"Latest",x+192,85,11,dim,.5);
+    const double playhead = x-rail + 2*rail*clock.fraction();
+    line(x-rail,85,x+rail,85,dim,.35,3);
+    line(x-rail,85,playhead,85,cyan,.92,3);
+    for (int i=1;i<8;i++) dotAt(x-rail+2*rail*i/8,85,1.4,sky,.65);
+    dotAt(playhead,85,display.hovered==Action::scrub?9:7,cyan,.21);
+    dotAt(playhead,85,5,white,1);
     box(NSMakeRect(w-71,82,44,169),22,0x101924,.93,.13);
     box(NSMakeRect(w-71,22,44,44),22,0x101924,.93,.13);
 
     for (auto b: buttons(size)) {
-        bool play = b.action==Action::play;
-        bool hover = display.hovered==b.action;
+        bool play = b.action==(clock.reversing() ? Action::rewind : Action::play);
+        bool hover = display.hovered==b.action || (b.action==Action::play && display.hovered==Action::forward);
         if (play || hover) box(b.rect,19,play?cyan:white,play?1:.1);
-        NSString *name = play && clock.paused() ? @"play.fill" : b.icon;
+        NSString *name = b.icon;
+        if (b.action==Action::play && (clock.paused() || clock.reversing())) name = @"play.fill";
+        if (b.action==Action::rewind && clock.reversing()) name = @"pause.fill";
         symbol(name,NSMidX(b.rect),NSMidY(b.rect),play ? 18 : 20,
                play?sky:(b.action==Action::trails && display.trails) ? cyan : white);
     }
     const auto target = display.camera.target;
     NSString* mode = target==0 ? @"Barycenter" : target==1 ? @"Primary" : @"Secondary";
-    text([NSString stringWithFormat:@"Focus  /  %@",mode],w-92,47,11,dim,1);
+    if (w>=910) text([NSString stringWithFormat:@"Focus  /  %@",mode],w-92,47,11,dim,1);
     if (display.help) {
         const double cx = w/2, cy=h/2;
         [ink(sky,.64) setFill];
         NSRectFillUsingOperation(NSMakeRect(0,0,w,h), NSCompositingOperationSourceOver);
-        box(NSMakeRect(cx-219,cy-193,438,386),20,0x0e1723,.99,.2);
-        text(@"Flight controls",cx-190,cy+151,21,white,0,false,0,true);
-        text(@"?   /   CLOSE",cx+190,cy+151,10,cyan,1,true);
+        box(NSMakeRect(cx-225,cy-220,450,440),20,0x0e1723,.99,.2);
+        text(@"Flight controls",cx-194,cy+180,21,white,0,false,0,true);
+        text(@"?   /   CLOSE",cx+194,cy+180,10,cyan,1,true);
         NSArray* names = @[@"Orbit the camera",@"Pan",@"Zoom",@"Follow a body",
-            @"Center on the system",@"Restore view",@"Pause or resume",@"One physics step",
-            @"Change speed",@"Paths / labels",@"Hide interface",@"Restart orbit"];
+            @"Center on the system",@"Restore view",@"Play forward / pause",@"Rewind / pause",
+            @"Step back / forward",@"Slower / faster",@"Seek through history",
+            @"Save / open snapshot",@"Paths / labels",@"Hide interface",@"Restart orbit"];
         NSArray* keys = @[@"Drag  /  arrows",@"Shift-drag  /  right drag",@"Scroll  /  pinch  /  + −",
-            @"Click  /  1  2",@"0",@"R",@"Space",@".",@"[  ]",@"T  /  L",@"H",@"Return"];
-        for (int i=0;i<12;++i) {
-            const double y=cy+109-i*24.5;
+            @"Click  /  1  2",@"0",@"R",@"Space",@"J",@",  /  .",@"S  /  F",@"Drag timeline",
+            @"⌘ S  /  ⌘ O",@"T  /  L",@"H",@"Return"];
+        for (NSUInteger i=0;i<names.count;++i) {
+            const double y=cy+139-i*23;
             text(names[i],cx-190,y,13,white);
             text(keys[i],cx+190,y,12,dim,1,true);
         }
@@ -270,7 +304,21 @@ void Display::draw(NSSize size) const {
 
 Action Display::pick(NSPoint point, NSSize size) const {
     if (help) return Action::help;
-    if (!hidden) for (auto b : buttons(size)) if (NSPointInRect(point,b.rect)) return b.action;
+    if (!hidden) {
+        for (auto a : {Action::save,Action::open})
+            if (NSPointInRect(point,fileButton(size,a))) return a;
+        for (auto b : buttons(size)) if (NSPointInRect(point,b.rect)) {
+            if (b.action==Action::play && playback.reversing()) return Action::forward;
+            return b.action;
+        }
+        if (NSPointInRect(point,NSMakeRect(size.width/2-226,16,452,93))) {
+            if (point.y<69) return Action::none;
+            double offset = point.x-size.width/2;
+            if (offset < -rail-10) return Action::start;
+            if (offset > rail+10) return Action::latest;
+            return Action::scrub;
+        }
+    }
     auto positions = playback.positions();
     const auto view = projection(size);
     Action hit = Action::none;
@@ -286,9 +334,18 @@ Action Display::pick(NSPoint point, NSSize size) const {
     return hit;
 }
 
+void Display::scrub(double x, NSSize size) {
+    playback.seek(.5+(x-size.width/2)/(2*rail));
+}
+
 void Display::perform(Action action) {
     switch (action) {
         case Action::play: playback.toggle(); break;
+        case Action::forward: playback.playForward(); break;
+        case Action::start: playback.seek(0); break;
+        case Action::latest: playback.seek(1); break;
+        case Action::rewind: playback.rewind(); break;
+        case Action::back: playback.singleStep(-1); break;
         case Action::step: playback.singleStep(); break;
         case Action::slower: playback.changeSpeed(-1); break;
         case Action::faster: playback.changeSpeed(1); break;
@@ -303,6 +360,7 @@ void Display::perform(Action action) {
         case Action::zoomIn: camera.zoom(-.17); break;
         case Action::zoomOut: camera.zoom(.17); break;
         case Action::hide: hidden = !hidden; help = false; break;
+        case Action::scrub: case Action::save: case Action::open: // Handled by OrbitView.
         case Action::none: break;
     }
 }

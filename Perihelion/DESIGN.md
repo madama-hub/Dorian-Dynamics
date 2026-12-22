@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.2 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.3 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -9,6 +9,8 @@
 **Implemented in 0.1.** A headless C++20 binary integrator with independent clocks, fixed steps, CSV recording and six CTest checks. Python evaluates the closed-form solution, conservation and order, then produces two plots. All three resolutions passed the original numerical thresholds.
 
 **Implemented in 0.2.** The [Mac application](app/README.md) runs the same binary in a perspective view. It adds orbital camera controls, panning, zoom, focus, orbit forecasts, pause, single stepping and adjustable time compression. It uses 4,000 velocity Verlet steps per orbit and interpolates for display only. Visual radii are enlarged. The engine still treats both bodies as point masses. The map contains a synthetic binary. Real ephemerides and missions are future work.
+
+**Implemented in 0.3.** The [timeline](app/TIMELINE.md) supports 0.25× to 128× playback, backward playback, single steps in either direction and scrubbing. A checkpoint at each nominal orbit boundary allows forward replay to any earlier time. Snapshot format 1 includes the history up to the saved instant, the current whole-step state, the display fraction, camera, solver settings and speed. Loading starts paused. This format is specific to the circular binary.
 
 **Future modes.** Reference will display external ephemerides with provenance. Simulation will use one starting state and independently integrate forward. Sandbox will allow edited copies of starting conditions. Keep the distinction visible to users. No mode framework is needed for the current analytic test.
 
@@ -26,7 +28,7 @@ Local inspection found an arm64 MacBook Pro with an M1 Pro, six performance and 
 
 ## Architecture
 
-This diagram shows the target application. Version 0.2 implements the interactive and command-line paths for the same binary, with independent analysis of recorded states. No graphics library enters the solver.
+This diagram shows the target application. Version 0.3 implements the interactive and command-line paths for the same binary, with independent analysis of recorded states. No graphics library enters the solver.
 
 ```text
       Interactive map                  Batch runner
@@ -65,7 +67,7 @@ A 24 fps and a 60 fps replay should use the same trajectory file. Changing the c
 
 ### Folder map
 
-The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.2. The map below also includes future directories. The simulation currently lives in the engine, and the viewer owns playback. A shared session layer, world catalogue and checkpoints are future work.
+The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.3. The map below also includes future directories. The simulation currently lives in the engine, and the viewer owns playback. The app owns the binary checkpoints. A general session layer and world catalogue are future work.
 
 ```text
 Perihelion/
@@ -172,8 +174,9 @@ The stage 1 and 2 binary checks passed in 0.1. The engine is restricted to pairs
 **Interactive milestones alongside the physics tests**
 
 1. **Explore the binary · completed in 0.2.** The camera can orbit, pan, zoom and follow a selected body while playback runs or pauses. With 24, 60 and 120 Hz simulated callbacks the [playback test](app/tests/scene_tests.cpp) reached step 4,000 with both bodies' positions and velocities exactly equal to those of a headless run on this build.
-2. **During stages 3–6, expand the map.** Extend selection and forecasts to more bodies. Add history trails, an epoch readout and checkpoint replay. Switching focus must preserve the state. Verify that restarting from a checkpoint reproduces the uninterrupted run at a common step. Label the Earth–Moon barycenter correctly until the bodies are resolved.
-3. **After stage 7, open the Solar System with no mission.** Follow Earth and the Moon, switch to Mars, accelerate time, rewind and resume. Measure frame times and memory on the M1 Pro. A proposed target is a 95th-percentile frame time below 16.7 ms at 1920 × 1080 during a 60-second recorded camera path at normal playback. Record achieved simulation speed separately. Only then add the Roadster as the first mission.
+2. **Rewind and restore · completed for the binary in 0.3.** Loading, rewinding and resuming reproduced the uninterrupted state at step 400,000 on this Mac. The 100-period position error relative to the analytical solution decreased from 51,677.076 m to 12,919.303 m when the step was halved.
+3. **During stages 3–6, expand the map.** Extend selection and forecasts to more bodies. Extend replay to new scenarios and add history trails and an epoch readout. Switching focus must preserve the state. Verify that restarting from a checkpoint reproduces the uninterrupted run at a common step. Label the Earth–Moon barycenter correctly until the bodies are resolved.
+4. **After stage 7, open the Solar System with no mission.** Follow Earth and the Moon, switch to Mars, accelerate time, rewind and resume. Measure frame times and memory on the M1 Pro. A proposed target is a 95th-percentile frame time below 16.7 ms at 1920 × 1080 during a 60-second recorded camera path at normal playback. Record achieved simulation speed separately. Only then add the Roadster as the first mission.
 
 | Stage | What we learn | Proposed evidence for advancing |
 | --- | --- | --- |

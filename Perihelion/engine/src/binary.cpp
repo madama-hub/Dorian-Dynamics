@@ -33,11 +33,12 @@ Accelerations gravity(const Pair& bodies) {
     return a;
 }
 
-Simulation::Simulation(Pair initial, double step_seconds)
-    : bodies_(initial), acceleration_(gravity(initial)), h_(step_seconds) {
+Simulation::Simulation(Pair initial, double step_seconds, std::uint64_t completed_steps)
+    : bodies_(initial), acceleration_(gravity(initial)), h_(step_seconds), steps_(completed_steps) {
     if (!std::isfinite(h_) || h_ <= 0) {
         throw std::invalid_argument("Step length must be finite and positive");
     }
+    if (!std::isfinite(time_seconds())) throw std::overflow_error("Invalid initial clock");
 }
 
 void Simulation::step() {

@@ -35,7 +35,8 @@ Accelerations gravity(const Pair& bodies);
 
 class Simulation {
 public:
-    Simulation(Pair initial, double step_seconds);
+    // The state belongs to completed_steps. Gravity reconstructs the Verlet cache.
+    Simulation(Pair initial, double step_seconds, std::uint64_t completed_steps = 0);
     void step();
 
     const Pair& bodies() const { return bodies_; }

@@ -1,10 +1,19 @@
-# Perihelion 0.2 · From orbital mechanics to a Mac window
+# Perihelion 0.3 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
 In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. The orbit starts automatically. The application is self-contained on this Mac.
 
-## A first flight
+## Try the timeline
+
+1. **Press F twice.** At 4× an orbit takes eight seconds. Watch the step number increase. Press S to slow down.
+2. **Press J.** The time and the step number now decrease. Press Space to pause. Drag the white handle to any point between **Start** and **Latest**. Click either label to jump there. The timeline covers the history reached so far, so its handle stays at the right edge while you simulate new time.
+3. **Press comma and then period.** Each moves to an adjacent whole integration step. The clock reports days and time since the synthetic epoch.
+4. **Save a snapshot** with ⌘S. Choose a filename and a folder you want to keep. Press Return to restart. Open the saved `.perihelion` file with ⌘O. It reopens paused at the saved instant with the earlier history, speed and camera. Press Space to continue forward.
+
+**Start** retains your recorded future. **Return** clears the current session’s in-memory history and starts over at 1×. Opening a file replaces the current run. Save first to keep it. The [timeline walkthrough](TIMELINE.md) explains the file format and replay tests.
+
+## Explore the camera
 
 1. **Press Space.** Freeze the bodies. Drag vertically until you are looking along the orbital plane. The two circles collapse into apparent line segments. Drag back toward a pole and they become circles again. Gravity has stayed the same.
 2. **Press 2.** Zoom toward the blue body. Press Space to follow it while time passes. Its path now looks very different because the camera is moving. The speed beside the body is still measured in the original inertial frame.
@@ -20,9 +29,13 @@ In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.ap
 | Follow the primary or secondary | Click a sphere or press `1` / `2` |
 | Center on the barycenter and keep the angle | `0` |
 | Reset distance, pan, angle and focus | `R` |
-| Pause or resume | Space or the round play control |
+| Pause either direction or start forward | Space |
+| Rewind or pause rewind | `J` or the double left arrow |
+| Seek and pause | Drag the timeline, click Start / Latest or use Home / End |
+| Step to the preceding whole step | `,` or the previous-step control |
 | Advance to the next whole solver step and pause | `.` or the step button |
-| Slow down or speed up | `[` / `]` or bottom minus / plus, from 0.25× through 8× |
+| Slow down or speed up | `S` / `F` or bottom minus / plus, from 0.25× through 128×. `[` / `]` also work on layouts with those characters. |
+| Save / open a simulation snapshot | ⌘S / ⌘O or the Save / Open buttons |
 | Restart the simulation at normal playback | Return or the circular arrow |
 | Toggle orbit guides or labels | `T` or `L` |
 | Toggle all interface elements | `H` |
@@ -42,7 +55,7 @@ The C++ solver still advances the two point masses from [`circle.hpp`](../experi
 
 At normal playback, 1 wall second requests 125 steps. A 60 Hz timer usually requests 2 or 3 steps per callback. The unused fraction carries over. If a frame arrives after 40 ms, five steps are due. Advancing once using $5h$ would change the truncation error and spoil the accuracy comparison.
 
-**Read** `Playback::advance` in [scene.cpp](scene.cpp). An integer accumulator measures fractions of a step in quarter-nanoseconds. At 1× it adds four units per wall nanosecond. The threshold is 32 million units. Integer arithmetic avoids frame-by-frame rounding of fractional steps. Changing speed changes the rate at which this accumulator fills. `OrbitView::updateClock` in [main.mm](main.mm) skips fully obscured or minimized intervals and ignores gaps over two seconds to avoid replaying hours of sleep.
+**Read** `Playback::advance` in [scene.cpp](scene.cpp). An integer playhead measures time in quarter-nanoseconds of 1× playback. At 1× it adds four units per wall nanosecond. Each step occupies 32 million units. Integer arithmetic avoids frame-by-frame rounding of fractional steps. Speed and direction control how fast this playhead moves. `OrbitView::updateClock` in [main.mm](main.mm) skips fully obscured or minimized intervals and ignores gaps over two seconds to avoid replaying hours of sleep.
 
 Between solver steps, `Playback::positions` displays the fraction $\alpha$ of the straight line between the current positions and one step ahead. A disposable copy computes that next step.
 
@@ -89,9 +102,9 @@ For each pixel near a projected body, `View::ray` supplies a unit direction $\ma
 
 - [`scene_tests.cpp`](tests/scene_tests.cpp) supplied 24, 60 and 120 Hz callback schedules for 32 seconds. Every run reached step 4,000 with both position and velocity vectors exactly matching the headless C++ run. This checks scheduling independence. It does not measure screen refresh performance.
 - The same tests checked focus at both poles, projection at two depths, translation by trillions of meters, panning, pause, speed changes, the first display midpoint and a single step.
-- [`render.mm`](tests/render.mm) renders four views using the same display code and checks the controls and simulation state. CTest writes `binary.png`, `follow.png`, `edge.png` and `help.png` into the build directory.
+- [`render.mm`](tests/render.mm) renders five views using the same display code and checks the controls and simulation state. CTest writes `binary.png`, `rewind.png`, `follow.png`, `edge.png` and `help.png` into the build directory.
 - In the running app, a drag at paused step 40 changed the azimuth from −26.4° to −95.1° and the elevation from 32.7° to 70.5°. Wheel zoom moved the camera from 255,000 km to 372,883 km and back, still on step 40. Body focus, view reset, speed changes and restart were also exercised. Pinch and trackpad rotation have handlers but were not physically tested.
-- [Experiment 01](../experiments/01-solar-system/README.md) measured **516.771 m** relative closing error at 4,000 steps. The app can continue into more revolutions, but the precision claim covers only the tested single period.
+- [Experiment 01](../experiments/01-solar-system/README.md) measured **516.771 m** relative closing error at 4,000 steps. The [100-orbit test](TIMELINE.md) separately measures longer-term drift and compares replay with uninterrupted integration.
 
 ## 5. Build and reopen
 

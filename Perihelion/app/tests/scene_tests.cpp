@@ -1,8 +1,10 @@
 #include "scene.hpp"
+#include "snapshot.hpp"
 #include "circle.hpp"
 
 #include <chrono>
 #include <iostream>
+#include <iomanip>
 #include <stdexcept>
 #include <string_view>
 
@@ -58,6 +60,121 @@ void clocks() {
           "Speed changed physics step");
 }
 
+void same(const Playback& p, const Playback& other) {
+    const auto& a = p.simulation();
+    const auto& b = other.simulation();
+    check(a.steps()==b.steps() && a.bodies()==b.bodies() && a.acceleration()==b.acceleration()
+          && a.step_seconds()==b.step_seconds(), "Different physical states");
+    check(p.current()==other.current() && p.positions()==other.positions() &&
+          p.guide()==other.guide(), "Different displayed states");
+}
+
+void timeline() {
+    Playback p, reference;
+    p.changeSpeed(100);
+    check(p.speed()==128,"Wrong fastest speed");
+    p.advance(1s);
+    reference.advance(128s);
+    same(p,reference);
+    p.rewind();
+    p.advance(625ms);
+    Playback earlier;
+    earlier.advance(48s);
+    same(p,earlier);
+    check(p.reversing() && p.latest()==reference.current(),"Lost future during rewind");
+    p.rewind();
+    check(p.paused(),"Reverse did not pause");
+    p.seek(.25);
+    check(p.paused() && !p.reversing() && p.simulation().steps()==4000,"Seek to orbit boundary");
+    p.singleStep(-1);
+    check(p.simulation().steps()==3999,"Previous step missed orbit boundary");
+    p.singleStep();
+    check(p.simulation().steps()==4000,"Forward step failed");
+    p.seek(2);
+    same(p,reference);
+    p.rewind();
+    p.advance(3s);
+    check(p.paused() && p.current()==0 && !p.reversing(),"Rewind past origin");
+    p.singleStep(-1);
+    check(p.current()==0,"Underflow at origin");
+    p.toggle();
+    p.advance(1s);
+    same(p,reference);
+    p.advance(12345ns);
+    p.rewind();
+    p.advance(12345ns);
+    same(p,reference);
+    std::cout << "128x, reverse, scrubbing, origin clamp and replay agree at step 16000\n";
+}
+
+// Reproducing a trajectory and matching the analytic circle are separate tests.
+void longReplay() {
+    Playback p;
+    p.changeSpeed(7);
+    p.advance(25s); // 100 periods at 128x
+    const auto data = Snapshot::encode(p,Camera{});
+    auto loaded = Snapshot::decode(data);
+    auto& q = loaded.playback;
+    q.seek(.613);
+    q.playForward();
+    q.advance(9675ms);
+    same(p,q);
+    auto start = circle::initial_state();
+    const auto exact = start[1].position-start[0].position;
+    for (int n : {Playback::stepsPerOrbit, 2*Playback::stepsPerOrbit}) {
+        perihelion::Simulation uninterrupted(start,circle::period/n);
+        for (int k=0;k<100*n;k++) uninterrupted.step();
+        const auto& b = uninterrupted.bodies();
+        if (n==Playback::stepsPerOrbit)
+            check(b==q.simulation().bodies(),"Replay disagreed after 100 orbits");
+        const auto error = norm((b[1].position-b[0].position)-exact);
+        std::cout << n << " steps/orbit, 100-orbit relative position error "
+                  << std::setprecision(11) << error << " m\n";
+    }
+    std::cout << data.size() << " bytes for 100 orbits, restored and replayed to step "
+              << q.simulation().steps() << '\n';
+}
+
+void snapshots() {
+    Playback p;
+    Camera c;
+    c.focus(2);
+    c.orbit(17,34);
+    c.pan(15,-24,c.view(1000,700,p.positions()));
+    c.zoom(-.25);
+    c.roll = -.321;
+    same(p, Snapshot::decode(Snapshot::encode(p,c)).playback);
+    p.changeSpeed(3);
+    p.advance(15001ms);
+    p.rewind();
+    p.advance(700500us);
+    const auto saved = Snapshot::encode(p,c);
+    auto restored = Snapshot::decode(saved);
+    auto& q = restored.playback;
+    same(p,q);
+    check(q.paused() && !q.reversing() && q.speed()==8 && q.latest()==p.current(),
+          "Snapshot did not resume paused at the branch");
+    check(saved==Snapshot::encode(q,restored.camera),"Snapshot failed round-trip");
+    q.seek(0);
+    q.toggle();
+    q.advance(14300500us);
+    same(p,q);
+    q.advance(1s);
+    Playback independent;
+    independent.advance(122404ms);
+    same(q,independent);
+    auto broken = saved;
+    broken[broken.find("state ")+7] = 'x';
+    for (const auto& bad : {broken,saved.substr(0,saved.size()-4),saved+"!",std::string("invalid")}) {
+        bool rejected = false;
+        try { (void)Snapshot::decode(bad); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        check(rejected,"Bad snapshot accepted");
+    }
+    std::cout << "Restored " << saved.size() << " bytes at step " << p.displayedStep()
+              << ", replay through step " << q.simulation().steps() << " matches uninterrupted run\n";
+}
+
 void projection() {
     Playback p;
     const auto bodies = p.positions();
@@ -93,6 +210,9 @@ void projection() {
 int main(int argc, char** argv) try {
     if (argc != 2) return 2;
     if (std::string_view(argv[1]) == "camera") projection();
+    else if (std::string_view(argv[1]) == "long") longReplay();
+    else if (std::string_view(argv[1]) == "timeline") timeline();
+    else if (std::string_view(argv[1]) == "snapshot") snapshots();
     else clocks();
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

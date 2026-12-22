@@ -1,4 +1,5 @@
 #include "display.hpp"
+#include "snapshot_file.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -11,7 +12,7 @@ static void checkControls() {
     auto click = [&](double x, double y) {
         d.perform(d.pick(NSMakePoint(x,y),size));
     };
-    click(550,49);
+    click(592,46);
     if (!d.playback.paused()) throw std::runtime_error("Missed pause button");
     const auto position = d.playback.positions();
     const auto original = d.projection(size).project(position[1]);
@@ -29,6 +30,39 @@ static void checkControls() {
     if (d.camera.distance!=Camera{}.distance || d.camera.target!=0)
         throw std::runtime_error("Missed restore button");
     if (d.playback.positions()!=position) throw std::runtime_error("Input changed physics");
+    if (d.pick({1115,657},size)!=Action::save || d.pick({1200,657},size)!=Action::open ||
+        d.pick({640,85},size)!=Action::scrub) throw std::runtime_error("Timeline hit test");
+    click(592,46);
+    click(832,46);
+    d.playback.advance(std::chrono::seconds(24));
+    click(544,46);
+    d.playback.advance(std::chrono::seconds(4));
+    if (d.playback.simulation().steps()!=5000) throw std::runtime_error("Reverse at 2x");
+    click(592,46);
+    if (d.playback.paused() || d.playback.reversing()) throw std::runtime_error("Play from rewind");
+    d.scrub(640,size);
+    if (!d.playback.paused() || d.playback.simulation().steps()!=3000)
+        throw std::runtime_error("Scrub midpoint");
+    click(448,85);
+    if (d.playback.current()!=0) throw std::runtime_error("Start");
+    click(832,85);
+    if (d.playback.simulation().steps()!=6000) throw std::runtime_error("Latest");
+    click(496,46);
+    if (d.playback.simulation().steps()!=5999) throw std::runtime_error("Back button");
+}
+
+static void fileTest() {
+    Playback p;
+    Camera c;
+    c.focus(1);
+    p.advance(std::chrono::milliseconds(65123));
+    NSURL* url = [NSURL fileURLWithPath:@"roundtrip.perihelion"];
+    saveFile(url,p,c);
+    auto session = openFile(url);
+    if (!session.playback.paused() ||
+        Snapshot::encode(session.playback,session.camera)!=Snapshot::encode(p,c))
+        throw std::runtime_error("File round trip");
+    std::cout << "Saved and reopened simulation, history and camera through the Mac file API\n";
 }
 
 // Exercise the same drawing path without starting a window or a timer.
@@ -46,12 +80,24 @@ static void capture(Display& display, NSString* name, int width, int height) {
     if (![data writeToFile:name atomically:YES]) throw std::runtime_error("PNG export failed");
 }
 
-int main() {
+int main(int argc, char**) {
     @autoreleasepool {
+        if (argc>1) {
+            fileTest();
+            return 0;
+        }
         checkControls();
         Display d;
         d.playback.advance(std::chrono::milliseconds(970));
         capture(d,@"binary.png",1280,800);
+        d.perform(Action::faster);
+        d.perform(Action::faster);
+        d.playback.advance(std::chrono::seconds(11));
+        d.perform(Action::rewind);
+        d.playback.advance(std::chrono::seconds(4));
+        capture(d,@"rewind.png",1280,800);
+        d.perform(Action::reset);
+        d.playback.advance(std::chrono::milliseconds(970));
         d.perform(Action::secondary);
         d.camera.orbit(-82,60);
         d.perform(Action::play);
