@@ -29,12 +29,12 @@ using Clock = std::chrono::steady_clock;
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString*)accessibilityRole { return NSAccessibilityGroupRole; }
 - (NSString*)accessibilityLabel {
-    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, M for Earth and Moon, I for inner, 0 for full, G for vectors. P opens the sandbox.";
+    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, M for Earth and Moon, L to face the Sun, K for edge-on, I for inner, 0 for full, G for vectors. Command S saves and Command O opens a snapshot. P opens the sandbox.";
     if (display.insertion) return @"Add body preview. Up and down select a field. Left and right adjust. Return adds and runs, Escape cancels.";
     return display.preview ? @"Orbit preview. Left and right change eccentricity, up and down change inclination. Return starts a new timeline, Escape cancels." :
                              @"Press B to add a body, E to configure a binary, G for gravity arrows or question mark for controls"; }
 - (NSString*)accessibilityValue {
-    if (display.atlas) return display.atlas->description();
+    if (display.atlas) return [display.atlas->description() stringByAppendingFormat:@" %@",display.notice ?: @""];
     auto& c = display.activeCamera();
     const auto elements=display.visible().elements();
     NSString *focus = c.target == 0 ? @"Barycenter" : bodyTitle(c.target-1);
@@ -92,36 +92,47 @@ using Clock = std::chrono::steady_clock;
     if (self.bounds.size.width>0 && self.bounds.size.height>0) display.draw(self.bounds.size);
 }
 
+- (BOOL)transferSnapshot:(NSURL*)url saving:(BOOL)saving {
+    try {
+        if (saving) saveFile(url,display);
+        else openFile(url,display);
+        display.notice=saving ? @"Snapshot saved" : @"Snapshot opened  ·  Paused";
+        noticeUntil=Clock::now()+std::chrono::seconds(2);
+        self.needsDisplay=YES;
+        return YES;
+    } catch (const std::exception& e) {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = saving ? @"Couldn’t save snapshot" : @"Couldn’t open snapshot";
+        alert.informativeText = [NSString stringWithUTF8String:e.what()];
+        [alert runModal];
+        return NO;
+    }
+}
+
+- (BOOL)openSnapshot:(NSURL*)url {
+    if (choosingFile || display.preview) return NO;
+    choosingFile=YES;
+    const BOOL success=[self transferSnapshot:url saving:NO];
+    lastUpdate=Clock::now();
+    choosingFile=NO;
+    return success;
+}
+
 - (void)chooseSnapshot:(BOOL)saving {
     choosingFile = YES;
     NSSavePanel *panel = saving ? NSSavePanel.savePanel : NSOpenPanel.openPanel;
     panel.title = saving ? @"Save simulation snapshot" : @"Open simulation snapshot";
     panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"perihelion"]];
     if (saving) {
-        NSString* name=display.playback.multi() ?
+        NSString* name=display.atlas ? @"Solar System" : display.playback.multi() ?
             [NSString stringWithFormat:@"%d bodies",display.playback.count()] : @"Binary orbit";
+        const auto step=display.atlas ? display.atlas->time.run().state().steps() :
+                                      display.playback.simulation().steps();
         panel.nameFieldStringValue = [NSString stringWithFormat:@"%@ - Step %llu.perihelion",name,
-            (unsigned long long)display.playback.simulation().steps()];
+            (unsigned long long)step];
     }
-    if ([panel runModal] == NSModalResponseOK) {
-        try {
-            if (saving) {
-                saveFile(panel.URL,display.playback,display.camera);
-            } else {
-                auto loaded = openFile(panel.URL);
-                display.playback = std::move(loaded.playback);
-                display.camera = loaded.camera;
-            }
-            display.hidden = display.help = false;
-            display.notice = saving ? @"Snapshot saved" : @"Snapshot opened";
-            noticeUntil = Clock::now()+std::chrono::seconds(2);
-        } catch (const std::exception& e) {
-            NSAlert *alert = [NSAlert new];
-            alert.messageText = saving ? @"Couldn’t save snapshot" : @"Couldn’t open snapshot";
-            alert.informativeText = [NSString stringWithUTF8String:e.what()];
-            [alert runModal];
-        }
-    }
+    if ([panel runModal] == NSModalResponseOK)
+        [self transferSnapshot:panel.URL saving:saving];
     // Time spent in the panel should never be billed to the solver.
     lastUpdate = Clock::now();
     choosingFile = NO;
@@ -132,7 +143,7 @@ using Clock = std::chrono::steady_clock;
     if (choosingFile) return;
     [self updateClock];
     if (action == Action::save || action == Action::open) {
-        if (display.atlas || display.preview) NSBeep();
+        if (display.preview) NSBeep();
         else [self chooseSnapshot:action==Action::save];
     }
     else display.perform(action);
@@ -229,6 +240,8 @@ using Clock = std::chrono::steady_clock;
             case 27: case 'p': action=Action::cancel; break;
             case 'i': action=Action::inner; break;
             case 'm': action=Action::lunar; break;
+            case 'k': action=Action::edgeOn; break;
+            case 'l': action=Action::lookSun; break;
             case 'e': action=Action::earthOrigin; break;
             case '0': action=Action::full; break;
             case ' ': action=Action::play; break;
@@ -316,9 +329,16 @@ using Clock = std::chrono::steady_clock;
 @interface PerihelionDelegate : NSObject<NSApplicationDelegate>
 @property(strong) NSWindow *window;
 @property(strong) OrbitView *map;
+@property(strong) NSURL *launchSnapshot;
 @end
 
 @implementation PerihelionDelegate
+- (BOOL)application:(NSApplication*)app openFile:(NSString*)path {
+    NSURL *url=[NSURL fileURLWithPath:path];
+    if (!self.map) { self.launchSnapshot=url; return YES; }
+    [self.window makeKeyAndOrderFront:nil];
+    return [self.map openSnapshot:url];
+}
 - (void)menuAction:(NSMenuItem*)item { [self.map control:static_cast<Action>(item.tag)]; }
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
     NSMenu *bar = [NSMenu new];
@@ -346,6 +366,8 @@ using Clock = std::chrono::steady_clock;
     };
     item(@"Switch Solar System / Sandbox",Action::atlas);
     item(@"Earth and Moon",Action::lunar);
+    item(@"Face the Sun from Earth",Action::lookSun);
+    item(@"Earth and Moon Edge-On",Action::edgeOn);
     item(@"Inner Planets",Action::inner);
     item(@"Full Solar System",Action::full);
     item(@"Add Body…",Action::add);
@@ -396,6 +418,10 @@ using Clock = std::chrono::steady_clock;
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activate];
+    if (self.launchSnapshot) {
+        [self.map openSnapshot:self.launchSnapshot];
+        self.launchSnapshot=nil;
+    }
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app { return YES; }
 @end

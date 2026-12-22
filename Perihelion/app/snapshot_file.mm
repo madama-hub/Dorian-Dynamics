@@ -1,16 +1,18 @@
 #include "snapshot_file.hpp"
+#include "display.hpp"
 #include <stdexcept>
 
 namespace viewer {
-void saveFile(NSURL* url, const Playback& playback, const Camera& camera) {
-    auto contents = Snapshot::encode(playback,camera);
+void saveFile(NSURL* url, const Display& display) {
+    auto contents = display.atlas ? display.atlas->encode() :
+                    Snapshot::encode(display.playback,display.camera);
     NSData* bytes = [NSData dataWithBytes:contents.data() length:contents.size()];
     NSError *error = nil;
     if (![bytes writeToURL:url options:NSDataWritingAtomic error:&error])
         throw std::runtime_error(error.localizedDescription.UTF8String ?: "Cannot write this file");
 }
 
-Snapshot openFile(NSURL* url) {
+void openFile(NSURL* url, Display& display) {
     NSNumber *size = nil;
     NSError *error = nil;
     if (![url getResourceValue:&size forKey:NSURLFileSizeKey error:&error])
@@ -19,6 +21,20 @@ Snapshot openFile(NSURL* url) {
         throw std::invalid_argument("Snapshot is empty or larger than 64 MiB.");
     NSData* bytes = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&error];
     if (!bytes) throw std::runtime_error(error.localizedDescription.UTF8String ?: "Cannot read this file");
-    return Snapshot::decode({static_cast<const char*>(bytes.bytes),bytes.length});
+    const std::string_view contents{static_cast<const char*>(bytes.bytes),bytes.length};
+    // Decode completely before replacing either world. Loading a sandbox
+    // snapshot keeps the current solar timeline parked, as P would.
+    if (contents.starts_with(SolarSnapshot::header)) {
+        auto loaded=SolarSnapshot::decode(contents);
+        display.atlas.emplace(std::move(loaded));
+        display.parkedAtlas.reset();
+    } else {
+        auto loaded=Snapshot::decode(contents);
+        if (display.atlas) display.atlas.swap(display.parkedAtlas);
+        display.playback=std::move(loaded.playback);
+        display.camera=loaded.camera;
+    }
+    display.hidden=display.help=false;
+    display.hovered=Action::none;
 }
 } // namespace viewer

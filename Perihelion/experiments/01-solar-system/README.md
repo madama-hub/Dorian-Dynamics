@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.9 · Reopen and rewind
+
+Save a run with **⌘S** and open it with **⌘O**. A [two-process replay](../../app/TIMELINE.md#solar-system-snapshots-in-09) matched uninterrupted integration through step 1,160,228. Press **K** for an edge-on crossing or **L** to see the Sun from the Earth–Moon system. The solver and the stage 7 inputs are unchanged.
+
 ## Perihelion 0.8 · Two orbital scales
 
 **M** opens the [Earth–Moon view](LUNAR.md) with a simultaneous Sun-centered overview. **E** shows Earth-relative vectors. The ten-body solution recovers the starting barycenter within 0.033 mm. At day 365 the Moon relative to Earth differs from Horizons by 19.45 km. The combined center differs by 60.77 km, compared with 56.23 km in 0.7. [Reproduce the two runs](LUNAR.md#repeat-on-macos).
@@ -100,4 +104,4 @@ The tables cover one idealized circular period. The 0.3 test adds a separate 100
 
 The 0.2 build passed all nine tests. Driving the viewer with simulated 24, 60 and 120 Hz callbacks gave exactly the same positions and velocities as the headless simulation at step 4,000. A fresh 0.2 build also reproduced the seven 0.1 CSVs byte for byte. These comparisons test the separation of playback from physics. They do not measure screen performance.
 
-The mission-free map now supports Earth and Moon, Mars selection and rewind. The next check is sustained performance in a live window during a repeatable camera path. Solar file snapshots and missions remain future work. See the [interactive milestones](../../DESIGN.md#roadmap).
+The mission-free map now supports Earth and Moon, Mars selection and rewind. The next check is sustained performance in a live window during a repeatable camera path. Solar file snapshots are available. Missions remain future work. See the [interactive milestones](../../DESIGN.md#roadmap).

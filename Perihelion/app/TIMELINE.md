@@ -1,6 +1,36 @@
-# Rewinding a simulation · Perihelion 0.3 through 0.5
+# Rewinding a simulation · Perihelion 0.3 through 0.9
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+## Solar System snapshots in 0.9
+
+**Try a save while rewinding.** Let the Solar System run for a few days. Press **J**, then **J** again to stop before the latest date. Press **⌘S** and save outside the build folder. Quit, relaunch and press **⌘O**, or open the file in Finder. The snapshot opens paused at the earlier date. Press **J** to travel further back. Click **Latest** to reach the original endpoint. Press **Space** to continue beyond it. Saving is explicit. Closing the app does not create an automatic save.
+
+### What survives a restart
+
+The current playhead and the furthest recorded time are independent integers. At a playback rate of 2 days/s the solver advances 6,144 steps per wall second. A step is always 28.125 simulated seconds. Fractions use $10^9$ ticks per step, so an input event between two steps keeps its timing even though the app draws the last completed state.
+
+For playhead $t$ in ticks, the current step is $s=\lfloor t/10^9\rfloor$. The latest daily checkpoint at or before it is day $d=\lfloor s/3072\rfloor$. [The clock](../simulation/solar.cpp) restores the positions and velocities for that day, recomputes gravity and advances $s-3072d$ steps. The most it ever needs is 3,071 steps. This avoids integrating backward or starting at the year 2000 every time you scrub.
+
+[Format 4](solar_snapshot.cpp) starts with a text header for the Solar System, SSB origin, ICRF axes, SI units, TDB and velocity Verlet. Fields after the header are little-endian 64-bit integers or binary64 values. The file records the epoch, time step, tick scale, ordered IDs and GM values, both clock positions, requested rate, camera pose, selected ID, view mode, tracking, vector origin and guides. It stores a separate copy of the current whole-step state and one checkpoint per day through the latest date, including day zero. Each checkpoint costs $10\times6\times8=480$ bytes.
+
+[The Mac file layer](snapshot_file.mm) uses an atomic write and a 64 MiB input cap. It dispatches by the header, so a sandbox file can open in the Solar System and vice versa. A new session replaces the old one only after successful decoding. The loader checks a corruption checksum, dimensions, clock bounds, model identifiers, camera, finite values, initial state and checkpoint plausibility. It replays the saved partial day and requires every final position and velocity to match. It does not integrate every day to audit the entire trajectory. Changing numerical conventions or using a different build may prevent exact replay.
+
+### Evidence
+
+The [portable tests](tests/solar_snapshot.cpp) wrote a 180,413-byte file while rewinding at step 870,475 with a nonzero fractional step and a later endpoint at 1,146,576. A second process reopened the file, rewound another 120 simulated days, sought the epoch and the endpoint, then extended the run. The clock, positions, velocities and cached accelerations matched uninterrupted integration through step 1,160,228. A separate 73,050-day run produced a 35,065,373-byte snapshot. Decoding the in-memory file took 71 ms on this Mac in one run, excluding disk I/O. It replayed to the same final state. These are replay checks. [Physical accuracy](../experiments/01-solar-system/LUNAR.md) has been checked at six dates within the first year.
+
+After a [Release build](../README.md#build-and-test-on-this-mac), run from the project root.
+
+```sh
+source Perihelion/.venv/bin/activate
+ctest --test-dir Perihelion/build -R 'solar_snapshot|solar_files|lunar_geometry|snapshot_file' -V
+Perihelion/build/solar_snapshot_tests limit
+```
+
+The optional limit run simulates 224,409,600 steps. CTest also writes a replay fixture in `Perihelion/build/solar-replay.perihelion`. Keep personal files elsewhere because the tests regenerate this file.
+
+## Sandbox snapshots in 0.3 through 0.5
 
 **For 0.5** each insertion starts a new timeline at the previous run's last complete step, with the old relative states preserved. Save first to keep the parent run. The initial state and its new center-of-mass frame define time zero. Return restarts that configuration. For three to nine bodies each checkpoint window spans the reference binary period, even when the trajectory never repeats. Each window contains 16,000 fixed steps of about 39.27 s, or 500 steps per wall second at 1×. Rewind covers up to 4,000 windows of history. An unresolved close approach ends the forecast and pauses the simulation on arrival.
 

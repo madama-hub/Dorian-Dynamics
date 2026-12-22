@@ -1,0 +1,20 @@
+#pragma once
+
+#include "snapshot.hpp"
+#include "solar.hpp"
+
+namespace viewer {
+// The portable part of the solar map. No native window, image or timer state.
+struct SolarSnapshot {
+    Camera camera;
+    solar::Timeline time;
+    int selected = 3;
+    bool lunar = false, relativeToEarth = false, sunFacing = false;
+    bool inner = true, relativeToSun = false, details = false, guides = true;
+
+    static constexpr std::string_view header =
+        "Perihelion 4 | solar | SSB ICRF SI | JD TDB | velocity Verlet | LE64\n";
+    std::string encode() const;
+    static SolarSnapshot decode(std::string_view data);
+};
+} // namespace viewer

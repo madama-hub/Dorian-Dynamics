@@ -20,6 +20,7 @@ public:
     }
 
 private:
+    friend class Timeline;
     std::uint32_t perDay_;
     perihelion::Simulation current_;
     std::vector<perihelion::Bodies> daily_; // one per elapsed day from noon TDB
@@ -50,6 +51,10 @@ public:
     void seek(double fraction);
     void singleStep(int direction);
     void restart();
+    Ticks currentTicks() const { return now_; }
+    Ticks latestTicks() const { return latest_; }
+    static Timeline restore(Ticks now, Ticks latest, double rate,
+                            std::vector<perihelion::Bodies> daily);
 
 private:
     Run run_{perDay};

@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.8 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.9 · 22 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -24,6 +24,10 @@
 
 **Implemented in 0.8.** [Earth and the Moon](experiments/01-solar-system/LUNAR.md) are separate gravitating bodies with one timeline. The close-up tracks their shared center of mass. A synchronized overview shows that center orbiting the moving Sun. The first 365 days passed the stage 7 numerical checks. The day 365 barycenter discrepancy increased from 56.23 km to 60.77 km. The Moon relative to Earth differed from Horizons by 19.45 km.
 
+**Implemented in 0.9.** [Solar snapshots](app/TIMELINE.md#solar-system-snapshots-in-09) preserve the entire visited interval, including the part after a rewound playhead. The restored run starts paused and verifies the current state by replay. A separate process matched uninterrupted integration after extending the reopened run. File versions 1 to 3 retain the sandbox's original branching behavior.
+
+**Camera geometry.** [The Moon view](app/lunar.mm) projects the Sun from the same ten-body state using the [IAU nominal solar radius](https://www.iau.org/common/Uploaded%20files/IAUGA2015-Resolution-B3-recommended-nominal-conversion.pdf#page=2) of $6.957\times10^8$ m with a minimum marker size. **L** follows the Sun with an angular offset so the disk clears Earth. **K** places the camera along the current Earth-to-Moon vector and rolls it to make relative motion horizontal. It then holds that orientation. The Moon label uses its own projected center as anchor. If the Moon is farther away and the projected marker disks overlap, Earth smoothly fades to 45% opacity at full overlap. This makes the Moon visible through the enlarged Earth marker. It is a display aid, with no eclipse or shadow model.
+
 **Next study.** Measure frame delivery in a live window and test a complete exploration and replay session before adding a mission. Keep the C++20 engine, native Mac viewer and independent Python validation for this stage. Revisit graphics and CPU libraries with a measured workload.
 
 ## The machine and the tools
@@ -42,7 +46,7 @@ Local inspection found an arm64 MacBook Pro with an M1 Pro, six performance and 
 
 The [solar session](simulation/solar.hpp) gives the mission-free world its own dated clock and explicit frame. The sandbox retains its original clock. Later, keep massive sources and small spacecraft separate. Plan a flight on a copy and send timed commands to the live session. The [detailed design](engine/ARCHITECTURE.md) covers future resource routing, event ordering and replay.
 
-This diagram shows the target application. Version 0.8 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
+This diagram shows the target application. Version 0.9 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
 
 ```text
       Interactive map                  Batch runner
@@ -81,7 +85,7 @@ A 24 fps and a 60 fps replay should use the same trajectory file. Changing the c
 
 ### Folder map
 
-The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.8. The map below also includes future directories. The solar session handles time and checkpoints independently of the sandbox. A general mission layer is future work.
+The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.9. The map below also includes future directories. The solar session handles time and checkpoints independently of the sandbox. A general mission layer is future work.
 
 ```text
 Perihelion/
@@ -219,7 +223,7 @@ The nine-body catalogue is complete for the declared Sun-plus-eight-system model
 
 ### How missions should play
 
-These are design goals for future missions. The synthetic sandbox and the Solar System both run independently in 0.8.
+These are design goals for future missions. The synthetic sandbox and the Solar System both run independently in 0.9.
 
 Consider a player trying to reach Mars. They choose a vehicle and departure date, then drag a planned burn along the orbit. As they adjust its direction and duration, the map updates the predicted closest approach, arrival speed and propellant remaining. A flyby and an arrival with enough fuel to enter orbit are different achievements.
 

@@ -1,6 +1,7 @@
 #include "solar.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 
 namespace solar {
 Run::Run(std::uint32_t stepsPerDay, Model model)
@@ -71,4 +72,30 @@ void Timeline::singleStep(int direction) {
 }
 
 void Timeline::restart() { *this = Timeline{}; }
+
+Timeline Timeline::restore(Ticks now, Ticks latest, double rate,
+                           std::vector<perihelion::Bodies> daily) {
+    const auto speed=std::find(rates.begin(),rates.end(),rate);
+    if (now>latest || latest>limit || speed==rates.end() ||
+        daily.size()!=1+latest/ticksPerStep/perDay || daily.front()!=initialState())
+        throw std::invalid_argument("Incompatible Solar System clock or starting epoch");
+    for (const auto& states : daily) {
+        if (states.size()!=initial.size()) throw std::invalid_argument("Incomplete solar checkpoint");
+        for (std::size_t i=0;i<states.size();++i) {
+            const auto& b=states[i];
+            if (b.mu!=initial[i].state.mu || !(norm(b.position)<1e14 && norm(b.velocity)<1e6))
+                throw std::invalid_argument("Invalid solar checkpoint");
+            for (std::size_t j=0;j<i;++j)
+                if (norm(b.position-states[j].position)<1e6)
+                    throw std::invalid_argument("Overlapping solar checkpoint bodies");
+        }
+    }
+    Timeline t;
+    t.run_.daily_=std::move(daily);
+    t.speed_=int(speed-rates.begin());
+    t.latest_=latest;
+    t.moveTo(now); // rebuild the force cache and replay only the last partial day
+    t.paused_=true;
+    return t;
+}
 } // namespace solar

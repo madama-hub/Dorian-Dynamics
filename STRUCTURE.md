@@ -4,7 +4,7 @@
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.8 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.9 belong to episode 01.
 
 ```text
 Dorian Dynamics/
@@ -53,7 +53,7 @@ Perihelion/
 └── .venv/                    Local Python environment, CMake and plotting tools
 ```
 
-Saved `.perihelion` snapshots are personal simulation data. Put them wherever you choose outside generated folders. They are excluded from Git. Open them from the application's File menu.
+Saved `.perihelion` snapshots are personal simulation data. Put them wherever you choose outside generated folders. They are excluded from Git. Open them in Finder or from the application's File menu.
 
 The installed `Perihelion.app` is a macOS application bundle. Finder presents it as one icon. Inside it, `Contents/MacOS/Perihelion` is the compiled executable, `Contents/Resources` contains the icon and `Info.plist` describes the app to macOS. You can run it without Python or a Terminal window. The separate `build/Perihelion.app` is a build product. Running the install command copies the latest version into the project folder. Quit an older running copy before opening an updated one.
 
@@ -91,7 +91,8 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 
 - [`main.mm`](Perihelion/app/main.mm) is the desktop entry point. It opens the window, installs the menu and routes timer ticks, keys, drags and gestures. `.mm` means Objective-C++. The same file can call Apple's AppKit methods and C++ objects directly.
 - [`scene.hpp`](Perihelion/app/scene.hpp) and [`scene.cpp`](Perihelion/app/scene.cpp) contain `Insertion`, `Playback`, `Camera` and `View`. Playback decides how many fixed steps are due. Camera stores where you are looking. View projects world positions into screen coordinates for this frame. These classes are plain C++ and can be tested without opening a Mac window.
-- [`snapshot.hpp`](Perihelion/app/snapshot.hpp) and [`snapshot.cpp`](Perihelion/app/snapshot.cpp) store and validate the run, camera and orbit checkpoints as versioned text. [`snapshot_file.mm`](Perihelion/app/snapshot_file.mm) handles atomic writes and file loading with macOS Foundation. The file picker stays in `main.mm`.
+- [`solar_snapshot.hpp`](Perihelion/app/solar_snapshot.hpp) and [`solar_snapshot.cpp`](Perihelion/app/solar_snapshot.cpp) save the map and solar clock as format 4. [`Timeline::restore`](Perihelion/simulation/solar.cpp) validates the daily history and replays the current partial day. [`Info.plist.in`](Perihelion/app/Info.plist.in) declares the Finder file type.
+- [`snapshot.hpp`](Perihelion/app/snapshot.hpp) and [`snapshot.cpp`](Perihelion/app/snapshot.cpp) store and validate sandbox snapshots as versioned text. [`snapshot_file.mm`](Perihelion/app/snapshot_file.mm) handles atomic writes and file loading with macOS Foundation. The file picker stays in `main.mm`.
 - [`display.hpp`](Perihelion/app/display.hpp) and [`display.mm`](Perihelion/app/display.mm) define the on-screen controls, convert clicks into actions and draw the map. The same button rectangles drive drawing and hit detection.
 - [`spheres.hpp`](Perihelion/app/spheres.hpp) and [`spheres.cpp`](Perihelion/app/spheres.cpp) produce the enlarged shaded spheres. Their colors and visual radii have no influence on mass or gravity. `icon.svg` is the icon artwork. `Perihelion.icns` contains the Mac icon sizes packaged by CMake.
 - [`scene_tests.cpp`](Perihelion/app/tests/scene_tests.cpp) checks projection and timing. [`render.mm`](Perihelion/app/tests/render.mm) renders example frames and checks selection, zoom, reset and state preservation.
@@ -140,7 +141,7 @@ Each path creates its own simulation from the same starting data. The live app d
 | Change gravity or the integrator | `engine/src/binary.cpp` | Force and Verlet tests, then circular accuracy |
 | Create a different physical scenario | A new fixture beside `circle.hpp` | Derive a new independent reference |
 | Change playback speeds | `app/scene.hpp` | Timeline and snapshot tests |
-| Change the saved data format | `app/snapshot.cpp` | Round-trip, version and corruption checks |
+| Change the saved data format | `app/solar_snapshot.cpp` or `app/snapshot.cpp` | Round-trip, version and corruption checks |
 | Change zoom sensitivity or viewing angle | `app/scene.cpp` and `app/main.mm` | Camera tests, pause and drag |
 | Change the planet colors | `app/spheres.cpp` | Render the system and close-up views |
 | Change labels and overlay placement | `app/display.mm` | Inspect the small-window and default views |
@@ -155,6 +156,7 @@ Each path creates its own simulation from the same starting data. The live app d
 | --- | --- |
 | `perihelion` | Builds the reusable gravity and integration code. |
 | `solar_catalogue` | Checks local JPL inputs, converts them to SI and builds the C++ table. |
+| `solar_snapshot` | Saves and restores the solar timeline and camera without AppKit. |
 | `solar_session` | Advances dated states, stores daily checkpoints and supports rewind. |
 | `solar01` | Emits a full year of daily states and invariant diagnostics for the chosen steps per day. |
 | `solar_report` | Verifies refinement, DOP853 and 72 comparisons for 0.8 alongside 54 for the 0.7 control. |

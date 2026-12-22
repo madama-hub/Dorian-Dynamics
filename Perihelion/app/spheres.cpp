@@ -30,14 +30,14 @@ Vec3 planetary(Vec3 n, Surface surface, double facing, Vec3 sun) {
     const double relief = .55*noise(4*n)+.30*noise(9*n)+.15*noise(23*n);
     if (surface==Surface::moon) {
         const double rock = 106+124*relief+36*noise(56*n);
-        return (rock*(.24+1.02*light)+21*edge)*Vec3{1.,.98,.93};
+        return (rock*(.38+.88*light)+21*edge)*Vec3{1.,.98,.93};
     }
     const double land = smooth(std::clamp((relief-.48)*24.,0.,1.));
     const Vec3 ocean = {10,72,162}, coast = {68,145,120};
     const double cloud = .66*noise({6*n.x,6*n.y,12*n.z+3*relief})+.34*noise(25*n);
     const double cover = smooth(std::clamp(4.5*(cloud-.48),0.,1.));
     const Vec3 base = ocean+land*(coast-ocean);
-    return (.17+1.04*light)*(base+cover*(Vec3{246,251,255}-base))
+    return (.26+.95*light)*(base+cover*(Vec3{246,251,255}-base))
            + edge*(.55+.58*light)*Vec3{60,161,242};
 }
 

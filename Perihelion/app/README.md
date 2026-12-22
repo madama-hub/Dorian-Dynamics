@@ -1,4 +1,4 @@
-# Perihelion 0.8 · From orbital mechanics to a Mac window
+# Perihelion 0.9 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
@@ -6,12 +6,15 @@ In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.ap
 
 ## Explore the moving Solar System
 
-The [Earth and Moon](../experiments/01-solar-system/LUNAR.md) move around a common center of mass. Watch the blue dot orbit the Sun in the left panel. The main view travels with that dot. The numbers give the true center-to-center distance and relative speed. The markers are enlarged and use illustrative surface colors. The gold arrow points toward the Sun projected onto the camera plane. The scale bar applies at the depth of the pair’s center.
+The [Earth and Moon](../experiments/01-solar-system/LUNAR.md) move around a common center of mass. Watch the blue dot orbit the Sun in the left panel. The main view travels with that dot. The numbers give the true center-to-center distance and relative speed. The markers are enlarged and use illustrative surface colors. The main view draws the Sun when it lies within the camera frame. In wide windows a gold arrow indicates its projected direction when it is off screen. The scale bar applies at the depth of the pair’s center.
 
 Try **M**, then **E**. The components describe how the Moon moves relative to Earth. Press **H** to see its much faster motion relative to the Sun. Both measurements use the same inertial axes. Press **G** to bring back the overview.
 
 | Action | Solar System control |
 | --- | --- |
+| Save or reopen a snapshot | ⌘S / ⌘O, the File menu or the wide toolbar |
+| Face the Sun from the Earth–Moon system | L |
+| Align the camera with the Moon behind Earth | K |
 | Pause or resume forward motion | Space |
 | Rewind or pause rewind | J |
 | Faster or slower | F / S or ] / [ or the + / − buttons beside the rate |
@@ -26,7 +29,11 @@ Try **M**, then **E**. The components describe how the Moon moves relative to Ea
 | Rotate, zoom, pan or reset the camera | Drag, scroll, Shift-drag or R |
 | Switch to the sandbox | P or Escape |
 
-The clock starts at 2 simulated days per wall second. Switching views preserves time and rate. Return restarts at 2 d/s in Moon view or 8 d/s in Inner and Full. Rates range from 0.125 to 512 d/s. The timeline spans the period from the epoch to the furthest time reached. Its handle stays at the right edge while history grows. The two runs have separate cameras and clocks. Solar history stays in memory. The rest of this guide describes the synthetic sandbox. Press **P** there to resume the Solar System.
+The clock starts at 2 simulated days per wall second. Switching views preserves time and rate. Return restarts at 2 d/s in Moon view or 8 d/s in Inner and Full. Rates range from 0.125 to 512 d/s. The timeline spans the period from the epoch to the furthest time reached. Its handle stays at the right edge while history grows. The two runs have separate cameras and clocks. [Solar snapshots](TIMELINE.md#solar-system-snapshots-in-09) preserve the full recorded interval. Use ⌘S before quitting. After reopening, press **J** to rewind, drag the timeline to any earlier time or choose **Latest**. Opening replaces the saved file’s kind of run and keeps the other world in memory.
+
+For a slow crossing, pause, press **K**, slow to 0.125 d/s with **S**, then resume. The Moon starts exactly behind Earth. The camera holds this orientation as the orbit evolves. Earth fades only when the projected disks overlap and the Moon is farther from the camera. The label follows the Moon and a line connects it to the marker. Click the label to select it. Press **L** to follow the Sun’s direction, or **M** for the usual tilted view.
+
+The rest of this guide describes the synthetic sandbox. Press **P** there to resume the Solar System.
 
 ## Add a body
 

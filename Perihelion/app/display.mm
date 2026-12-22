@@ -595,7 +595,15 @@ View Display::projection(NSSize size) const {
 }
 
 void Display::draw(NSSize size) const {
-    if (atlas) return atlas->draw(size,hovered);
+    if (atlas) {
+        atlas->draw(size,hovered);
+        if (notice) {
+            const double x=(size.width+270)*.5;
+            box(NSMakeRect(x-114,143,228,29),10,0x0d1724,.98,.18);
+            text(notice,x,157,12,cyan,.5,false,0,true);
+        }
+        return;
+    }
     const auto& run = visible();
     auto positions = run.positions();
     const auto view = projection(size);
@@ -780,7 +788,8 @@ void Display::perform(Action action) {
         if (settings.valid()) setPreview(settings);
         return;
     }
-    if (action==Action::lunar || action==Action::inner || action==Action::full) {
+    if (action==Action::lunar || action==Action::inner || action==Action::full ||
+        action==Action::lookSun || action==Action::edgeOn) {
         perform(Action::atlas);
         atlas->perform(action);
         return;

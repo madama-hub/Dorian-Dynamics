@@ -1,0 +1,136 @@
+#include "solar_snapshot.hpp"
+
+#include <bit>
+#include <numbers>
+#include <stdexcept>
+
+namespace viewer {
+namespace {
+using solar::Timeline;
+using Word = std::uint64_t;
+constexpr std::size_t stateBytes = solar::initial.size()*6*sizeof(Word);
+
+void check(bool valid) {
+    if (!valid) throw std::invalid_argument("Damaged or incompatible Solar System snapshot");
+}
+
+// Write fields individually. Struct layout, padding and CPU byte order never
+// become part of a save file. Preserve all bits of each binary64 coordinate.
+struct Writer {
+    std::string bytes{SolarSnapshot::header};
+    void word(Word n) {
+        for (int i=0;i<8;++i) bytes.push_back(char((n>>(8*i))&255));
+    }
+    void number(double x) { word(std::bit_cast<Word>(x)); }
+    void vector(Vec3 v) { number(v.x); number(v.y); number(v.z); }
+    void state(const Bodies& bodies) {
+        for (const auto& b:bodies) { vector(b.position); vector(b.velocity); }
+    }
+};
+
+struct Reader {
+    std::string_view bytes;
+    Word word() {
+        check(bytes.size()>=8);
+        Word result=0;
+        for (int i=0;i<8;++i) result|=Word(static_cast<unsigned char>(bytes[i]))<<(8*i);
+        bytes.remove_prefix(8);
+        return result;
+    }
+    double number() {
+        double x=std::bit_cast<double>(word());
+        check(std::isfinite(x));
+        return x;
+    }
+    bool flag() {
+        const auto n=word();
+        check(n<=1);
+        return n==1;
+    }
+    Vec3 vector() { return {number(),number(),number()}; }
+    Bodies state() {
+        auto bodies=solar::initialState();
+        for (auto& b:bodies) { b.position=vector(); b.velocity=vector(); }
+        return bodies;
+    }
+};
+} // namespace
+
+std::string SolarSnapshot::encode() const {
+    Writer out;
+    const auto count=1+time.latestTicks()/Timeline::ticksPerStep/Timeline::perDay;
+    out.bytes.reserve(1024+count*stateBytes);
+    out.number(solar::jdTDB);
+    out.number(time.run().state().step_seconds());
+    out.word(Timeline::ticksPerStep);
+    out.word(solar::initial.size());
+    for (const auto& body:solar::initial) {
+        out.word(body.id);
+        out.number(body.state.mu);
+    }
+    out.word(time.currentTicks());
+    out.word(time.latestTicks());
+    out.number(time.rate());
+    out.word(solar::initial.at(selected).id);
+    for (bool flag:{lunar,inner,relativeToEarth,relativeToSun,details,guides,sunFacing}) out.word(flag);
+    out.number(camera.azimuth);
+    out.number(camera.elevation);
+    out.number(camera.roll);
+    out.number(camera.distance);
+    out.vector(camera.offset);
+    out.state(time.run().state().bodies());
+    for (Word i=0;i<count;++i) out.state(time.run().checkpoint(i));
+    out.word(snapshotChecksum(out.bytes));
+    return std::move(out.bytes);
+}
+
+SolarSnapshot SolarSnapshot::decode(std::string_view data) {
+    check(data.starts_with(header) && data.size()>=header.size()+8 && data.size()<=Snapshot::maxBytes);
+    const auto payload=data.substr(0,data.size()-8);
+    check(Reader{data.substr(payload.size())}.word()==snapshotChecksum(payload));
+    Reader in{payload.substr(header.size())};
+    check(in.number()==solar::jdTDB && in.number()==double(solar::day)/Timeline::perDay &&
+          in.word()==Timeline::ticksPerStep && in.word()==solar::initial.size());
+    for (const auto& body:solar::initial)
+        check(in.word()==Word(body.id) && in.number()==body.state.mu);
+    const auto now=in.word(), latest=in.word();
+    const double rate=in.number();
+    check(now<=latest && latest<=Timeline::limit);
+    const auto id=in.word();
+    const auto& roster=solar::initial;
+    const auto body=std::find_if(roster.begin(),roster.end(),[&](const auto& b){return Word(b.id)==id;});
+    check(body!=roster.end());
+    SolarSnapshot saved;
+    saved.selected=int(body-roster.begin());
+    saved.lunar=in.flag();
+    saved.inner=in.flag();
+    saved.relativeToEarth=in.flag();
+    saved.relativeToSun=in.flag();
+    saved.details=in.flag();
+    saved.guides=in.flag();
+    saved.sunFacing=in.flag();
+    check(!saved.sunFacing || saved.lunar);
+    check(saved.lunar ? !saved.inner && (id==301 || id==399)
+                      : id!=301 && (!saved.inner || saved.selected<=4));
+    check(!saved.relativeToEarth || (saved.lunar && !saved.relativeToSun));
+    auto& c=saved.camera;
+    c.azimuth=in.number();
+    c.elevation=in.number();
+    c.roll=in.number();
+    c.distance=in.number();
+    c.offset=in.vector();
+    check(std::abs(c.elevation)<=std::numbers::pi/2 && c.distance>=2e7 &&
+          c.distance<=Camera::maxDistance && norm(c.offset)<=1e18);
+
+    // Deduce the only legal record count before allocating the daily history.
+    const auto count=1+latest/Timeline::ticksPerStep/Timeline::perDay;
+    check(in.bytes.size()==(1+count)*stateBytes);
+    const auto expected=in.state();
+    std::vector<Bodies> history;
+    history.reserve(count);
+    for (Word i=0;i<count;++i) history.push_back(in.state());
+    saved.time=Timeline::restore(now,latest,rate,std::move(history));
+    check(saved.time.run().state().bodies()==expected);
+    return saved;
+}
+} // namespace viewer

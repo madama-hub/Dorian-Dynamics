@@ -8,6 +8,13 @@
 #include <stdexcept>
 
 namespace viewer {
+// FNV-1a is a file corruption check only.
+std::uint64_t snapshotChecksum(std::string_view bytes) {
+    std::uint64_t n = 14695981039346656037ull;
+    for (unsigned char c : bytes) n = (n ^ c) * 1099511628211ull;
+    return n;
+}
+
 namespace {
 constexpr std::string_view many =
     "Perihelion 3 | mutual gravity | barycentric SI | velocity Verlet\n";
@@ -16,12 +23,6 @@ constexpr std::string_view header =
 constexpr std::string_view legacy =
     "Perihelion 1 | circular-4-to-1 | barycentric SI | velocity Verlet\n";
 
-// FNV-1a is a file corruption check only.
-std::uint64_t checksum(std::string_view bytes) {
-    std::uint64_t n = 14695981039346656037ull;
-    for (unsigned char c : bytes) n = (n ^ c) * 1099511628211ull;
-    return n;
-}
 void require(bool ok) {
     if (!ok) throw std::invalid_argument("Invalid or incompatible Perihelion snapshot");
 }
@@ -97,7 +98,7 @@ std::string Snapshot::encode(const Playback& p, const Camera& c) {
         out << (p.multi() ? "window " : "orbit ") << i;
         writeState(out,p.history_[i].bodies());
     }
-    const auto sum = checksum(out.view());
+    const auto sum = snapshotChecksum(out.view());
     out << "check " << sum << '\n';
     return out.str();
 }
@@ -109,7 +110,7 @@ Snapshot Snapshot::decode(std::string_view data) {
     const auto footer = data.rfind("check ");
     require(footer != data.npos && data.size()-footer <= 28);
     const auto payload = data.substr(0,footer);
-    require(data.substr(footer) == "check "+std::to_string(checksum(payload))+"\n");
+    require(data.substr(footer) == "check "+std::to_string(snapshotChecksum(payload))+"\n");
 
     Snapshot loaded;
     auto& p = loaded.playback;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Perihelion VERSION 0.8.0 LANGUAGES CXX)
+project(Perihelion VERSION 0.9.0 LANGUAGES CXX)
 include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -40,10 +40,19 @@ target_link_libraries(epoch01 PRIVATE solar_catalogue)
 add_library(solar_session simulation/solar.cpp)
 target_include_directories(solar_session PUBLIC simulation)
 target_link_libraries(solar_session PUBLIC solar_catalogue)
+add_library(solar_snapshot app/solar_snapshot.cpp)
+target_link_libraries(solar_snapshot PUBLIC solar_session orbital_scene)
 add_executable(solar01 "${study}/solar_run.cpp")
 target_link_libraries(solar01 PRIVATE solar_session)
 
 if(BUILD_TESTING)
+  add_executable(solar_snapshot_tests app/tests/solar_snapshot.cpp)
+  target_link_libraries(solar_snapshot_tests PRIVATE solar_snapshot)
+  add_test(NAME solar_snapshot_validation COMMAND solar_snapshot_tests)
+  add_test(NAME solar_snapshot_save COMMAND solar_snapshot_tests record)
+  set_tests_properties(solar_snapshot_save PROPERTIES FIXTURES_SETUP solar_recording)
+  add_test(NAME solar_snapshot_reopen COMMAND solar_snapshot_tests reopen)
+  set_tests_properties(solar_snapshot_reopen PROPERTIES FIXTURES_REQUIRED solar_recording)
   add_test(NAME lunar_epoch COMMAND "${Python3_EXECUTABLE}" "${study}/tests/epoch.py"
            $<TARGET_FILE:epoch01>)
   add_test(NAME solar_epoch COMMAND "${Python3_EXECUTABLE}" "${study}/tests/epoch.py"
@@ -106,7 +115,7 @@ if(APPLE)
   set(CMAKE_OBJCXX_STANDARD 20)
   set(CMAKE_OBJCXX_STANDARD_REQUIRED YES)
   add_library(mac_map app/display.mm app/atlas.mm app/lunar.mm app/spheres.cpp app/snapshot_file.mm)
-  target_link_libraries(mac_map PUBLIC orbital_scene solar_session "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework CoreGraphics")
+  target_link_libraries(mac_map PUBLIC solar_snapshot "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework CoreGraphics")
   target_compile_options(mac_map PUBLIC -Wall -Wextra "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
   if(BUILD_TESTING)
     add_executable(render_tests app/tests/render.mm)
@@ -114,6 +123,8 @@ if(APPLE)
     add_test(NAME map_render COMMAND render_tests)
     add_test(NAME orbit_editor COMMAND render_tests edit)
     add_test(NAME body_editor COMMAND render_tests add)
+    add_test(NAME lunar_geometry COMMAND render_tests geometry)
+    add_test(NAME solar_files COMMAND render_tests solar-files)
     add_test(NAME lunar_map COMMAND render_tests lunar)
     add_test(NAME solar_map COMMAND render_tests atlas)
     add_test(NAME snapshot_file COMMAND render_tests file)
@@ -122,6 +133,7 @@ if(APPLE)
   set_source_files_properties(app/Perihelion.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   set_target_properties(PerihelionApp PROPERTIES
     OUTPUT_NAME "Perihelion"
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/app/Info.plist.in"
     MACOSX_BUNDLE_BUNDLE_NAME "Perihelion"
     MACOSX_BUNDLE_ICON_FILE "Perihelion.icns"
     MACOSX_BUNDLE_GUI_IDENTIFIER "com.doriandynamics.perihelion"

@@ -44,6 +44,13 @@ inline double markerRadius(int i, const View& view, double depth) {
     return i==earth ? std::clamp(view.focal*6.2e7/depth,13.,83.)
                     : std::clamp(view.focal*1.88e7/depth,6.,32.);
 }
+struct Layout {
+    Pixel a, m, sun;
+    double earthRadius{}, moonRadius{}, earthOpacity=1;
+    bool behind=false;
+    NSRect moonLabel{}, earthLabel{};
+};
+Layout layout(const Atlas& atlas, const View& view, NSSize size);
 void overview(const Atlas& atlas, NSSize size);
 void draw(const Atlas& atlas, const View& view, NSSize size);
 } // namespace viewer::lunarView

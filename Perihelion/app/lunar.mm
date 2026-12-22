@@ -72,18 +72,85 @@ void path(const Atlas& atlas, const View& view) {
     }
 }
 
-void lightDirection(const View& view, Vec3 sun, NSSize size) {
-    const double dx=dot(sun,view.right), dy=dot(sun,view.up);
-    const double length=std::hypot(dx,dy);
-    if (length<.01) return;
-    const double x=size.width-72, y=182;
-    const double u=dx/length,v=dy/length;
-    line(x-11*u,y-11*v,x+12*u,y+12*v,gold,.9,1.5);
-    for (double s : {-1.,1.})
-        line(x+12*u,y+12*v,x+5*u+s*4*v,y+5*v-s*4*u,gold,.9,1.5);
-    text(@"TO SUN",x,y-24,10,gold,.5,true,.7,true);
+void distantSun(Pixel p, const View& view, NSSize size, double au) {
+    if (p.depth<1e6 || p.x<274 || p.x>size.width || p.y<144 || p.y>size.height-96) return;
+    // IAU 2015 nominal solar radius in metres. The glow and minimum size
+    // are visual aids, as with the other markers.
+    const double r=std::clamp(view.focal*6.957e8/p.depth,4.,24.);
+    glow(p.x,p.y,14*r,0xff842e,.16);
+    glow(p.x,p.y,6*r,0xffb640,.55);
+    glow(p.x,p.y,2*r,0xffe185,.96);
+    dotAt(p.x,p.y,r,0xfff9d1,1);
+    const double x=std::clamp(p.x,335.,size.width-62);
+    const double y=p.y>size.height-131 ? p.y-r-18 : p.y+r+18;
+    text([NSString stringWithFormat:@"Sun  ·  %.3f AU",au],x,y,11,gold,.5,true,0,true);
+}
+
+bool visible(Pixel p, double radius, NSSize size) {
+    return p.depth>1e6 && p.x>=274-radius && p.x<=size.width+radius &&
+           p.y>=144-radius && p.y<=size.height-96+radius;
+}
+
+NSRect labelAt(Pixel p, double offset, bool above, NSSize size) {
+    if (!visible(p,0,size)) return NSZeroRect;
+    const double x=std::clamp(p.x,305.,size.width-31);
+    double y=p.y+(above?offset:-offset);
+    if (y<157 || y>size.height-109) y=p.y+(above?-offset:offset);
+    return NSMakeRect(x-26,y-10,52,20);
+}
+
+void label(NSRect rect, Pixel p, double radius, NSString* name, Color tint) {
+    if (NSIsEmptyRect(rect)) return;
+    const double x=NSMidX(rect), y=NSMidY(rect);
+    const double d=std::hypot(x-p.x,y-p.y);
+    const double u=(x-p.x)/d, v=(y-p.y)/d;
+    line(p.x+(radius+2)*u,p.y+(radius+2)*v,x,y,tint,.8,1.1);
+    box(rect,6,sky,.91);
+    text(name,x,y,14,tint,.5,false,0,true);
 }
 } // namespace
+
+Layout layout(const Atlas& atlas, const View& view, NSSize size) {
+    const auto& b=atlas.bodies();
+    Layout l;
+    l.a=view.project(b[earth].position);
+    l.m=view.project(b[moon].position);
+    l.sun=view.project(b[0].position);
+    l.earthRadius=markerRadius(earth,view,l.a.depth);
+    l.moonRadius=markerRadius(moon,view,l.m.depth);
+    const double separation=std::hypot(l.a.x-l.m.x,l.a.y-l.m.y);
+    const double overlap=l.earthRadius+l.moonRadius-separation;
+    l.behind=l.a.depth>1e6 && l.m.depth>l.a.depth && overlap>0;
+    if (l.behind) {
+        const double t=std::clamp(overlap/(2*l.moonRadius),0.,1.);
+        l.earthOpacity=1-.55*t*t*(3-2*t);
+    }
+
+    // The Moon has priority. Keep its label at a fixed offset from its own
+    // projection, even when both centers coincide. Only Earth's label yields.
+    const double clearance=markerRadius(earth,view,view.project(center(b).position).depth)+17;
+    l.moonLabel=labelAt(l.m,std::max(l.moonRadius+23,clearance),false,size);
+    l.earthLabel=labelAt(l.a,l.earthRadius+23,true,size);
+    if (!NSIsEmptyRect(l.earthLabel) && !NSIsEmptyRect(l.moonLabel)) {
+        const double r=l.moonRadius+5;
+        auto collision=[&](NSRect rect) {
+            return NSIntersectsRect(rect,NSInsetRect(l.moonLabel,-3,-3)) ||
+                   NSIntersectsRect(rect,NSMakeRect(l.m.x-r,l.m.y-r,2*r,2*r));
+        };
+        if (collision(l.earthLabel)) {
+            l.earthLabel=NSZeroRect;
+            for (double sign:{-1.,1.}) {
+                const auto x=l.a.x+sign*(l.earthRadius+41);
+                const auto option=NSMakeRect(x-26,l.a.y-10,52,20);
+                if (NSMinX(option)>274 && NSMaxX(option)<size.width && !collision(option)) {
+                    l.earthLabel=option;
+                    break;
+                }
+            }
+        }
+    }
+    return l;
+}
 
 void overview(const Atlas& atlas, NSSize size) {
     const double top=size.height-112, bottom=panelBottom(size);
@@ -142,18 +209,26 @@ void draw(const Atlas& atlas, const View& view, NSSize size) {
     CGContextSaveGState(context());
     CGContextClipToRect(context(),CGRectMake(274,144,size.width-274,size.height-240));
     CGContextSetLineCap(context(),kCGLineCapRound);
+    const auto l=layout(atlas,view,size);
+    distantSun(l.sun,view,size,norm(b[0].position-center(b).position)/solar::auMeters);
     if (atlas.guides) path(atlas,view);
     std::array<int,2> order{earth,moon};
-    if (view.project(b[earth].position).depth<view.project(b[moon].position).depth)
+    if (l.a.depth<l.m.depth)
         std::swap(order[0],order[1]);
     for (const int i: order) {
         const bool blue=i==earth;
         const auto point=b[i].position;
-        const auto p=view.project(point);
-        if (p.depth<1e6) continue;
-        const double radius=markerRadius(i,view,p.depth);
-        if (p.x<274-radius || p.x>size.width+radius || p.y<144-radius || p.y>size.height-96+radius)
-            continue;
+        const auto p=blue?l.a:l.m;
+        const double radius=blue?l.earthRadius:l.moonRadius;
+        if (!visible(p,radius,size)) continue;
+        const bool fade=blue && l.behind;
+        if (fade) {
+            CGContextSaveGState(context());
+            CGContextSetAlpha(context(),l.earthOpacity);
+            const double half=radius*3.2;
+            CGContextBeginTransparencyLayerWithRect(context(),
+                CGRectMake(p.x-half,p.y-half,2*half,2*half),nullptr);
+        }
         Globe globe{p,radius*p.depth/view.focal,radius,0,blue?Surface::earth:Surface::moon,
                     unit(b[0].position-point)};
         drawBody(view,globe,point,size);
@@ -164,21 +239,33 @@ void draw(const Atlas& atlas, const View& view, NSSize size) {
             CGContextSetLineWidth(context(),1.15);
             CGContextStrokeEllipseInRect(context(),CGRectMake(p.x-s,p.y-s,s*2,s*2));
         }
-        double x=p.x, y=p.y-radius-21;
-        if (!blue) {
-            // Place the label outside the path as the Moon moves around Earth.
-            const auto a=view.project(b[earth].position);
-            const double angle=std::atan2(p.y-a.y,p.x-a.x);
-            x+=(radius+34)*std::cos(angle);
-            y=p.y+(radius+21)*std::sin(angle);
+        if (fade) {
+            CGContextEndTransparencyLayer(context());
+            CGContextRestoreGState(context());
         }
-        x=std::clamp(x,306.,size.width-34);
-        y=std::clamp(y,158.,size.height-110);
-        box(NSMakeRect(x-25,y-10,50,20),6,sky,.68);
-        text(blue?@"Earth":@"Moon",x,y,14,tint,.5,false,0,true);
     }
+    // Draw annotations after both spheres so the front sphere cannot hide them.
+    if (l.behind) {
+        const double r=l.moonRadius+1;
+        CGContextSetLineWidth(context(),1.15);
+        CGContextSetStrokeColorWithColor(context(),ink(moonlight,.92).CGColor);
+        CGContextStrokeEllipseInRect(context(),CGRectMake(l.m.x-r,l.m.y-r,2*r,2*r));
+    }
+    label(l.earthLabel,l.a,l.earthRadius,@"Earth",cyan);
+    label(l.moonLabel,l.m,l.moonRadius,@"Moon",moonlight);
     if (atlas.guides) {
-        lightDirection(view,unit(b[0].position-center(b).position),size);
+        // Keep a bearing beside the view controls while the Sun is off screen.
+        if (!visible(l.sun,0,size)) {
+            const auto direction=unit(b[0].position-center(b).position);
+            const double dx=dot(direction,view.right), dy=dot(direction,view.up);
+            const double length=std::hypot(dx,dy);
+            if (length>.01 && size.width>880) {
+                const double x=size.width-273, y=166, u=dx/length, v=dy/length;
+                line(x-10*u,y-10*v,x+11*u,y+11*v,gold,.95,1.5);
+                for (double s:{-1.,1.})
+                    line(x+11*u,y+11*v,x+4*u+s*4*v,y+4*v-s*4*u,gold,.95,1.5);
+            }
+        }
         // The perspective scale is exact in the plane through the pair center.
         const auto depth=view.project(center(b).position).depth;
         if (depth>1e6) {

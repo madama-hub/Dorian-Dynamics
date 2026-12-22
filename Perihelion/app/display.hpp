@@ -2,7 +2,7 @@
 
 #import <AppKit/AppKit.h>
 #include "scene.hpp"
-#include "solar.hpp"
+#include "solar_snapshot.hpp"
 #include <optional>
 
 namespace viewer {
@@ -11,7 +11,7 @@ enum class Action {
     center, primary, secondary, third, fourth, fifth, sixth, seventh, eighth, ninth, fit, zoomIn, zoomOut, hide,
     edit, cancel, apply, eccentricity, inclination, lessE, moreE, lessI, moreI, circle, example, panel,
     add, vectors, mass, radius, angle, speed, tilt, previousField, nextField, decrease, increase,
-    atlas, inner, full, ssb, sun, lunar, moon, earthOrigin
+    atlas, inner, full, ssb, sun, lunar, moon, earthOrigin, lookSun, edgeOn
 };
 
 constexpr Action follow(int number) {
@@ -23,14 +23,10 @@ constexpr bool isSlider(Action action) {
 }
 NSString* bodyTitle(int index);
 
-struct Atlas {
-    Camera camera;
-    solar::Timeline time;
+struct Atlas : SolarSnapshot {
     const perihelion::Bodies& bodies() const { return time.run().state().bodies(); }
-    int selected = 3; // Earth in the ten-body catalogue
-    bool lunar = false, relativeToEarth = false;
-    bool inner = true, relativeToSun = false, details = false, guides = true;
     Atlas();
+    explicit Atlas(SolarSnapshot saved) : SolarSnapshot(std::move(saved)) {}
     void fit();
     void perform(Action action);
     void scrub(double x, NSSize size);

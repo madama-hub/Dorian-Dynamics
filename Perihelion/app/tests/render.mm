@@ -57,13 +57,15 @@ static void checkControls() {
 }
 
 static void fileTest() {
-    Playback p;
-    Camera c;
+    Display source;
+    auto& p=source.playback;
+    auto& c=source.camera;
     c.focus(1);
     p.advance(std::chrono::milliseconds(65123));
     NSURL* url = [NSURL fileURLWithPath:@"roundtrip.perihelion"];
-    saveFile(url,p,c);
-    auto session = openFile(url);
+    saveFile(url,source);
+    Display session;
+    openFile(url,session);
     if (!session.playback.paused() ||
         Snapshot::encode(session.playback,session.camera)!=Snapshot::encode(p,c))
         throw std::runtime_error("File round trip");
@@ -199,8 +201,9 @@ static void addBodies() {
         if (i==4) {
             capture(d,@"nbody.png",1280,800);
             auto url=[NSURL fileURLWithPath:@"multibody.perihelion"];
-            saveFile(url,d.playback,d.camera);
-            const auto opened=openFile(url);
+            saveFile(url,d);
+            Display opened;
+            openFile(url,opened);
             if (opened.playback.simulation().bodies()!=d.playback.simulation().bodies())
                 throw std::runtime_error("Mac save with added bodies");
         }
@@ -333,6 +336,103 @@ static void lunarAtlas() {
     std::cout << "Both orbital scales, tracking, vectors, picking and rewind passed\n";
 }
 
+static void lunarGeometry() {
+    using namespace lunarView;
+    Display d;
+    const auto size=NSMakeSize(1280,800);
+    d.perform(Action::atlas);
+    auto& a=*d.atlas;
+    auto projected=[&]{ return layout(a,a.projection(size),size); };
+    const auto original=a.bodies();
+    d.perform(d.pick({size.width-80,167},size));
+    auto sun=projected().sun;
+    if (!a.sunFacing || sun.depth<1e11 || sun.x<310 || sun.x>size.width-34 ||
+        sun.y<185 || sun.y>size.height-127) throw std::runtime_error("Missing distant Sun");
+    capture(d,@"sunward.png",1280,800);
+    capture(d,@"sunward-compact.png",800,540);
+    for (int i=0;i<52;++i) {
+        a.time.advance(std::chrono::milliseconds(3500));
+        sun=projected().sun;
+        if (sun.depth<1e11 || sun.x<310 || sun.x>size.width-34 || sun.y<185 || sun.y>size.height-127)
+            throw std::runtime_error("Sun left tracked view");
+    }
+    a.time.seek(0);
+    d.perform(d.pick({size.width-190,167},size));
+    auto back=projected();
+    if (!back.behind || back.earthOpacity>.5 || std::hypot(back.a.x-back.m.x,back.a.y-back.m.y)>.001 ||
+        d.pick({back.m.x,back.m.y},size)!=Action::moon)
+        throw std::runtime_error("Occluded Moon should remain visible and selectable");
+    capture(d,@"behind-earth.png",1280,800);
+    capture(d,@"behind-compact.png",800,540);
+    const auto aligned=a.camera;
+    for (int i=-50;i<=50;++i) {
+        a.camera.azimuth=aligned.azimuth+i*.008;
+        const auto l=projected();
+        if (std::abs(NSMidX(l.moonLabel)-l.m.x)>.001 ||
+            std::abs((l.m.y-NSMidY(l.moonLabel))-(back.m.y-NSMidY(back.moonLabel)))>.001 ||
+            NSIntersectsRect(l.moonLabel,l.earthLabel) ||
+            d.pick({NSMidX(l.moonLabel),NSMidY(l.moonLabel)},size)!=Action::moon)
+            throw std::runtime_error("Label detached or overlapped");
+        if (i==15) capture(d,@"partial.png",1280,800);
+        if (i==50 && l.earthOpacity!=1) throw std::runtime_error("Earth stayed transparent");
+    }
+    a.camera=aligned;
+    a.camera.azimuth+=std::numbers::pi;
+    a.camera.elevation*=-1;
+    auto front=projected();
+    if (front.m.depth>=front.a.depth || front.behind || front.earthOpacity!=1 ||
+        std::hypot(front.a.x-front.m.x,front.a.y-front.m.y)>.001 || a.bodies()!=original)
+        throw std::runtime_error("Foreground Moon changed Earth opacity or physics");
+    capture(d,@"in-front.png",1280,800);
+    std::cout << "Sun tracking, label placement and both overlap directions passed\n";
+}
+
+static void solarFiles() {
+    Display d;
+    const auto size=NSMakeSize(1280,800);
+    d.perform(Action::atlas);
+    d.perform(Action::lookSun);
+    if (d.pick({668,737},size)!=Action::save || d.pick({746,737},size)!=Action::open)
+        throw std::runtime_error("Solar toolbar hit test");
+    d.perform(Action::earthOrigin);
+    d.perform(Action::trails);
+    d.atlas->time.advance(std::chrono::milliseconds(11857));
+    const auto end=d.atlas->bodies();
+    d.perform(Action::rewind);
+    d.atlas->time.advance(std::chrono::milliseconds(4723));
+    const auto saved=d.atlas->encode();
+    auto url=[NSURL fileURLWithPath:@"solar-file.perihelion"];
+    saveFile(url,d);
+    Display opened;
+    opened.perform(Action::atlas);
+    const auto sandbox=Snapshot::encode(opened.playback,opened.camera);
+    openFile(url,opened);
+    if (!opened.atlas || !opened.atlas->time.paused() || opened.atlas->encode()!=saved ||
+        !opened.atlas->relativeToEarth || !opened.atlas->sunFacing || opened.atlas->guides)
+        throw std::runtime_error("Incorrect loaded map");
+    auto broken=[NSURL fileURLWithPath:@"broken-solar.perihelion"];
+    if (![[NSData dataWithBytes:saved.data() length:saved.size()-17] writeToURL:broken atomically:YES])
+        throw std::runtime_error("Corruption fixture");
+    bool rejected=false;
+    try { openFile(broken,opened); } catch (const std::invalid_argument&) { rejected=true; }
+    if (!rejected || !opened.atlas || saved!=opened.atlas->encode())
+        throw std::runtime_error("Damaged save replaced active world");
+    opened.perform(Action::rewind);
+    opened.atlas->time.advance(std::chrono::seconds(2));
+    opened.perform(Action::latest);
+    if (opened.atlas->bodies()!=end) throw std::runtime_error("Lost later history");
+    opened.perform(Action::cancel);
+    if (Snapshot::encode(opened.playback,opened.camera)!=sandbox)
+        throw std::runtime_error("Solar load affected sandbox");
+    auto old=[NSURL fileURLWithPath:@"sandbox-control.perihelion"];
+    saveFile(old,opened);
+    openFile(url,opened);
+    openFile(old,opened);
+    if (opened.atlas || !opened.parkedAtlas || opened.parkedAtlas->encode()!=saved)
+        throw std::runtime_error("Mixed session loading");
+    std::cout << "Atomic file round trip, detached worlds and failed load recovery passed\n";
+}
+
 static void solarAtlas() {
     Display d;
     const auto size=NSMakeSize(1280,800);
@@ -423,6 +523,8 @@ int main(int argc, char** argv) {
             else if (std::string_view(argv[1])=="atlas") solarAtlas();
             else if (std::string_view(argv[1])=="lunar") lunarAtlas();
             else if (std::string_view(argv[1])=="lunar-benchmark") lunarBenchmark();
+            else if (std::string_view(argv[1])=="geometry") lunarGeometry();
+            else if (std::string_view(argv[1])=="solar-files") solarFiles();
             else fileTest();
             return 0;
         }

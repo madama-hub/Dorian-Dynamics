@@ -3,6 +3,7 @@
 #include "snapshot.hpp"
 
 namespace viewer {
-void saveFile(NSURL* url, const Playback&, const Camera&);
-Snapshot openFile(NSURL* url);
+struct Display;
+void saveFile(NSURL* url, const Display&);
+void openFile(NSURL* url, Display&);
 } // namespace viewer
