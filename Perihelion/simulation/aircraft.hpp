@@ -1,6 +1,6 @@
 #pragma once
 
-#include "state_io.hpp"
+#include "attachments.hpp"
 #include <array>
 #include <chrono>
 
@@ -38,6 +38,8 @@ inline constexpr std::array tails{
 
 struct Aircraft {
     int airframe=0,wing=0,engine=0,gear=0,tank=0,tail=0;
+    std::vector<Attachment> parts;
+    double wingStation=.485,jetStation=.323,tailStation=.143,gearStation=.402,tankStation=.485;
     bool operator==(const Aircraft&) const = default;
     bool valid() const;
     double dryMass() const;

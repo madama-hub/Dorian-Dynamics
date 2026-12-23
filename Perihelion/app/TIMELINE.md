@@ -1,6 +1,12 @@
-# Rewinding a simulation · Perihelion 0.3 through 0.27
+# Rewinding a simulation · Perihelion 0.3 through 0.28
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+## Mounted parts and tracking in 0.28
+
+Rocket design version 3 and aircraft design payload version 2 store the geometry of each group once, including its number of copies. Mission version 10 carries the layout through staging and recovery. Readers support the previous rocket and aircraft formats and mission versions 8 and 9. A preview follows the cursor until you place it. Only placed parts are saved. Placement undo history stays local to the edit session.
+
+The existing solar record stores the camera offset. A centered body can be followed again on load from this offset. The short camera animation itself is transient.
 
 ## Aircraft and map state in 0.27
 

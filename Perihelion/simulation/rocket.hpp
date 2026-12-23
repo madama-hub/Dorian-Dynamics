@@ -1,5 +1,6 @@
 #pragma once
 
+#include "attachments.hpp"
 #include <array>
 #include <vector>
 
@@ -46,12 +47,18 @@ struct Rocket {
     double payload=2000;
     bool automatic=true;
     int module=0;
+    std::vector<Attachment> parts;
     bool valid() const;
     double mass(int active=0) const;
     double fuel(int active=0) const;
     double twr(int active=0) const;
     double deltaV(int active=0) const;
     double stageDeltaV(int index) const;
+    double stageDryMass(int index) const;
+    double stageCapacity(int index) const;
+    double stageThrust(int index) const;
+    double stageExhaustSpeed(int index) const;
+    double dragArea(int active=0) const;
     double height(int active=0) const;
     bool operator==(const Rocket&) const = default;
 };

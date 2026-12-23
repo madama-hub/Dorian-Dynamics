@@ -17,22 +17,47 @@ bool gentleTouchdown(const PlaneFlight& f) {
     return f.onRunway() && std::abs(f.vy)<=landingGears[f.design.gear].maxSink &&
            std::abs(f.vz)<=5 && std::abs(f.pitch)<=15 && std::abs(f.bank)<=10 && f.speed()<=95;
 }
+
+// Point-mass model. Paired and single panels contribute the same amount
+// per copy. Resolve the incident flow and the resulting force into the
+// lift plane, so a vertical panel adds profile drag but no vertical lift.
+struct AirLoad {
+    double dry=0,fuel=0,area=0,thrust=0,dragArea=0;
+};
+AirLoad mounted(const Aircraft& plane) {
+    AirLoad a;
+    for (const auto& p:plane.parts) {
+        a.dry+=p.copies*(partMass(p.kind)-partFuel(p.kind));
+        a.fuel+=p.copies*partFuel(p.kind);
+        a.thrust+=p.copies*partThrust(p.kind);
+        if (p.kind==PartKind::wing) {
+            const double c=std::cos(p.angle),surface=6.*p.copies;
+            a.area+=surface*c*c;
+            // The projected area already receives profile drag in step().
+            a.dragArea+=.018*surface*(1-c*c)+.03*p.copies;
+        } else a.dragArea+=(p.kind==PartKind::jet?.095:.055)*p.copies;
+    }
+    return a;
+}
 }
 
 bool Aircraft::valid() const {
+    for (double station:{wingStation,jetStation,tailStation,gearStation,tankStation})
+        if (!(station>=0 && station<=1)) return false;
     return airframe>=0 && airframe<int(airframes.size()) && wing>=0 && wing<int(wings.size()) &&
            engine>=0 && engine<int(jets.size()) && gear>=0 && gear<int(landingGears.size()) &&
-           tank>=0 && tank<int(airTanks.size()) && tail>=0 && tail<int(tails.size());
+           tank>=0 && tank<int(airTanks.size()) && tail>=0 && tail<int(tails.size()) &&
+           validAttachments(parts,0);
 }
 
 double Aircraft::dryMass() const {
     if (!valid()) return 0;
     return airframes[airframe].mass+wings[wing].mass+jets[engine].mass+
-           landingGears[gear].mass+airTanks[tank].mass+tails[tail].mass;
+           landingGears[gear].mass+airTanks[tank].mass+tails[tail].mass+mounted(*this).dry;
 }
-double Aircraft::capacity() const { return valid()?airTanks[tank].capacity:0.; }
-double Aircraft::area() const { return valid()?wings[wing].area:0.; }
-double Aircraft::thrust() const { return valid()?jets[engine].thrust:0.; }
+double Aircraft::capacity() const { return valid()?airTanks[tank].capacity+mounted(*this).fuel:0.; }
+double Aircraft::area() const { return valid()?wings[wing].area+mounted(*this).area:0.; }
+double Aircraft::thrust() const { return valid()?jets[engine].thrust+mounted(*this).thrust:0.; }
 double Aircraft::stallSpeed() const {
     if (!valid()) return 0;
     return std::sqrt(2*mass()*gravity/(atmosphere::seaLevel*area()*wings[wing].maxLift));
@@ -77,7 +102,7 @@ void PlaneFlight::guide() {
     // Invert the small-angle lift curve to trim close to weight support.
     // Flight-path angle plus trim incidence gives the desired pitch.
     const auto& wing=wings[design.wing];
-    const double qS=atmosphere::pressure(y,v)*wing.area;
+    const double qS=atmosphere::pressure(y,v)*design.area();
     const double cl=std::min(.89*wing.maxLift,mass()*gravity/std::max(qS,1.));
     const double trim=(cl-zeroLiftBias)/wing.slope/rad;
     const double climb=std::clamp(.10*(250-y),-6.,8.);
@@ -94,11 +119,18 @@ void PlaneFlight::step() {
     const auto& gear=landingGears[design.gear];
     const auto& engine=jets[design.engine];
     const auto& tail=tails[design.tail];
-    pitch=moveToward(pitch,pitchTarget,tail.pitchRate*dt);
+    const auto extra=mounted(design);
+    // Approximate pitch authority by the tail arm relative to the wing.
+    // No rigid-body yaw or ground-wheel moments in this model.
+    const auto arm=std::clamp((design.wingStation-design.tailStation)/(.485-.143),.25,2.);
+    pitch=moveToward(pitch,pitchTarget,tail.pitchRate*arm*dt);
     bank=moveToward(bank,phase==Phase::flying?bankTarget:0.,35.*dt);
-    const double spent=std::min(fuel,throttle*engine.thrust*engine.fuelRate*dt);
+    const double rated=engine.thrust+extra.thrust;
+    const double rate=extra.thrust>0?
+        (engine.thrust*engine.fuelRate+extra.thrust*2.8e-5)/rated:engine.fuelRate;
+    const double spent=std::min(fuel,throttle*rated*rate*dt);
     const double m=mass()-.5*spent;
-    thrust=spent/(dt*engine.fuelRate);
+    thrust=spent/(dt*rate);
     fuel-=spent;
 
     // In a coordinated turn the horizontal track defines the forward axis.
@@ -113,8 +145,9 @@ void PlaneFlight::step() {
     const double induced=wing.area/(std::numbers::pi*.8*wing.span*wing.span);
     const double cd=.018+induced*cl*cl+.16*std::min(excess,5.);
     const double q=atmosphere::pressure(y,v);
-    lift=q*wing.area*cl;
-    drag=q*(airframes[design.airframe].dragArea+gear.dragArea+tail.dragArea+wing.area*cd);
+    const double area=wing.area+extra.area;
+    lift=q*area*cl;
+    drag=q*(airframes[design.airframe].dragArea+gear.dragArea+tail.dragArea+extra.dragArea+area*cd);
     const double verticalLift=lift*std::cos(bank*rad);
     const double side=lift*std::sin(bank*rad);
     const double vertical=thrust*std::sin(pitch*rad)+verticalLift*std::cos(gamma)-drag*std::sin(gamma);
@@ -168,7 +201,7 @@ void PlaneFlight::advance(std::chrono::nanoseconds elapsed) {
 
 namespace aircraftState {
 namespace {
-constexpr std::uint64_t designVersion=1,flightVersion=1;
+constexpr std::uint64_t designVersion=2,flightVersion=1;
 void require(bool ok) {
     if (!ok) throw std::invalid_argument("Invalid aircraft or flight record.");
 }
@@ -183,11 +216,19 @@ void write(StateWriter& w,const Aircraft& a) {
     require(a.valid());
     w.word(designVersion);
     for (int i:{a.airframe,a.wing,a.engine,a.gear,a.tank,a.tail}) w.word(i);
+    for (double station:{a.wingStation,a.jetStation,a.tailStation,a.gearStation,a.tankStation})
+        w.number(station);
+    writeAttachments(w,a.parts);
 }
 Aircraft readAircraft(StateReader& r) {
-    require(r.word()==designVersion);
+    const int version=r.integer(1,designVersion);
     Aircraft a;
     for (auto part:{&a.airframe,&a.wing,&a.engine,&a.gear,&a.tank,&a.tail}) *part=r.integer(0,2);
+    if (version>=2) {
+        for (auto station:{&a.wingStation,&a.jetStation,&a.tailStation,&a.gearStation,&a.tankStation})
+            *station=bounded(r,0,1);
+        a.parts=readAttachments(r,0);
+    }
     require(a.valid());
     return a;
 }

@@ -204,8 +204,12 @@ void draw(const Atlas& a, NSSize size, Action hovered) {
     if (w>=955 && a.ascent) {
         auto& f=*a.ascent;
         auto& s=f.design.stages[f.stage()-1];
-        const double fraction=f.stageFuel()/s.capacity();
-        text([NSString stringWithFormat:@"%d × %s   ·   %.0f%%",s.engines,solar::engines[s.engine].name,100*fraction],
+        const auto stage=f.stage()-1;
+        const double fraction=f.stageFuel()/f.design.stageCapacity(stage);
+        const bool extra=f.design.stageThrust(stage)>s.thrust();
+        NSString* label=extra?[NSString stringWithFormat:@"Stage %d fuel   ·   %.0f%%",stage+1,100*fraction]:
+            [NSString stringWithFormat:@"%d × %s   ·   %.0f%%",s.engines,solar::engines[s.engine].name,100*fraction];
+        text(label,
              w-235,71,12,white,1,true);
         box(NSMakeRect(w-399,46,164,6),3,dim,.32);
         if (fraction>0) box(NSMakeRect(w-399,46,164*fraction,6),3,fraction>.1?mint:gold,1.);

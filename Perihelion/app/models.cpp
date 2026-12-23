@@ -1,4 +1,5 @@
 #include "models.hpp"
+#include "attached.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -208,6 +209,7 @@ void rocket(Mesh& m,const solar::Rocket& design,int active,int selected) {
     for (int i=active;i<int(design.stages.size());++i) {
         const auto& stage=design.stages[i];
         stageMesh(m,stage,y,i>active,i==selected,i+1);
+        attached::stage(m,design,i,y);
         y+=stage.height();
     }
     if (design.module==0) capsule(m,{0,y,0});

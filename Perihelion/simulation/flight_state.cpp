@@ -185,7 +185,17 @@ Ascent readAscent(StateReader& r,const Rocket& design) {
     // and make an otherwise identical continuation diverge.
     require(std::abs(std::hypot(q.w,norm(q.v))-1)<1e-10);
     a.attitude.omega=r.vector(); a.attitude.torque=r.vector();
-    require(norm(a.attitude.omega)<100 && norm(a.attitude.torque)<1e9);
+    // At separation the last recorded control torque can belong to the
+    // preceding stack. Include all previously active booster groups.
+    double axial=0,lateral=0;
+    for (int i=0;i<a.stage();++i) {
+        const double rated=design.stageThrust(i);
+        axial=std::max(axial,.02*rated*2.2);
+        lateral=std::max(lateral,.025*rated*design.height(i));
+    }
+    const auto torque=a.attitude.torque;
+    require(norm(a.attitude.omega)<100 && std::abs(torque.x)<=axial+1e-6 &&
+            std::abs(torque.y)<=lateral+1e-6 && std::abs(torque.z)<=lateral+1e-6);
     a.autopilot=r.flag(); a.throttle=bounded(r,0,1);
     a.tilt=bounded(r,-180,180); a.yaw=bounded(r,-90,90); a.roll=bounded(r,-180,180);
     a.pitchTarget=bounded(r,-180,180); a.yawTarget=bounded(r,-90,90);

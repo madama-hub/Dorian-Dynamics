@@ -53,16 +53,17 @@ void writeRocket(StateWriter& w,const Rocket& r) {
         w.word(s.tanks);
         for (double n:{tank.capacity,tank.dryMass,tank.height}) w.number(n);
     }
+    solar::writeAttachments(w,r.parts);
 }
-Rocket readRocket(StateReader& r,bool legacy) {
+Rocket readRocket(StateReader& r,int version) {
     Rocket result;
     result.payload=r.number();
     result.automatic=r.flag();
     // Both rocket 1 and mission 8 included the original 5 m capsule in
     // the stage budget. Crew adds zero mass and retains that exact height.
-    result.module=part(solar::modules,legacy?std::string_view("Crew"):r.block(64));
+    result.module=part(solar::modules,version==1?std::string_view("Crew"):r.block(64));
     const auto& module=solar::modules[result.module];
-    if (legacy) check(module.addedMass==0 && module.height==5);
+    if (version==1) check(module.addedMass==0 && module.height==5);
     else check(r.number()==module.addedMass && r.number()==module.height);
     result.stages.resize(r.integer(1,4));
     for (auto& s:result.stages) {
@@ -75,6 +76,7 @@ Rocket readRocket(StateReader& r,bool legacy) {
         const auto& tank=solar::tanks[s.tank];
         check(r.number()==tank.capacity && r.number()==tank.dryMass && r.number()==tank.height);
     }
+    if (version>=3) result.parts=solar::readAttachments(r,int(result.stages.size()));
     check(result.valid());
     return result;
 }
@@ -87,10 +89,10 @@ void writeVehicle(StateWriter& w,const std::optional<Rocket>& vehicle,int stage)
         w.word(stage);
     }
 }
-void readVehicle(StateReader& r,std::optional<Rocket>& vehicle,int& stage,const solar::Timeline& time,bool legacy) {
+void readVehicle(StateReader& r,std::optional<Rocket>& vehicle,int& stage,const solar::Timeline& time,int version) {
     if (!r.flag()) return; // Pre-0.26 orbital saves may lack an assembly.
     check(time.run().flight() && time.run().flight()->launched);
-    vehicle=readRocket(r,legacy);
+    vehicle=readRocket(r,version);
     stage=r.integer(0,int(vehicle->stages.size())-1);
 }
 
@@ -104,11 +106,11 @@ void saveOrbit(StateWriter& w,const Atlas::OrbitalView& view) {
     w.number(view.startTime);
     w.word(view.fraction);
 }
-void loadOrbit(StateReader& r,Atlas& a,bool legacy) {
+void loadOrbit(StateReader& r,Atlas& a,int rocketVersion) {
     auto state=SolarSnapshot::decode(r.block(Snapshot::maxBytes));
     check(state.time.run().inFlight());
     auto& view=a.orbital.emplace(std::move(state.time));
-    readVehicle(r,view.vehicle,view.active,view.time,legacy);
+    readVehicle(r,view.vehicle,view.active,view.time,rocketVersion);
     view.provisional=r.flag();
     view.rateIndex=r.integer(0,int(view.rates.size()-1));
     view.startTime=r.number();
@@ -136,9 +138,9 @@ std::string encodeRocket(const Rocket& rocket) {
     return finish(w,maxRocketBytes);
 }
 Rocket decodeRocket(std::string_view bytes) {
-    const bool legacy=bytes.starts_with(legacyRocketHeader);
-    auto r=unpack(bytes,legacy?legacyRocketHeader:rocketHeader,maxRocketBytes);
-    auto rocket=readRocket(r,legacy);
+    const int version=bytes.starts_with(legacyRocketHeader)?1:bytes.starts_with(v2RocketHeader)?2:3;
+    auto r=unpack(bytes,version==1?legacyRocketHeader:version==2?v2RocketHeader:rocketHeader,maxRocketBytes);
+    auto rocket=readRocket(r,version);
     r.finish();
     return rocket;
 }
@@ -196,18 +198,20 @@ std::string encode(const Atlas& a) {
 }
 
 Atlas decode(std::string_view bytes) {
-    const bool legacy=bytes.starts_with(legacyHeader);
-    auto r=unpack(bytes,legacy?legacyHeader:header,maxBytes);
+    // Missions 8, 9 and 10 stored rocket formats 1, 2 and 3 respectively,
+    // including the assemblies in both potential orbital histories.
+    const int rocketVersion=bytes.starts_with(legacyHeader)?1:bytes.starts_with(v9Header)?2:3;
+    auto r=unpack(bytes,rocketVersion==1?legacyHeader:rocketVersion==2?v9Header:header,maxBytes);
     check(r.word()==solar::Ascent::hz && r.word()==solar::Ground::hz);
-    if (!legacy) check(r.word()==solar::PlaneFlight::hz);
+    if (rocketVersion>=2) check(r.word()==solar::PlaneFlight::hz);
     Atlas a{SolarSnapshot::decode(r.block(Snapshot::maxBytes))};
-    a.design=readRocket(r,legacy);
+    a.design=readRocket(r,rocketVersion);
     a.launchInclination=r.integer(0,180);
     a.chase={r.number(),r.number(),r.number(),r.number()};
     check(std::abs(a.chase.yaw)<=std::numbers::pi && a.chase.elevation>=-1.46 &&
           a.chase.elevation<=1.52 && a.chase.zoom>=.17 && a.chase.zoom<=50000 &&
           std::abs(a.chase.lift)<=1);
-    readVehicle(r,a.mapVehicle,a.mapStage,a.time,legacy);
+    readVehicle(r,a.mapVehicle,a.mapStage,a.time,rocketVersion);
     if (r.flag()) a.ground=solar::flightState::readGround(r);
     if (r.flag()) {
         a.ascent=solar::flightState::readAscent(r,a.design);
@@ -216,7 +220,7 @@ Atlas decode(std::string_view bytes) {
     }
     if (r.flag()) {
         check(!a.ascent);
-        loadOrbit(r,a,legacy);
+        loadOrbit(r,a,rocketVersion);
     }
     if (r.flag()) {
         const auto& clock=a.orbital?a.orbital->time:a.time;
@@ -225,7 +229,7 @@ Atlas decode(std::string_view bytes) {
         a.entry->terrain=terrain;
         if (a.entry->phase==solar::EntryFlight::Phase::ready) check(a.entry->state==clock.displayCraft());
     }
-    if (!legacy) {
+    if (rocketVersion>=2) {
         a.planeDesign=solar::aircraftState::readAircraft(r);
         if (r.flag()) {
             check(!a.ground && !a.mission());

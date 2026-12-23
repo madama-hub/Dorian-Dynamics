@@ -33,7 +33,11 @@ enum class Action {
     aircraftPart1, aircraftPart2, aircraftPart3, aircraftPart4, aircraftPart5, aircraftPart6,
     aircraftPart7, aircraftPart8, aircraftPart9, aircraftPart10, aircraftPart11, aircraftPart12,
     aircraftPart13, aircraftPart14, aircraftPart15, aircraftPart16, aircraftPart17, aircraftPart18,
-    crewModule, surveyModule, cargoModule
+    crewModule, surveyModule, cargoModule,
+    placeParts, partA, partB, partC, partSelect, partUndo, partRedo, partDelete, partDuplicate, partSnap,
+    partSym1,partSym2,partSym3,partSym4,partSym6,partSym8,partSymCycle,
+    partPrev,partNext,partForward,partBack,partLeft,partRight,partIn,partOut,partReset,partBalance,
+    partHandle, partCanvas, partCancel, partSideView, partTopView
 };
 
 constexpr Action follow(int number) {
@@ -46,6 +50,15 @@ constexpr bool isSlider(Action action) {
 NSString* bodyTitle(int index);
 
 struct Atlas : SolarSnapshot {
+    // Transient tracking animation. The ordinary snapshot camera still stores
+    // the final pose relative to its Sun or Earth–Moon reference point.
+    struct Tracking {
+        int target=-1,from=-1;
+        Vec3 anchor{},pan{};
+        Camera start{},finish{};
+        double elapsed=0,duration=0,blend=0,peak=0;
+        bool labels=true;
+    } tracking;
     struct ChaseCamera {
         double yaw=.55, elevation=.123, zoom=1, lift=0;
         void rotate(double dx,double dy) {
@@ -56,6 +69,20 @@ struct Atlas : SolarSnapshot {
     } chase;
     std::optional<ChaseCamera> parkedChase;
     std::optional<solar::Rocket> blueprint;
+    struct LayoutEdit {
+        struct Revision {
+            std::vector<solar::Attachment> parts;
+            std::array<double,5> stations{};
+            int selected=-1,stock=0;
+        };
+        std::vector<Revision> undo,redo;
+        std::optional<Revision> beforeDrag;
+        std::optional<solar::Attachment> ghost;
+        int selected=-1,stock=0,tool=-1,copies=2,copy=0,side=1;
+        bool snap=false,balance=true,moving=false,fromTray=false;
+        NSPoint start{},grab{};
+    };
+    std::optional<LayoutEdit> layout;
     solar::Rocket design;
     solar::Aircraft planeDesign;
     std::optional<solar::Aircraft> airframe;

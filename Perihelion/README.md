@@ -1,13 +1,15 @@
 # Perihelion
 
-**0.27 · Sage Flats Space Center on macOS**
+**0.28 · Part placement and continuous tracking on macOS**
 
 Double-click **Perihelion.app** or run `open -n Perihelion/Perihelion.app` from the repository root. Perihelion runs offline. Click a building or choose a destination.
 
 - **W** opens the rocket hangar. Pick a Crew, Survey or Cargo module and build the stages below it.
 - **A** opens the aircraft hangar. Select a fuselage, wing, jet, landing gear, tank and tail. Press **Return** twice to roll out and take off. Press **⌘S** inside the hangar to save a `.periplane`.
-- **M** opens the tracking station. The planetary epoch is noon TDB on 1 January 2000. **Esc** returns to the center.
+- **M** opens the tracking station. Double-click a planet to follow it. The planetary epoch is noon TDB on 1 January 2000. **Esc** returns to the center.
 - During a flight **M** switches between the 3D vehicle and its live Earth map. The gold curve predicts unpowered motion under Earth's gravity alone. Flight continues until you pause.
+
+**P** inside either hangar opens **Place parts**. Drag hardware into the scene, change symmetry with **X**, and press **Return** to return to the main hangar. [Build a four-booster launcher or a mirrored aircraft](experiments/01-solar-system/WORKSHOP.md).
 
 [Try a wing comparison and learn how to read an orbit](experiments/01-solar-system/SPACE-CENTER.md) · [All controls](app/README.md)
 
@@ -40,7 +42,7 @@ The automatic recovery slot is for a normal quit or window close during an activ
 
 1. From the tracking station press **C** or click **Spacecraft**. Time holds while you adjust altitude and inclination. Compare **1** (Low), **2** (Polar) and **3** (High). **Escape** cancels.
 2. Press **Return** to start at the selected date. The default 400 km, 51.6° orbit takes about 33 seconds to watch at 168.75×. Drag to rotate and scroll to zoom. **T** hides the orbit guide.
-3. Click **Moon** to see Earth and the Moon, then press **C** to return to the probe. In the spacecraft map, **Return** goes to insertion and pauses. **N** lets you replace the orbit. Save first to preserve the old flight and any later history.
+3. Click **Earth–Moon** to see Earth and the Moon, then press **C** to return to the probe. In the spacecraft map, **Return** goes to insertion and pauses. **N** lets you replace the orbit. Save first to preserve the old flight and any later history.
 
 One unpowered probe feels gravity from all ten sources. [Work through the initial velocity and check one day of flight](experiments/01-solar-system/SPACECRAFT.md).
 
@@ -48,7 +50,7 @@ One unpowered probe feels gravity from all ten sources. [Work through the initia
 
 - **⌘S** saves a `.perihelion` file. Reopen with **⌘O** or double-click the saved file. It opens paused. **J** rewinds, **Latest** goes to the furthest recorded time, and **Space** resumes. [How replay works](app/TIMELINE.md#solar-system-snapshots-in-09)
 - **L** turns the lunar camera toward the Sun. **K** lines up the Moon behind Earth. Earth becomes translucent during overlap, and the Moon stays labeled and selectable. Press **R** to return to the tilted view.
-- Click **Moon** to frame the pair and select the Moon. **E** shows its position and velocity relative to Earth. **G** restores the overview. **4** selects Earth.
+- Double-click Earth to follow the planet and see the lunar orbit. Double-click the Moon to follow it. Scroll through all scales. **E** shows its position and velocity relative to Earth. **G** restores the overview. **4** selects Earth.
 - Press **I** to see the inner planets and **0** for the full system. **1–9** select the Sun and planets. Drag to rotate, Shift-drag to pan and scroll to zoom. **R** resets the camera and **T** toggles the guides.
 - **F / S** speed up or slow down. **J** rewinds. **Space** pauses or resumes. Drag the timeline to inspect history. In Moon, Inner and Full views, **Return** clears history, including any flight, and restarts in the current view.
 - Read [the Earth–Moon walkthrough](experiments/01-solar-system/LUNAR.md) for the physics, enlarged markers and year-long measurements. The [nine-body baseline](experiments/01-solar-system/SOLAR.md) is available for comparison with `--baseline`.
@@ -74,7 +76,7 @@ open Perihelion/Perihelion.app
 
 CMake builds a local app bundle and gives it an ad hoc signature. The install step copies it from `build/` to this folder. It stays local to the project. This version uses Apple's AppKit and Core Graphics for the Mac interface and C++ for the solver, camera and sphere shading.
 
-For the hangar, aircraft and live map checks run `ctest --test-dir Perihelion/build -R "^(aircraft_dynamics|space_center)$" -V`. For the 0.26 restart checks run `ctest --test-dir Perihelion/build -R "^resume_" --output-on-failure`. The 0.10 build passed its 35 tests. The 0.25 pass focused on `Perihelion/build/spacecraft_tests launch` and `ctest --test-dir Perihelion/build -R '^(continuous_flight|flight_controls)$' -V`. Run `ctest --test-dir Perihelion/build -R spacecraft -V` to repeat the flight checks and create `Perihelion/build/First-orbit.perihelion`. Run `cmake --build Perihelion/build --target solar_report` for the solar comparisons. Run `Perihelion/build/epoch01` to inspect the SI catalogue and `ctest --test-dir Perihelion/build -R 'lunar_|solar_' -V` to repeat the import and map checks. Run `Perihelion/build/nbody_tests` for the triangle and four-body checks, then `Perihelion/build/scene_tests many` for the insertion and replay tests. Run `Perihelion/build/ellipse_tests` for the numerical comparisons and `Perihelion/build/scene_tests elements` for snapshot compatibility and replay. The rendering tests write sample views including `sunward.png`, `behind-earth.png`, `lunar.png`, `insertion.png` and `gravity.png` into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
+For the hangar, aircraft and live map checks run `ctest --test-dir Perihelion/build -R "^(aircraft_dynamics|space_center|continuous_tracking)$" -V`. For the 0.26 restart checks run `ctest --test-dir Perihelion/build -R "^resume_" --output-on-failure`. The 0.10 build passed its 35 tests. The 0.25 pass focused on `Perihelion/build/spacecraft_tests launch` and `ctest --test-dir Perihelion/build -R '^(continuous_flight|flight_controls)$' -V`. Run `ctest --test-dir Perihelion/build -R spacecraft -V` to repeat the flight checks and create `Perihelion/build/First-orbit.perihelion`. Run `cmake --build Perihelion/build --target solar_report` for the solar comparisons. Run `Perihelion/build/epoch01` to inspect the SI catalogue and `ctest --test-dir Perihelion/build -R 'lunar_|solar_' -V` to repeat the import and map checks. Run `Perihelion/build/nbody_tests` for the triangle and four-body checks, then `Perihelion/build/scene_tests many` for the insertion and replay tests. Run `Perihelion/build/ellipse_tests` for the numerical comparisons and `Perihelion/build/scene_tests elements` for snapshot compatibility and replay. The rendering tests write sample views including `sunward.png`, `behind-earth.png`, `lunar.png`, `insertion.png` and `gravity.png` into `Perihelion/build/`. To regenerate the three reference runs, error tables and plots, run the following command after the build. It replaces the generated files in `experiments/01-solar-system/outputs/`.
 
 ```sh
 cmake --build Perihelion/build --target demo01

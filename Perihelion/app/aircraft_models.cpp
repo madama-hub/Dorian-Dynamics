@@ -1,5 +1,8 @@
 #include "aviation.hpp"
+#include "attached.hpp"
+#include <algorithm>
 #include <numbers>
+#include <span>
 
 namespace viewer::aviation {
 namespace {
@@ -10,7 +13,16 @@ constexpr Color pearl=0xf5f8f6, alloy=0xb3cad7, slate=0x45607a, navy=0x163454, r
 // Loft elliptical sections along +X. The canopy and external tanks use the
 // same construction as the skin, but independent profiles and materials.
 struct Ring { double x,y,ry,rz; };
-void shell(Mesh& m,double z,std::initializer_list<Ring> profile,Color paint,bool stripe=false) {
+std::array<Ring,9> fuselage(double L,double y) {
+    const double r=L*.054;
+    return {{
+        {-.50*L,y+.31,.01,.01},{-.44*L,y+.24,.29*r,.23*r},
+        {-.25*L,y+.11,.72*r,.69*r},{-.07*L,y,r,r},
+        {.19*L,y,r,r},{.29*L,y,.88*r,.90*r},
+        {.39*L,y-.035,.65*r,.61*r},{.47*L,y-.12,.23*r,.22*r},{.5*L,y-.14,.005,.005}
+    }};
+}
+void shell(Mesh& m,double z,std::span<const Ring> profile,Color paint,bool stripe=false) {
     auto point=[&](Ring r,int i) {
         const double a=i*std::numbers::pi/10.;
         return V{r.x,r.y+r.ry*std::cos(a),z+r.rz*std::sin(a)};
@@ -23,6 +35,35 @@ void shell(Mesh& m,double z,std::initializer_list<Ring> profile,Color paint,bool
         }
     }
 }
+void shell(Mesh& m,double z,std::initializer_list<Ring> profile,Color paint) {
+    shell(m,z,std::span<const Ring>(profile.begin(),profile.size()),paint);
+}
+
+// Each stock part translates independently. Sweep is relative to the wing
+// root, so a grab on a tip stays at the same chord as the station changes.
+struct Layout {
+    const solar::Aircraft& d;
+    double L=solar::airframes[d.airframe].length, y=solar::landingGears[d.gear].height+.1;
+    double span=solar::wings[d.wing].span*.5,sweep=d.wing==2?.45:d.wing==1?.075:.21;
+    double size=d.engine==2?.46:d.engine==1?.32:.38,tire=d.gear==2?.31:d.gear==0?.24:.19;
+    double wingX=(d.wingStation-.5)*L, tailX=(d.tailStation-.5)*L;
+    V handle(int category,double s) const {
+        switch (category) {
+            case 1: return {wingX-.81*span*sweep,y+.123,s*span*.81};
+            case 2: return {(d.jetStation-.5)*L,y+.21,s*(.63*L*.054+size)};
+            case 3: return {(d.gearStation-.5)*L,tire,s*(1.16+.11*d.gear)};
+            case 4: return {(d.tankStation-.5)*L-.57*sweep*span,y-.24,s*span*.57};
+            case 5: return d.tail==1?V{tailX-.075*L,y+1.5,s*1.52}:
+                                      V{tailX-.075*L,y+.39,s*1.98};
+            default: return {0,y,0};
+        }
+    }
+    V spine(double x) const {
+        // Bring a pylon back into the hull when a component moves beyond a
+        // tapered end. Preserve the selected component's exact station.
+        return {std::clamp(x,-.4*L,.4*L),y+std::clamp(-x/L-.14,-.06,.22),0};
+    }
+};
 
 // Tapered wing in an arbitrary plane, with a rounded leading edge and
 // narrow hinge line on the control surface. Chords are measured along X.
@@ -53,14 +94,10 @@ void foil(Mesh& m,V root,V tip,V normal,double chord,double taper,Color accent) 
 
 void airplane(Mesh& m,const solar::Aircraft& d) {
     const auto& wing=solar::wings[d.wing];
-    const double L=solar::airframes[d.airframe].length, y=solar::landingGears[d.gear].height+.1;
+    const Layout layout{d};
+    const double L=layout.L, y=layout.y;
     const double r=L*.054, canopy=L*.047;
-    shell(m,0,{
-        {-.50*L,y+.31,.01,.01},{-.44*L,y+.24,.29*r,.23*r},
-        {-.25*L,y+.11,.72*r,.69*r},{-.07*L,y,r,r},
-        {.19*L,y,r,r},{.29*L,y,.88*r,.90*r},
-        {.39*L,y-.035,.65*r,.61*r},{.47*L,y-.12,.23*r,.22*r},{.5*L,y-.14,.005,.005}
-    },pearl,true);
+    shell(m,0,fuselage(L,y),pearl,true);
     const double deck=y+r*.77;
     shell(m,0,{{.027*L,deck,.01,.04},{.15*L,deck,.90*canopy,.78*canopy},
                {.235*L,deck,canopy,.79*canopy},{.305*L,deck,.56*canopy,.61*canopy},
@@ -75,28 +112,34 @@ void airplane(Mesh& m,const solar::Aircraft& d) {
         m.cylinder(hub-1.09*side,hub+1.09*side,size*.54,size*.54,alloy,12);
         m.cylinder(hub-1.14*side,hub+1.14*side,size*.22,size*.22,navy,8);
     };
-    const double tire=d.gear==2?.31:d.gear==0?.24:.19;
+    const double tire=layout.tire, tail=layout.tailX;
     wheel(.32*L,0,.81*tire,{.29*L,y-.22,0});
+    m.beam(layout.spine(tail),{tail,y+.24,0},.102,slate);
+    m.beam(layout.spine(layout.wingX),{layout.wingX,y-.12,0},.12,slate);
     for (double s:{-1.,1.}) {
-        const double span=wing.span*.5,sweep=d.wing==2?.45:d.wing==1?.075:.21;
-        const V tip{-.015*L-span*sweep,y+.18,s*span};
-        foil(m,{-.015*L,y-.12,0},tip,{0,1,0},wing.area/(.69*wing.span),.38,teal);
+        const double span=layout.span,sweep=layout.sweep;
+        const V tip{layout.wingX-span*sweep,y+.18,s*span};
+        foil(m,{layout.wingX,y-.12,0},tip,{0,1,0},wing.area/(.69*wing.span),.38,teal);
         m.box(tip,{.17,.094,.086},s>0?0x37ebb1:0xff5446);
-        wheel(-.098*L,s*(1.16+.11*d.gear),tire,{-.059*L,y-.115,s*.83});
+        const auto gear=layout.handle(3,s);
+        const V upper{gear.x+.039*L,y-.115,s*.83};
+        wheel(gear.x,gear.z,tire,upper);
+        m.beam(upper,layout.spine(gear.x),.08,slate);
         if (d.tail==1)
-            foil(m,{-.342*L,y+.21,0},{-.462*L,y+1.94,s*2.02},{0,.76,-s*.65},1.63,.37,ember);
+            foil(m,{tail+.015*L,y+.21,0},{tail-.105*L,y+1.94,s*2.02},{0,.76,-s*.65},1.63,.37,ember);
         else {
-            foil(m,{-.357*L,y+.25,0},{-.446*L,y+.42,s*2.35},{0,1,0},1.58,.40,teal);
+            foil(m,{tail,y+.25,0},{tail-.089*L,y+.42,s*2.35},{0,1,0},1.58,.40,teal);
             if (s>0 || d.tail==2) {
                 const double z=d.tail==2?s*1.1:0;
-                foil(m,{-.37*L,y+.27,z},{-.471*L,y+(d.tail==2?1.99:2.48),z*1.25},
+                foil(m,{tail-.013*L,y+.27,z},{tail-.114*L,y+(d.tail==2?1.99:2.48),z*1.25},
                      {0,0,1},1.83,.34,ember);
             }
         }
 
         // Two rear-mounted engine pods. The jet catalogue gives total thrust.
-        const double size=d.engine==2?.46:d.engine==1?.32:.38;
-        const V center{-.177*L,y+.21,s*(.63*r+size)};
+        const double size=layout.size;
+        const V center=layout.handle(2,s);
+        m.beam(layout.spine(center.x),center,.087,slate);
         const auto axis=[&](double x){return center+V{size*x,0,0};};
         m.cylinder(axis(-3),axis(-1.85),.72*size,size,slate,16);
         m.cylinder(axis(-1.85),axis(1.7),size,size,pearl,16);
@@ -104,12 +147,15 @@ void airplane(Mesh& m,const solar::Aircraft& d) {
         m.cylinder(axis(2.1),axis(2.13),.78*size,.78*size,rubber,16);
         m.cylinder(axis(2.13),axis(2.42),.34*size,.02,alloy,12);
         m.cylinder(axis(-3.03),axis(-3),.61*size,.61*size,rubber,16);
-        const double z=s*span*.57,h=y-.24,w=d.tank==2?.233:d.tank==0?.17:.11;
-        m.box({-.015*L-.57*sweep*span,h+.08,z},{.81,.32,.068},slate);
-        const double a=-.015*L-.57*sweep*span;
+        const auto [a,h,z]=layout.handle(4,s);
+        const double w=d.tank==2?.233:d.tank==0?.17:.11;
+        m.box({a,h+.08,z},{.81,.32,.068},slate);
+        if (std::abs(d.tankStation-d.wingStation)*L>.25)
+            m.beam({a,h+.19,z},layout.spine((d.tankStation-.5)*L),.079,slate);
         shell(m,z,{{a-6*w,h,.01,.01},{a-2*w,h,w,w},{a+3*w,h,w,w},{a+5*w,h,.01,.01}},navy);
         shell(m,z,{{a+2*w,h,w+.01,w+.01},{a+2.6*w,h,w+.01,w+.01}},ember);
     }
+    attached::plane(m,d);
 }
 
 void airfield(Mesh& m) {
@@ -164,3 +210,26 @@ void airfield(Mesh& m) {
     }
 }
 } // namespace viewer::aviation
+
+namespace viewer::attached {
+three::V handle(const solar::Aircraft& d,int category,int side) {
+    return aviation::Layout{d}.handle(category,side);
+}
+
+double radius(const solar::Aircraft& d,double station,double angle) {
+    // Intersect the mounting ray with the same interpolated elliptical
+    // cross section used by the skin. At the ends the ray can miss the
+    // swept centerline entirely. A short spar then bridges to the hull.
+    const double L=solar::airframes[d.airframe].length,x=L*(station-.5);
+    const auto body=aviation::fuselage(L,0);
+    for (auto k=body.begin()+1;k<body.end();++k) if (x<=k->x) {
+        const auto& p=k[-1];
+        const double t=std::clamp((x-p.x)/(k->x-p.x),0.,1.);
+        const double ry=std::lerp(p.ry,k->ry,t),rz=std::lerp(p.rz,k->rz,t);
+        const double c=std::lerp(p.y,k->y,t)/ry,s=std::sin(angle)/ry,h=std::cos(angle)/rz;
+        const double den=s*s+h*h;
+        return std::max(.08,(s*c+std::sqrt(std::max(0.,den-h*h*c*c)))/den);
+    }
+    return .08;
+}
+} // namespace viewer::attached

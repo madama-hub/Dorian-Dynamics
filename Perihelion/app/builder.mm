@@ -202,7 +202,6 @@ void catalog(const Atlas& a,const Layout& l,Action hovered) {
 
 void vehicle(const Atlas& a,const Layout& l,Action hovered) {
     const auto& r=*a.blueprint;
-    const auto& s=r.stages[l.selected];
     const auto x=l.right, end=x+l.p;
     box(NSMakeRect(x,l.bottom,l.p,l.height),14,panel,.96,.16);
     text(@"STAGES",x+15,l.top-21,11,dim,0,true,1.1,true);
@@ -267,9 +266,9 @@ void vehicle(const Atlas& a,const Layout& l,Action hovered) {
             text(key,x+22,lineY,12,dim);
             text(value,end-22,lineY,12,white,1,true);
         };
-        detail(0,@"Thrust",number(s.thrust()/1000,@"%.0f kN"));
-        detail(1,@"Dry mass",tonnes(s.dryMass()));
-        if (rows==3) detail(2,@"Propellant",tonnes(s.capacity()));
+        detail(0,@"Thrust",number(r.stageThrust(l.selected)/1000,@"%.0f kN"));
+        detail(1,@"Dry mass",tonnes(r.stageDryMass(l.selected)));
+        if (rows==3) detail(2,@"Propellant",tonnes(r.stageCapacity(l.selected)));
     }
 }
 
@@ -359,20 +358,29 @@ void perform(Atlas& a,Action action) {
         case Action::moreTanks: s.tanks=std::min(maxParts,s.tanks+1); return;
         case Action::lessTanks: s.tanks=std::max(1,s.tanks-1); return;
         case Action::moveStageUp:
-            if (i<n-1) { std::swap(s,r.stages[i+1]); ++i; }
-            return;
         case Action::moveStageDown:
-            if (i>0) { std::swap(s,r.stages[i-1]); --i; }
+        {
+            const int j=i+(action==Action::moveStageUp?1:-1);
+            if (j>=0 && j<n) {
+                for (auto& part:r.parts)
+                    if (part.stage==i || part.stage==j) part.stage=i+j-part.stage;
+                std::swap(s,r.stages[j]);
+                i=j;
+            }
             return;
+        }
         case Action::addStage:
             if (n<maxStages) {
                 r.stages.insert(r.stages.begin()+i+1,solar::Stage{});
+                for (auto& part:r.parts) if (part.stage>i) ++part.stage;
                 ++i;
             }
             return;
         case Action::removeStage:
             if (n>1) {
                 r.stages.erase(r.stages.begin()+i);
+                std::erase_if(r.parts,[i](const auto& p){return p.stage==i;});
+                for (auto& part:r.parts) if (part.stage>i) --part.stage;
                 i=std::min(i,n-2);
             }
             return;

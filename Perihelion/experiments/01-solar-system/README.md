@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.28 · Part placement and continuous tracking
+
+[Try radial symmetry, mirror a wing and follow Earth](WORKSHOP.md). Press **P** inside either hangar. In the tracking station, double-click a moving body or its row to follow it. The Earth–Moon preset now lives in the same scene as the planets. The [measured step comparison](WORKSHOP.md#repeat-the-checks) uses an aircraft with three mirrored attachment groups.
+
 ## Perihelion 0.27 · Space center
 
 [Build a plane or rocket, fly and inspect the trajectory](SPACE-CENTER.md). **W** opens rocket assembly, **A** opens the aircraft hangar and **M** opens tracking. During flight **M** toggles the live trajectory. **K** keeps a newly inserted orbit. The versions below document earlier controls. Use the tracking station for planetary exercises. The synthetic gravity editors are retired from the app.

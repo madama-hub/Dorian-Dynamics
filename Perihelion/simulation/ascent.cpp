@@ -33,8 +33,7 @@ Vec3 direction(const Attitude& attitude) {
 
 // Specific force is what an onboard accelerometer measures. Gravity
 // contributes to the trajectory, but drops out of the measured g load.
-Vec3 specificForce(Vec3 r, Vec3 v, double mass, double thrust, Vec3 nose) {
-    constexpr double cdArea=9.; // drag coefficient times area in m²
+Vec3 specificForce(Vec3 r, Vec3 v, double mass, double thrust, Vec3 nose,double cdArea) {
     return (thrust/mass)*nose+atmosphere::drag(norm(r)-earthRadius,v,mass/cdArea);
 }
 Vec3 gravity(Vec3 position) {
@@ -58,9 +57,8 @@ void Ascent::attach(int index) {
 
 double Ascent::commandedThrust() const {
     if (waiting || (phase!=Phase::booster && phase!=Phase::upper)) return 0;
-    const auto& stage=design.stages[active];
-    return std::min({throttle*stage.thrust(),(active==0?5.5:4.)*g0*mass(),
-                     stageFuel()*stage.exhaustSpeed()/dt});
+    return std::min({throttle*design.stageThrust(active),(active==0?5.5:4.)*g0*mass(),
+                     stageFuel()*design.stageExhaustSpeed(active)/dt});
 }
 
 std::array<Vec3,3> Ascent::localBasis() const {
@@ -109,7 +107,25 @@ void Ascent::abort() {
 Vec3 Ascent::turn(double fuelUsed) {
     constexpr int substeps=8;
     constexpr double h=dt/substeps, radius=2.2;
-    const double length=design.height(active), rated=design.stages[active].thrust();
+    const double length=design.height(active), rated=design.stageThrust(active);
+    // Approximate external hardware as rings at their actual station and
+    // standoff. Retain axial symmetry, ignoring eccentric thrust and products
+    // of inertia. Only the firing stage drains its shared propellant pool.
+    double attached=0,firstMoment=0,secondMoment=0,rollInertia=0;
+    if (!design.parts.empty()) {
+        const double fill=(stageFuel()-.5*fuelUsed)/design.stageCapacity(active);
+        for (const auto& a:design.parts) if (a.stage>=active) {
+            double station=a.station*design.stages[a.stage].height()-.5*length;
+            for (int j=active;j<a.stage;++j) station+=design.stages[j].height();
+            const double standoff=radius+a.offset;
+            const double lost=a.stage==active?(1-fill)*partFuel(a.kind):0.;
+            const double kg=a.copies*(partMass(a.kind)-lost);
+            attached+=kg;
+            firstMoment+=kg*station;
+            secondMoment+=kg*station*station;
+            rollInertia+=kg*standoff*standoff;
+        }
+    }
     // Idealized control jets remain available during coasts. Their torque
     // limits scale with the active stack. No separate jet propellant budget.
     const double axial=.02*rated*radius, lateral=.025*rated*length;
@@ -123,10 +139,12 @@ Vec3 Ascent::turn(double fuelUsed) {
     auto command=target(0);
     Vec3 mid{};
     for (int i=0;i<substeps;++i) {
-        // Uniform cylinder about +x, with the remaining mass at mid-substep.
+        // Uniform core plus ring moments, shifted to the stack's mass center.
         const double kg=mass()-fuelUsed*(i+.5)/substeps;
-        const double transverse=kg*(3*radius*radius+length*length)/12;
-        const Vec3 inertia{.5*kg*radius*radius,transverse,transverse};
+        const double core=kg-attached;
+        const double transverse=core*(3*radius*radius+length*length)/12+
+            secondMoment+.5*rollInertia-firstMoment*firstMoment/kg;
+        const Vec3 inertia{.5*core*radius*radius+rollInertia,transverse,transverse};
         const auto error=attitude.orientation.conjugate()*command;
         const auto next=target((i+1)*h);
         const auto refRate=(1/h)*(command.conjugate()*next).rotation();
@@ -150,7 +168,7 @@ bool Ascent::separate() {
     phase=Phase::upper;
     waiting=false;
     thrust=commandedThrust();
-    load=norm(specificForce(state.position,state.velocity,mass(),thrust,direction(attitude)))/g0;
+    load=norm(specificForce(state.position,state.velocity,mass(),thrust,direction(attitude),design.dragArea(active)))/g0;
     return true;
 }
 
@@ -198,13 +216,14 @@ void Ascent::advance(std::chrono::nanoseconds wallTime) {
 void Ascent::step() {
     auto& [r,v]=state;
     const double m=mass();
-    const double exhaust=design.stages[active].exhaustSpeed();
+    const double exhaust=design.stageExhaustSpeed(active);
+    const double cdArea=design.dragArea(active);
     thrust=commandedThrust();
     const double used=thrust*dt/exhaust;
     // Explicit midpoint for position, velocity and the decreasing burn mass.
-    const auto acceleration=gravity(r)+specificForce(r,v,m,thrust,direction(attitude));
+    const auto acceleration=gravity(r)+specificForce(r,v,m,thrust,direction(attitude),cdArea);
     const auto midR=r+(.5*dt)*v, midV=v+(.5*dt)*acceleration;
-    const auto force=specificForce(midR,midV,m-.5*used,thrust,turn(used));
+    const auto force=specificForce(midR,midV,m-.5*used,thrust,turn(used),cdArea);
     r=r+dt*midV;
     v=v+dt*(gravity(midR)+force);
     fuel=std::max(reserve,fuel-used);
@@ -242,7 +261,7 @@ void Ascent::step() {
         phase=Phase::coast;
     }
     thrust=commandedThrust();
-    load=norm(specificForce(r,v,mass(),thrust,direction(attitude)))/g0;
+    load=norm(specificForce(r,v,mass(),thrust,direction(attitude),design.dragArea(active)))/g0;
     if (steps%hz==0 || done()) path.push_back(r);
 }
 
@@ -253,7 +272,7 @@ void Ascent::circularize() {
     const auto target=(std::sqrt(initial[earthIndex].state.mu/radius)/norm(tangent))*tangent;
     const auto impulse=target-state.velocity;
     const auto dv=norm(impulse);
-    const auto needed=-mass()*std::expm1(-dv/design.stages[active].exhaustSpeed());
+    const auto needed=-mass()*std::expm1(-dv/design.stageExhaustSpeed(active));
     if (altitude()<200000) return fail(Failure::low);
     if (altitude()>500000) return fail(Failure::high);
     if (dv>500) return fail(Failure::impulse);

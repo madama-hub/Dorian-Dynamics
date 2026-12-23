@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Perihelion VERSION 0.27.0 LANGUAGES CXX)
+project(Perihelion VERSION 0.28.0 LANGUAGES CXX)
 include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -122,7 +122,8 @@ if(APPLE)
   set(CMAKE_OBJCXX_STANDARD_REQUIRED YES)
   add_library(mac_map app/display.mm app/atlas.mm app/lunar.mm app/spacecraft.mm app/maneuver.mm
               app/ground.mm app/mission.mm app/spheres.cpp app/snapshot_file.mm app/checkpoint.mm
-              app/builder.mm app/aviation.mm app/aircraft_models.cpp app/spaceport.mm app/flight_map.mm app/mesh.cpp app/models.cpp app/landscape.mm app/raster.cpp app/world.cpp app/gpu.mm
+              app/builder.mm app/aviation.mm app/aircraft_models.cpp app/attached.cpp app/placement.mm app/tracking.mm
+              app/spaceport.mm app/flight_map.mm app/mesh.cpp app/models.cpp app/landscape.mm app/raster.cpp app/world.cpp app/gpu.mm
               app/effects.cpp app/weather.cpp app/lighting.cpp app/orbital_flight.mm)
   target_link_libraries(mac_map PUBLIC solar_snapshot "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework CoreGraphics" "-framework Metal")
   target_compile_options(mac_map PUBLIC -Wall -Wextra "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
@@ -133,6 +134,9 @@ if(APPLE)
     add_executable(center_tests app/tests/center.mm)
     target_link_libraries(center_tests PRIVATE mac_map)
     add_test(NAME space_center COMMAND center_tests)
+    add_executable(tracking_tests app/tests/tracking.mm)
+    target_link_libraries(tracking_tests PRIVATE mac_map)
+    add_test(NAME continuous_tracking COMMAND tracking_tests)
     add_executable(aircraft_tests simulation/tests/aircraft.cpp)
     target_link_libraries(aircraft_tests PRIVATE solar_session)
     add_test(NAME aircraft_dynamics COMMAND aircraft_tests)

@@ -3,9 +3,11 @@
 
 namespace viewer::checkpoint {
 inline constexpr std::string_view legacyHeader="Perihelion 8 | mission | SI | LE64\n";
-inline constexpr std::string_view header="Perihelion 9 | mission | SI | LE64\n";
+inline constexpr std::string_view v9Header="Perihelion 9 | mission | SI | LE64\n";
+inline constexpr std::string_view header="Perihelion 10 | mission | SI | LE64\n";
 inline constexpr std::string_view legacyRocketHeader="Perihelion rocket 1 | SI | LE64\n";
-inline constexpr std::string_view rocketHeader="Perihelion rocket 2 | SI | LE64\n";
+inline constexpr std::string_view v2RocketHeader="Perihelion rocket 2 | SI | LE64\n";
+inline constexpr std::string_view rocketHeader="Perihelion rocket 3 | SI | LE64\n";
 inline constexpr std::string_view planeHeader="Perihelion plane 1 | SI | LE64\n";
 // Two independent histories may coexist during an uncommitted launch.
 // Each still has its own 64 MiB limit, including its legacy checksum.

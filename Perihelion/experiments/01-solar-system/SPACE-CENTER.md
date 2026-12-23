@@ -1,5 +1,7 @@
 # Two hangars and a flight map · 0.27
 
+In 0.28 the [placement editor](WORKSHOP.md) extends these original slots and the tracking station uses a continuous camera.
+
 From the repository root run `open -n Perihelion/Perihelion.app`. Click the building itself or the corresponding card at Sage Flats. For a direct start, append `--args --aircraft`, `--args --builder`, `--args --flight` or `--args --map`.
 
 ## First flight · What does a bigger wing buy you?

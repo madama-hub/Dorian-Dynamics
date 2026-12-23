@@ -2,6 +2,11 @@
 
 **Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
 
+## Part placement and tracking in 0.28
+
+- [attachments.hpp](Perihelion/simulation/attachments.hpp) defines the mount and symmetry group shared by both builders. [placement.mm](Perihelion/app/placement.mm) casts the pointer ray through the hangar camera, handles edits and estimates the mass center. [attached.cpp](Perihelion/app/attached.cpp) turns the same local coordinates into hardware and booster exhaust.
+- [tracking.mm](Perihelion/app/tracking.mm) interpolates camera distance, follows live body positions and projects the markers for drawing and picking. [atlas.mm](Perihelion/app/atlas.mm) supplies the tracking station and timeline. [The walkthrough](Perihelion/experiments/01-solar-system/WORKSHOP.md) explains the model and its limits.
+
 ## The space center in 0.27
 
 - [main.mm](Perihelion/app/main.mm) opens the window and translates keyboard input into actions. [atlas.mm](Perihelion/app/atlas.mm) decides which scene owns each action. [spaceport.mm](Perihelion/app/spaceport.mm) draws the campus, workshop interiors and airfield. The campus shares one camera between drawing and click detection.
@@ -13,7 +18,7 @@ The synthetic examples further down explain the foundational code. They run in s
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.27 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.28 belong to episode 01.
 
 ```text
 Dorian Dynamics/

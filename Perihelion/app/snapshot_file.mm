@@ -72,7 +72,8 @@ void openFile(NSURL* url, Display& display, bool allowStudy) {
     if (!bytes) throw std::runtime_error(error.localizedDescription.UTF8String ?: "Cannot read this file");
     const std::string_view contents{static_cast<const char*>(bytes.bytes),bytes.length};
     // Historical mission fixtures opt in to loading a separate study.
-    const bool rocket=contents.starts_with(checkpoint::rocketHeader) || contents.starts_with(checkpoint::legacyRocketHeader);
+    const bool rocket=contents.starts_with(checkpoint::rocketHeader) || contents.starts_with(checkpoint::legacyRocketHeader)
+                      || contents.starts_with(checkpoint::v2RocketHeader);
     const bool aircraft=contents.starts_with(checkpoint::planeHeader);
     if (rocket || aircraft) {
         if (display.preview || (display.atlas && (display.atlas->draft || display.atlas->plan || display.atlas->exploring)))
@@ -89,6 +90,7 @@ void openFile(NSURL* url, Display& display, bool allowStudy) {
         if (!a.assembling()) a.parkedChase=a.chase;
         a.airframe.reset();
         a.blueprint.reset();
+        a.layout.reset();
         if (aircraft) {
             a.airframe=plane;
             a.chase={-.68,.31,1,0};
@@ -98,7 +100,8 @@ void openFile(NSURL* url, Display& display, bool allowStudy) {
             a.chase={};
         }
         a.cinematic=a.flightMap=false;
-    } else if (contents.starts_with(checkpoint::header) || contents.starts_with(checkpoint::legacyHeader)) {
+    } else if (contents.starts_with(checkpoint::header) || contents.starts_with(checkpoint::legacyHeader)
+               || contents.starts_with(checkpoint::v9Header)) {
         auto loaded=checkpoint::decode(contents);
         display.atlas.emplace(std::move(loaded));
         display.parkedAtlas.reset();

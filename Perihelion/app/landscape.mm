@@ -5,6 +5,7 @@
 #include "lighting.hpp"
 #include "weather.hpp"
 #include "aviation.hpp"
+#include "attached.hpp"
 #include "spaceport.hpp"
 #include "drawing.hpp"
 
@@ -84,7 +85,7 @@ Frame frame(const Atlas& a) {
         f.time=s.seconds();
         f.rocket=&s.design;
         f.active=s.stage()-1;
-        f.power=s.thrust/s.design.stages[f.active].thrust();
+        f.power=s.thrust/s.design.stageThrust(f.active);
         auto rotate=[&](V v) { return solar::launchFrame(v,a.launchInclination); };
         // Transport the local axes with the launch plane. A polar crossing
         // then has no discontinuous east/west swap.
@@ -150,6 +151,7 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     const V target=f.pose.base+(aircraft?1.5:f.size-.51*f.framing)*f.pose.y+V{0,f.size*chase.lift,0};
     double span=std::max(80.,height-(a.blueprint?253:centered?215:322)*scale);
     if (a.airframe) span=std::min(span,width-2*std::clamp(width*.248,198*scale,248*scale)-45*scale);
+    if (a.layout) span=std::min(height-185*scale,a.airframe?width-400*scale:1.55*(width-420*scale));
     const double zoom=a.exploring?std::min(2.,chase.zoom):chase.zoom;
     double distance=zoom*f.framing*focus/(std::max(80.,span)*(a.airframe?.98:aircraft?.73:a.blueprint?.90:.85));
     if (a.assembling()) distance=std::min(distance,a.airframe?88.:std::max(115.,2.55*f.size));
@@ -225,10 +227,15 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
     Mesh exhaust,smoke,flash;
     if (f.rocket) {
         static thread_local Stack cache;
-        ship=&cache.get(*f.rocket,f.active,a.blueprint?a.selectedStage:-1);
+        if (a.blueprint && a.layout && a.layout->ghost) {
+            auto preview=*a.blueprint;
+            preview.parts.push_back(*a.layout->ghost);
+            ship=&cache.get(preview,0,a.layout->ghost->stage);
+        } else ship=&cache.get(*f.rocket,f.active,a.blueprint?a.selectedStage:-1);
         const auto& stage=f.rocket->stages[f.active];
         for (int i=0;i<stage.engines;++i)
             plume(exhaust,bell(stage,i),bellRadius(stage),f.time,f.power,f.place.altitude);
+        if (f.power>0) attached::boosterPlumes(exhaust,*f.rocket,f.active,f.time,f.power,f.place.altitude);
         if (a.ascent && f.active && a.ascent->lastSeparationTime>=0) {
             // The spent stage is a visual cue. Its future orbit is not propagated.
             const double dt=f.time-a.ascent->lastSeparationTime;
@@ -236,6 +243,7 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
                 Mesh debris;
                 const auto& spent=f.rocket->stages[f.active-1];
                 spentStage(debris,spent);
+                attached::stage(debris,*f.rocket,f.active-1);
                 auto falling=pose;
                 falling.base=pose.base-(spent.height()+dt*(2+5*dt))*pose.y;
                 falling.y=std::cos(.07*dt)*pose.y+std::sin(.07*dt)*pose.x;
@@ -312,7 +320,8 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
             static const Mesh runway=[] { Mesh m; spaceport::field(m); return m; }();
             buffer.draw(runway,{},Paint::terrain);
         }
-        const auto& design=a.airframe?*a.airframe:a.plane->design;
+        auto design=a.airframe?*a.airframe:a.plane->design;
+        if (a.airframe && a.layout && a.layout->ghost) design.parts.push_back(*a.layout->ghost);
         static thread_local std::optional<solar::Aircraft> cached;
         static thread_local Mesh airplane;
         if(cached!=design) {
@@ -353,6 +362,15 @@ NSRect exitRect(NSSize size) { return NSMakeRect(size.width-162,size.height-64,1
 } // namespace
 
 bool accelerated() { return usedGPU; }
+
+Lens hangarCamera(const Atlas& a,NSSize s) {
+    const double scale=std::min({1.35,1700./s.width,1200./s.height});
+    auto lens=camera(a,frame(a),int(s.width*scale),int(s.height*scale),scale);
+    lens.cx/=scale;
+    lens.cy/=scale;
+    lens.focal/=scale;
+    return lens;
+}
 
 void draw(const Atlas& a,NSSize size) {
     if (size.width<1 || size.height<1) return;
