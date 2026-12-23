@@ -147,10 +147,50 @@ void campus(Mesh& m) {
 
 // Both rooms scale with the preview. The assembly axes and work platforms
 // differ so an aircraft can be inspected wingtip to wingtip.
+// The alignment marks belong to the floor, so they foreshorten with the
+// camera and give a scale cue when comparing two wings or a nozzle angle.
+static void turntable(Mesh& m,Mesh& lamps,bool plane) {
+    const double r=plane?9.8:12.8;
+    const Color trim=plane?blue:amber;
+    m.cylinder({0,.04,0},{0,.09,0},r+.39,r+.39,dark,96);
+    m.cylinder({0,.09,0},{0,.14,0},r,r,trim,96);
+    m.cylinder({0,.14,0},{0,.17,0},r-.15,r-.15,0x354659,96);
+    auto point=[](double t,double distance,double y) {
+        return V{distance*std::cos(t),y,distance*std::sin(t)};
+    };
+    auto strip=[&](Mesh& mesh,double a,double b,double inner,double outer,double h,Color c) {
+        mesh.quad(point(a,inner,h),point(b,inner,h),point(b,outer,h),point(a,outer,h),c);
+    };
+    for (int i=0;i<120;++i) {
+        const auto angle=tau*i/120;
+        const auto end=tau*(i+1)/120;
+        const bool major=i%10==0;
+        strip(m,angle,end,r-1.09,r-1.04,.179,0x687a8a);
+        strip(m,angle,end,r-.33,r-.19,.18,dark);
+        strip(m,angle,angle+(major?.011:.005),r-(major?.92:.62),r-.39,.18,
+              major?0xffbe6a:0xc2d5da);
+        strip(m,angle,end,r*.53,r*.53+.027,.177,0x53697a);
+        if (major) {
+            strip(lamps,angle-.064,angle+.064,r+.06,r+.17,.128,0xc0e5ef);
+            strip(m,angle,angle+.004,r*.55,r-1.12,.179,0x26374a);
+        }
+    }
+    for (int i=-4;i<=4;++i) {
+        const double x=i*r*.18,z=std::sqrt((r-1.12)*(r-1.12)-x*x);
+        m.box({x,.174,0},{.017,.005,z*2},0x283a4b);
+        m.box({0,.174,x},{z*2,.005,.017},0x283a4b);
+    }
+    for (double s:{-1.,1.}) for (int i=1;i<=5;++i) {
+        const auto x=s*(i*.95+.4);
+        m.box({x,.182,0},{.58,.005,.058},0x8798a1);
+        m.box({0,.182,x},{.058,.005,.58},0x8798a1);
+    }
+}
+
 void hangar(Mesh& m,Mesh& lights,bool aircraft) {
     const Color trim=aircraft?blue:amber;
     const double h=aircraft?66:168,w=aircraft?163:117,step=w/6;
-    m.box({0,-1,0},{2*w,2,2*w},0x566776);
+    m.box({0,-1,0},{2*w,2,2*w},0x495c70);
     for(int i=-12;i<=12;++i) {
         m.box({i*8.,.016,0},{.08,.015,w*2},steel);
         m.box({0,.017,i*8.},{w*2,.015,.08},steel);
@@ -168,6 +208,17 @@ void hangar(Mesh& m,Mesh& lights,bool aircraft) {
             wall(m,x,5,w-2,2,10,2.2,trim);
             if(i==6) continue;
             const double mid=x+step*.5;
+            // Riveted diagonal braces on the inner face of each wall.
+            for (double level:{.18,.49}) {
+                const double dirX=i%2==0?1.:-1.;
+                const auto foot=(mid-.43*dirX*step)*along+V{0,h*level,0}+(w-2.7)*dir;
+                const auto head=(mid+.43*dirX*step)*along+V{0,h*(level+.29),0}+(w-2.7)*dir;
+                m.beam(foot,head,.43,0x25364b,5);
+            }
+            wall(m,mid,h*.088,w-1.93,step-3,h*.15,.7,0x2a394f);
+            for (int j=0;j<4;++j)
+                wall(m,mid,h*(.041+j*.025),w-2.4,step-4,.24,.25,0x5c7080);
+            wall(lights,mid,h*.135,w-2.41,step*.74,.52,.18,0x90d3e6);
             for(int k=0;k<6;k++) {
                 const double y=h*(.12+.14*k);
                 wall(m,mid,y,w-1.4,step-2,.36,1.2,steel);
@@ -192,10 +243,7 @@ void hangar(Mesh& m,Mesh& lights,bool aircraft) {
         m.box({0,.06,z},{w*1.94,.035,.68},trim);
         for(int i=-10;i<=10;i++) m.box({8.*i,.1,z+2},{3.8,.04,.48},ice);
     }
-    m.cylinder({0,.04,0},{0,.09,0},aircraft?42:19,aircraft?42:19,dark,64);
-    const double radius=aircraft?40:18;
-    m.cylinder({0,.09,0},{0,.12,0},radius,radius,trim,64);
-    m.cylinder({0,.12,0},{0,.17,0},radius-.52,radius-.52,0x354659,64);
+    turntable(m,lights,aircraft);
     for(int i=-4;i<=4;++i) {
         const double x=(aircraft?62.:35.)+i*4.2;
         for(double sign:{-1.,1.}) m.box({x,2.1,sign*45},{3.8,4.2,4.2},i%3?steel:trim);
@@ -204,10 +252,53 @@ void hangar(Mesh& m,Mesh& lights,bool aircraft) {
 
 void field(Mesh& m) {
     // Flat and level by construction, like the aircraft contact model.
-    m.box({0,-2,0},{96000,1.96,96000},0x678050);
-    for(int x=-14;x<=14;++x) for(int z=-14;z<=14;++z) {
-        unsigned key=unsigned(x)*6067u+unsigned(z)*3559u;
-        m.box({x*528.,-.52,z*528.},{528,1,528},std::array<Color,4>{0x87955f,0x6a824e,0x8e9856,0x5d8056}[key%4]);
+    auto parcel=[&](double x,double z,double w,double d,Color c,double y) {
+        m.quad({x,y,z},{x,y,z+d},{x+w,y,z+d},{x+w,y,z},c);
+    };
+    parcel(-48000,-48000,96000,96000,0x536c50,-.45);
+    // Seeded irregular parcels and tree lines replace the repeating grid.
+    // This local scenery has no influence on the windless flight model.
+    unsigned seed=30;
+    auto unit=[&](){seed=1664525u*seed+1013904223u; return (seed>>8)/16777216.;};
+    constexpr std::array<Color,9> crops{0x75814b,0x586e43,0x909151,0x6d8046,0x706d45,
+                                       0x857347,0x637953,0x8d8251,0x546a45};
+    for (double z=-8500;z<8500;) {
+        const double d=205+490*unit();
+        for (double x=-8500;x<8500;) {
+            const double w=160+740*unit();
+            const auto color=crops[int(unit()*crops.size())];
+            parcel(x,z,w-8,d-7,color,-.24);
+            if (std::abs(z)<2600 && std::abs(x)<3700) {
+                // Furrows, narrow headlands and occasional access roads.
+                const int n=6+int(9*unit());
+                for (int i=0;i<n;++i)
+                    parcel(x+8+i*(w-22)/n,z+12,.45*(w-22)/n,d-32,color+0x040502,-.17);
+                if (unit()<.46 && (std::abs(z)>300 || x < -1100 || x>2300)) {
+                    for (int i=0;i<14;++i) {
+                        const double dx=x+12+(w-30)*i/14.,r=4+3*unit();
+                        const V p{dx,0,z-3};
+                        const V crown=p+V{0,6+6*unit(),0};
+                        const auto tint=unit()<.5?0x314d37u:0x465b36u;
+                        for (int j=0;j<5;++j) {
+                            auto edge=[&](double a){return p+V{r*std::cos(a),0,r*std::sin(a)};};
+                            m.tri(edge(j*tau/5),crown,edge((j+1)*tau/5),tint);
+                        }
+                    }
+                }
+            }
+            x+=w;
+        }
+        if (unit()<.42) parcel(-8500,z-6,17600,5,0xa09271,-.13);
+        z+=d;
+    }
+    parcel(-330,-211,2660,408,0x657947,-.10);
+    for (int i=0;i<31;++i) parcel(-327+i*86,-206,43,398,0x697d4a,-.08);
+    parcel(-188,97,2400,7,0x877d66,-.04);
+    parcel(-89,-65,2190,16,0x566066,-.03);
+    parcel(-89,-57,2190,.28,0xffbb4e,-.01);
+    for(double x:{-88.,510.,1080.,1570.,2084.}) {
+        parcel(x,-65,16,36,0x566066,-.02);
+        parcel(x+8,-57,.28,28,0xffbb4e,-.007);
     }
     aviation::airfield(m);
 }

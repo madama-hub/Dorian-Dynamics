@@ -3,6 +3,7 @@
 #include "landscape.hpp"
 #include "orbital_flight.hpp"
 #include "world.hpp"
+#include "lab.hpp"
 
 #include <numbers>
 
@@ -54,6 +55,9 @@ std::vector<Button> buttons(const Atlas& a, NSSize size,const Presentation& p) {
     };
     if (a.ascent && !running)
         result.push_back({Action::buildRocket,NSMakeRect(w-423,size.height-65,135,36),@"Build rocket   W"});
+    if (a.ascent && !p.done)
+        result.push_back({Action::toggleGimbal,NSMakeRect(w-213,120,174,29),
+                          a.ascent->gimbalEnabled?@"Gimbal on    G":@"Gimbal locked    G"});
     if (a.ascent && p.ready && size.height>=605) {
         result.push_back({Action::bankLeft,NSMakeRect(43,size.height-474,38,28),@"Q −"});
         result.push_back({Action::bankRight,NSMakeRect(192,size.height-474,38,28),@"+ E"});
@@ -181,7 +185,29 @@ void instruments(const Atlas& a, const Presentation& p, NSSize size) {
             case Down::crashed: info=@"Touchdown above limits   ·   Reset to retry"; break;
         }
     }
+    if (a.ascent && a.ascent->stress.failed())
+        info=[NSString stringWithFormat:@"%@ exceeded its load limit",lab::member(a.ascent->stress)];
     text(info,cx,h-133,w<960?12:14,white,.5);
+    if (a.ascent) {
+        const auto& f=*a.ascent;
+        const double left=w-226;
+        const bool condensed=w>=1030 && h<611 && !p.ready;
+        // On short windows leave room for the manual control legend above.
+        const auto x=condensed?left-213:left;
+        const auto y=condensed?118.:154.;
+        box(NSMakeRect(x,y,200,101),12,panel,.95,.15);
+        const double cx=x+36,cy=y+69;
+        dotAt(cx,cy,22,dim,.48);
+        dotAt(cx,cy,21,sky,1);
+        line(cx-21,cy,cx+21,cy,dim,.45);
+        line(cx,cy-21,cx,cy+21,dim,.45);
+        const auto& d=f.deflection;
+        dotAt(cx+21*d.gimbalY/f.gimbalLimit,cy+21*d.gimbalZ/f.gimbalLimit,3.8,
+              f.gimbalEnabled?mint:gold,1.);
+        text([NSString stringWithFormat:@"Y  %+.2f°",d.gimbalY],x+79,cy+9,12,white,0,true);
+        text([NSString stringWithFormat:@"Z  %+.2f°",d.gimbalZ],x+79,cy-10,12,white,0,true);
+        lab::stressGauge(f.stress,x+14,y+13,172);
+    }
 }
 
 } // namespace
@@ -199,7 +225,7 @@ void draw(const Atlas& a, NSSize size, Action hovered) {
          a.time.run().flight()?@"Replaces existing flight":
          a.time.currentTicks()<a.time.latestTicks()?@"Clears later history":@"Keep the insertion state"):
         p.ready?(a.ascent?@"Guided ascent":@"Guided return"):p.paused?@"Paused":@"In flight";
-    if (a.ascent && !p.ready && !p.done && !a.ascent->design.parts.empty()) {
+    if (a.ascent && !p.ready && !p.done) {
         const auto loads=a.ascent->loads();
         text([NSString stringWithFormat:@"Thrust torque  %.2f kN·m",norm(loads.thrustMoment)*.001],
              333,70,12,cyan,0,true);
@@ -259,6 +285,10 @@ void perform(Atlas& a, Action action) {
         return;
     }
     const auto p=read(a);
+    if (a.ascent && action==Action::toggleGimbal) {
+        a.ascent->setGimbal(!a.ascent->gimbalEnabled);
+        return;
+    }
     if (a.ascent && action==Action::separate) {
         a.ascent->separate();
         return;

@@ -2,6 +2,7 @@
 #include "spacecraft.hpp"
 #include "maneuver.hpp"
 #include "placement.hpp"
+#include "lab.hpp"
 #include "landscape.hpp"
 #include "drawing.hpp"
 #include "spheres.hpp"
@@ -600,9 +601,10 @@ View Display::projection(NSSize size) const {
 
 void Display::draw(NSSize size) const {
     if (atlas) {
-        if (atlas->assembling() && atlas->layout) landscape::draw(*atlas,size);
+        if (atlas->assembling() && (atlas->testingControls || atlas->layout)) landscape::draw(*atlas,size);
         else atlas->draw(size,hovered);
-        if (atlas->assembling()) placement::draw(*atlas,size,hovered);
+        if (atlas->testingControls) lab::draw(*atlas,size,hovered);
+        else if (atlas->assembling()) placement::draw(*atlas,size,hovered);
         if (notice) {
             const double x=size.width*.5,y=atlas->surface()?131:244;
             box(NSMakeRect(x-200,y-15,400,30),10,0x0d1724,.98,.18);
@@ -649,6 +651,7 @@ void Display::draw(NSSize size) const {
 
 Action Display::pick(NSPoint point, NSSize size) const {
     if (atlas && atlas->assembling()) {
+        if (atlas->testingControls) return lab::pick(*atlas,point,size);
         const auto hit=placement::pick(*atlas,point,size);
         if (atlas->layout || hit!=Action::none) return hit;
     }
@@ -747,6 +750,7 @@ void Display::slide(Action slider, double x) {
 
 void Display::perform(Action action) {
     if (atlas) {
+        if (atlas->assembling() && lab::perform(*atlas,action)) return;
         if (atlas->assembling() && placement::perform(*atlas,action)) return;
         if (atlas->editing() && (action==Action::cancel || action==Action::atlas))
             atlas->perform(atlas->surface() ? Action::exitGround : atlas->plan ? Action::cancelBurn : Action::abortCraft);

@@ -1,5 +1,6 @@
 #include "aviation.hpp"
 #include "clearance.hpp"
+#include "lab.hpp"
 #include "display.hpp"
 #include "drawing.hpp"
 
@@ -97,6 +98,7 @@ void editor(const Aircraft& d,UI& ui) {
 
 NSString* phase(const Flight& f) {
     if (f.phase==Flight::Phase::ready) return @"Ready for takeoff";
+    if (f.stress.failed()) return [lab::member(f.stress) stringByAppendingString:@" failure"];
     if (f.strike!=Flight::Strike::none)
         return @[@"",@"Wing strike",@"Jet strike",@"Tank strike",@"Tail strike"][int(f.strike)];
     if (f.done()) return f.success()?@"Landed":f.onRunway()?@"Hard landing":@"Off runway";
@@ -112,7 +114,7 @@ void hud(const Flight& f,UI& ui) {
     if (ui.painting) {
         box(NSMakeRect(14,h-69,w-28,55),12,panel,.95,.18);
         text(phase(f),30,h-41,17,f.stalled||f.phase==Flight::Phase::crashed?danger:mint,0,false,0,true);
-        if (w>=944) text(number(@"T+ %.1f s",f.seconds()),219,h-41,12,dim,0,true);
+        if (w>=944) text(number(@"T+ %.1f s",f.seconds()),242,h-41,12,dim,0,true);
         box(NSMakeRect(14,h-247,159,168),12,panel,.90,.17);
         ui.metric(29,h-108,@"AIRSPEED",number(@"%.1f m/s",f.speed()),cyan);
         ui.metric(29,h-162,@"HEIGHT",number(@"%.1f m",f.y));
@@ -121,6 +123,23 @@ void hud(const Flight& f,UI& ui) {
         ui.metric(w-158,h-108,@"PITCH / BANK",[NSString stringWithFormat:@"%+.1f° %+.1f°",f.pitch,f.bank]);
         ui.metric(w-158,h-162,@"ANGLE OF ATTACK",number(@"%+.1f°",f.alpha),f.stalled?danger:white);
         ui.metric(w-158,h-215,@"FUEL",number(@"%.1f kg",f.fuel));
+        box(NSMakeRect(14,h-338,159,81),12,panel,.90,.17);
+        text(f.stress.failed()?@"OVERLOAD":@"STRUCTURAL LOAD",29,h-275,10,
+             f.stress.failed()?danger:dim,0,true,.55,true);
+        lab::stressGauge(f.stress,29,h-321,129);
+        box(NSMakeRect(w-173,h-362,159,105),12,panel,.90,.17);
+        auto surface=[&](int i,NSString* label,double angle,double maxAngle) {
+            const auto y=h-274-23*i;
+            text(label,w-161,y,11,white);
+            text(number(@"%+.1f°",angle),w-27,y,11,cyan,1,true);
+            const auto mid=w-87;
+            line(mid-15,y,mid+15,y,dim,.4,2);
+            dotAt(mid+15*angle/maxAngle,y,3,amber,1);
+        };
+        surface(0,@"Elevator",f.deflection.elevator,25);
+        surface(1,@"Ailerons",f.deflection.aileron,20);
+        surface(2,@"Rudder",f.deflection.rudder,25);
+        surface(3,@"Flaps",f.deflection.flap,30);
         if (active) {
             box(NSMakeRect(w/2-172,h-139,344,60),9,panel,.9,.13);
             text([NSString stringWithFormat:@"Heading %03.0f°   ·   Runway offset %+.0f m",
@@ -130,16 +149,16 @@ void hud(const Flight& f,UI& ui) {
         }
     }
     if (ui.painting && !f.done()) {
-        box(NSMakeRect(x,14,width,115),13,panel,.95,.16);
+        box(NSMakeRect(x,14,width,153),13,panel,.95,.16);
         text(number(@"Throttle %.0f%%",100*f.throttle),x+12,109,12,mint,0,true);
         text(number(@"Nose %+.0f°",f.pitchTarget),x+12+2*step,109,12,cyan,0,true);
         text(number(@"Bank %+.0f°",f.bankTarget),x+12+4*step,109,12,cyan,0,true);
         text(number(@"%.2g× time",Flight::rates[f.rate]),x+12+6*step,109,12,dim,0,true);
         if (ready) {
-            box(NSMakeRect(w/2-206,140,412,39),10,panel,.93,.14);
+            box(NSMakeRect(w/2-206,177,412,39),10,panel,.93,.14);
             text(f.automatic?@"Guidance climbs to 250 m. Use pitch or bank to take over.":
                   number(@"Manual  ·  Pitch up above %.1f m/s",1.2*f.design.stallSpeed()),
-                  w/2,159,12,white,.5);
+                  w/2,196,12,white,.5);
         }
     }
     ui.button(Action::orbitalMap,w-370,h-58,86,33,@"Map   M");
@@ -154,12 +173,21 @@ void hud(const Flight& f,UI& ui) {
         if (ui.painting) {
             box(NSMakeRect(x,14,width,76),13,panel,.95,.16);
             ui.metric(x+19,52,@"VERTICAL SPEED",number(@"%.1f m/s",f.vy));
-            ui.metric(x+2*step,52,@"GEAR LIMIT",number(@"%.1f m/s",solar::landingGears[f.design.gear].maxSink));
+            if (f.stress.failed()) ui.metric(x+2*step,52,@"OVERLOAD",number(@"%.1f%%",100*f.stress.ratio),danger);
+            else ui.metric(x+2*step,52,@"GEAR LIMIT",number(@"%.1f m/s",solar::landingGears[f.design.gear].maxSink));
             ui.metric(x+3.8*step,52,@"LATERAL SPEED",number(@"%.1f m/s",f.vz));
         }
         ui.button(Action::reset,x+5.7*step,33,2.3*step,38,@"Fly again    R",true);
         return;
     }
+    if (ui.painting) {
+        text(number(@"Rudder bias %+.0f°",f.rudderTarget),x+13,142,12,white,0,true);
+        text(number(@"Flap target %.0f°",f.flapTarget),x+13+4.4*step,142,12,white,0,true);
+    }
+    ui.button(Action::rudderLeft,x+13+1.6*step,128,.78*step-4,28,@"Left   Q");
+    ui.button(Action::rudderCenter,x+13+2.38*step,128,.99*step-4,28,@"Center   V");
+    ui.button(Action::rudderRight,x+13+3.37*step,128,.78*step-4,28,@"Right   E");
+    ui.button(Action::cycleFlaps,x+13+6*step,128,2*step-5,28,@"Cycle flaps   F",false,f.flapTarget!=0);
     auto control=[&](Action action,int i,NSString* title,bool chosen=false) {
         ui.button(action,x+13+i*step,64,step-5,30,title,false,chosen);
     };
@@ -236,6 +264,10 @@ void perform(Atlas& a,Action action) {
         case Action::pitchDown: return f.adjust(0,-1);
         case Action::steerLeft: return f.adjust(0,0,-5);
         case Action::steerRight: return f.adjust(0,0,5);
+        case Action::rudderLeft: return f.rudder(-5);
+        case Action::rudderRight: return f.rudder(5);
+        case Action::rudderCenter: return f.rudder(-f.rudderTarget);
+        case Action::cycleFlaps: return f.setFlaps((f.flapTarget+15)%45);
         case Action::slower: f.rate=std::max(0,f.rate-1); return;
         case Action::faster: f.rate=std::min(int(f.rates.size()-1),f.rate+1); return;
         case Action::play:

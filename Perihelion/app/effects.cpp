@@ -21,10 +21,48 @@ void puff(Mesh& m,V p,double r,Color color) {
 }
 }
 
+Hinge::Hinge(V p,V direction,double degrees):pivot(p),axis(direction) {
+    const double length=norm(direction);
+    if (length>0) axis=(1./length)*direction;
+    const double angle=length>0?degrees*tau/360.:0.;
+    c=std::cos(angle);
+    s=std::sin(angle);
+}
+
+V Hinge::rotate(V v) const {
+    return c*v+s*cross3(axis,v)+((1-c)*dot3(axis,v))*axis;
+}
+
+Hinge gimbal(V origin,solar::Deflection def) {
+    // Physics +Y is the mesh's +X, and physics +Z is mesh -Z. Rotate
+    // +Y in the mesh toward the thrust vector about its perpendicular.
+    return {origin+V{0,1.5,0},{-def.gimbalZ,0,-def.gimbalY},std::hypot(def.gimbalY,def.gimbalZ)};
+}
+
+void fracture(Mesh& m,std::size_t first,Hinge rotation,V delta,double scale) {
+    for (auto k=first;k<m.faces.size();++k) {
+        auto& f=m.faces[k];
+        if (norm((1./3)*(f.a+f.b+f.c)-rotation.pivot)<scale) f.color=0x583f37;
+        f.a=rotation.apply(f.a)+delta;
+        f.b=rotation.apply(f.b)+delta;
+        f.c=rotation.apply(f.c)+delta;
+        if (k<m.normals.size()) m.normals[k]={}; // recompute flat normals in the rotated pose
+    }
+    for (int i=0;i<17;++i) {
+        const double a=i*2.399963;
+        const auto center=rotation.pivot+(i/16.)*delta+scale*radial(.29+.027*i,.52*std::sin(a*3),a);
+        const auto chip=scale*radial(.18,.097,a+.8);
+        m.tri(center-chip,center+chip,center+scale*V{.06,.12,-.07},i%3?0x433d40:0xfa8f38);
+    }
+    m.cylinder(rotation.pivot,rotation.pivot+.17*delta,.42*scale,.31*scale,0x42343a,7);
+    m.cylinder(rotation.pivot+.17*delta,rotation.pivot+.19*delta,.32*scale,.32*scale,0xf27636,7);
+}
+
 // Display effects are functions of simulation seconds. No frame-based
 // randomness or particle system feeds forces back to the integrator.
-void plume(Mesh& m,V nozzle,double radius,double t,double power,double h) {
+void plume(Mesh& m,V nozzle,double radius,double t,double power,double h,solar::Deflection def) {
     if (power<=0) return;
+    const Hinge joint=gimbal(nozzle,def);
     // A family of nested translucent shells approximates an emissive
     // volume. Both faces contribute and the solid depth buffer occludes
     // them. The cone broadens at altitude as ambient pressure falls.
@@ -38,7 +76,7 @@ void plume(Mesh& m,V nozzle,double radius,double t,double power,double h) {
             const double a=tau*side/sides,u=double(band)/bands;
             const double noise=1+u*(.13*std::sin(3*a+t*21+band)+.09*std::cos(a-t*15+layer));
             const double width=radius*(.75*(1-u)+spread*(.17+.77*std::sin(u*2.6)))*noise;
-            return nozzle+radial(width,-u*length*(1+.28*q)*noise,a);
+            return joint.apply(nozzle+radial(width,-u*length*(1+.28*q)*noise,a));
         };
         auto color=[&](int i) {
             const double u=double(i)/bands;

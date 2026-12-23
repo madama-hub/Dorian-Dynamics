@@ -6,6 +6,7 @@
 #include "ground.hpp"
 #include "mission.hpp"
 #include "placement.hpp"
+#include "lab.hpp"
 #include "tracking.hpp"
 #include <numbers>
 #include <stdexcept>
@@ -82,13 +83,14 @@ NSString* openedNotice(const Display& d) {
 - (NSString*)accessibilityLabel {
     if (display.atlas && display.atlas->atCenter()) return @"Sage Flats Space Center. W rocket hangar. A aircraft hangar. M tracking station.";
     if (display.atlas && display.atlas->flightMap) return @"Live trajectory. M returns to flight. Drag to rotate. Scroll to zoom.";
-    if (display.atlas && display.atlas->layout) return @"Place parts. Choose hardware, click to mount, X cycles symmetry. Drag a handle to move it. C toggles centers. F previews fuel depletion. S cycles rocket stages. Delete removes a group. P finishes.";
-    if (display.atlas && display.atlas->airframe) return @"Aircraft hangar. Choose parts, P for placement, then Return for runway. Command S saves the plane.";
-    if (display.atlas && display.atlas->plane) return @"Aircraft. Return takes off. W S pitch, A D bank, arrows control throttle, G guidance, M map.";
-    if (display.atlas && display.atlas->blueprint) return @"Build rocket. Select stages with 1 to 4, A switches staging, Command S saves the rocket, Command O opens a file, Return rolls out, Escape cancels.";
+    if (display.atlas && display.atlas->testingControls) return @"Flight lab. Drag the controls to change the test. T returns to the hangar.";
+    if (display.atlas && display.atlas->layout) return @"Place parts. Choose hardware, click to mount, X cycles symmetry. Drag a handle to move it. C toggles centers. F previews fuel depletion. S cycles rocket stages. T tests stability. Delete removes a group. P finishes.";
+    if (display.atlas && display.atlas->airframe) return @"Aircraft hangar. P places parts. T opens the flight lab. Return rolls out. Command S saves the plane.";
+    if (display.atlas && display.atlas->plane) return @"Aircraft. Return takes off. W S pitch, A D bank, Q E rudder, V centers rudder, F flaps, arrows control throttle, G guidance, M map.";
+    if (display.atlas && display.atlas->blueprint) return @"Build rocket. Select stages with 1 to 4, A switches staging, T opens the flight lab, Command S saves the rocket, Command O opens a file, Return rolls out, Escape cancels.";
     if (display.atlas && display.atlas->exploring) return @"Surface explorer. Drag to rotate. Scroll to zoom. Escape returns.";
     if (display.atlas && display.atlas->orbital && !display.atlas->entry) return @"3D orbital coast. M toggles the map. K keeps the flight. B plans a maneuver. D prepares descent. Space pauses. F and S change speed.";
-    if (display.atlas && display.atlas->mission()) return @"Mission. W builds a rocket on the pad. J separates a stage. Return starts or accepts the flight. Space pauses. F and S change speed. Escape cancels.";
+    if (display.atlas && display.atlas->mission()) return @"Mission. W builds a rocket on the pad. G toggles gimbal lock. J separates a stage. Return starts or accepts the flight. Space pauses. F and S change speed. Escape cancels.";
     if (display.atlas && display.atlas->ground) return @"Launch site. Return launches, A toggles automatic control, arrows control throttle and steering, X cuts power, R resets, Escape returns.";
     if (display.atlas && display.atlas->plan) return @"Maneuver planner. Left and right change delay, up and down change prograde speed. Return executes and Escape cancels.";
     if (display.atlas && display.atlas->draft) return @"Earth orbit preview. Up and down change altitude. Left and right change inclination. Return places the probe, Escape cancels.";
@@ -147,6 +149,7 @@ NSString* openedNotice(const Display& d) {
             auto& p=*display.atlas->plane;
             if (p.done() || p.paused || p.phase==solar::PlaneFlight::Phase::ready) return;
             p.advance(elapsed);
+            if (p.done()) display.atlas->cinematic=false;
             self.needsDisplay=YES;
             return;
         }
@@ -319,7 +322,8 @@ NSString* openedNotice(const Display& d) {
 }
 
 - (void)mouseMoved:(NSEvent*)event {
-    if (display.atlas && display.atlas->layout && placement::hover(*display.atlas,[self point:event],self.bounds.size))
+    if (display.atlas && !display.atlas->testingControls && display.atlas->layout &&
+        placement::hover(*display.atlas,[self point:event],self.bounds.size))
         self.needsDisplay=YES;
     const auto next = display.pick([self point:event],self.bounds.size);
     if (display.hovered != next) {
@@ -334,8 +338,13 @@ NSString* openedNotice(const Display& d) {
     previous = start = [self point:event];
     pressed = display.pick(start,self.bounds.size);
     dragged = NO;
-    mounting=event.buttonNumber==0 && display.atlas && display.atlas->layout &&
+    mounting=event.buttonNumber==0 && display.atlas && !display.atlas->testingControls && display.atlas->layout &&
              placement::down(*display.atlas,pressed,start,self.bounds.size);
+    if (display.atlas && display.atlas->testingControls && lab::isSlider(pressed)) {
+        lab::slide(*display.atlas,pressed,start.x,self.bounds.size);
+        self.needsDisplay=YES;
+        return;
+    }
     if (mounting) { self.needsDisplay=YES; return; }
     if (event.buttonNumber==1 && display.atlas && display.atlas->layout) pressed=Action::none;
     if (isSlider(pressed)) {
@@ -355,6 +364,11 @@ NSString* openedNotice(const Display& d) {
     const auto p = [self point:event];
     if (mounting) {
         if (display.atlas && display.atlas->layout) placement::drag(*display.atlas,p,self.bounds.size);
+        self.needsDisplay=YES;
+        return;
+    }
+    if (display.atlas && display.atlas->testingControls && lab::isSlider(pressed)) {
+        lab::slide(*display.atlas,pressed,p.x,self.bounds.size);
         self.needsDisplay=YES;
         return;
     }
@@ -477,6 +491,18 @@ NSString* openedNotice(const Display& d) {
     Action action = Action::none;
     if (display.atlas) {
         const auto keyCode=[key characterAtIndex:0];
+        if (display.atlas->assembling() && keyCode=='t') {
+            if (!event.isARepeat) [self control:Action::testControls];
+            return;
+        }
+        if (display.atlas->testingControls) {
+            if (keyCode==27 || keyCode=='\r') action=Action::testControls;
+            else if (keyCode=='r') action=Action::testReset;
+            else if (keyCode=='v') action=Action::testDetail;
+            else if (keyCode=='s') action=Action::partStage;
+            if (!event.isARepeat) [self control:action];
+            return;
+        }
         if (display.atlas->assembling() && (keyCode=='p' || keyCode=='c')) {
             if (!event.isARepeat) [self control:keyCode=='p'?Action::placeParts:Action::partBalance];
             return;
@@ -530,7 +556,7 @@ NSString* openedNotice(const Display& d) {
             return;
         }
         if (display.atlas->plane) {
-            if (event.isARepeat && (keyCode==' ' || keyCode=='g' || keyCode=='h' || keyCode=='\r')) return;
+            if (event.isARepeat && (keyCode==' ' || keyCode=='g' || keyCode=='f' || keyCode=='h' || keyCode=='\r')) return;
             switch(keyCode) {
                 case 'w': action=Action::pitchUp; break;
                 case 's': action=Action::pitchDown; break;
@@ -539,6 +565,10 @@ NSString* openedNotice(const Display& d) {
                 case NSUpArrowFunctionKey: action=Action::throttleUp; break;
                 case NSDownArrowFunctionKey: action=Action::throttleDown; break;
                 case 'g': action=Action::groundAuto; break;
+                case 'q': action=Action::rudderLeft; break;
+                case 'e': action=Action::rudderRight; break;
+                case 'v': action=Action::rudderCenter; break;
+                case 'f': action=Action::cycleFlaps; break;
                 case 'x': action=Action::groundCut; break;
                 case 'm': action=Action::orbitalMap; break;
                 case 'c': action=Action::resetView; break;
@@ -571,8 +601,9 @@ NSString* openedNotice(const Display& d) {
         }
         if (display.atlas->surface()) {
             const auto code=[key characterAtIndex:0];
-            if (event.isARepeat && (code=='\r' || code=='j' || code==' ')) return;
+            if (event.isARepeat && (code=='\r' || code=='j' || code=='g' || code==' ')) return;
             switch (code) {
+                case 'g': action=Action::toggleGimbal; break;
                 case 'w': action=Action::buildRocket; break;
                 case 'c': action=Action::resetView; break;
                 case 'q': action=Action::bankLeft; break;
@@ -796,6 +827,10 @@ NSString* openedNotice(const Display& d) {
         self.launchSnapshot=nil;
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--flight"]) {
         [self.map control:Action::orbitMission];
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--flight-lab"]) {
+        [self.map control:Action::spaceCenter];
+        [self.map control:Action::buildPlane];
+        [self.map control:Action::testControls];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--builder"]) {
         [self.map control:Action::buildRocket];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--launch-site"]) {

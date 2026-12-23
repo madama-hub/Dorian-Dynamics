@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.30 · Flight controls and structural limits
+
+[Open the Flight lab and replay an overload](CONTROLS.md). Press **T** in either hangar. Compare the pitch response before and after moving a wing, watch the controls deflect and see which member reaches its limit. The walkthrough includes analytic checks and a five-resolution comparison.
+
 ## Perihelion 0.29 · Asymmetric flight
 
 [Try one extra engine, then mirror it](FORCES.md). Follow the mass, thrust and lift markers, resolve part collisions and read the moments in flight. The lab includes force checks, sample vehicles, aircraft ground strikes and a comparison at three step sizes.

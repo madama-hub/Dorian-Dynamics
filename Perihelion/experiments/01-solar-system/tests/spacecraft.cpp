@@ -92,7 +92,7 @@ static void launchAndHop() {
     guided.advance(900s);
     manual.advance(900s);
     check(guided.success() && manual.success() && manual.state==guided.state &&
-          std::abs(guided.altitude()-284263)<2,"Finite-torque reference ascent changed");
+          std::abs(guided.altitude()-284215)<2,"Gimballed reference ascent changed");
     check(guided.heatLoad>0 && guided.peakHeatRate>guided.heatRate,"Ascent heating");
 
     EntryFlight entry(guided.state);

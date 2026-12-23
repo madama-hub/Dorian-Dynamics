@@ -1,6 +1,12 @@
-# Rewinding a simulation · Perihelion 0.3 through 0.29
+# Rewinding a simulation · Perihelion 0.3 through 0.30
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+## Actuators in 0.30
+
+Mission version 11 saves the gimbal lock, both nozzle steering angles and the critical load, member, group and copy. Aircraft flight record 3 stores the four actual surface angles, rudder and flap targets and the critical load record. Mid-travel checkpoints reopen paused. Saving an editor draft leaves out temporary Flight lab conditions.
+
+Mission versions 8 through 10 and earlier aircraft records remain readable. Missing actuators start centered, with gimbaling enabled. Old flights continue under the new force model, so retain a copy to compare older trajectories. [Reproduce a mid-turn restart](../experiments/01-solar-system/CONTROLS.md#replay-a-failure).
 
 ## Asymmetric flight in 0.29
 

@@ -1,5 +1,6 @@
 #include "rocket.hpp"
 #include "attitude.hpp"
+#include "atmosphere.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -156,8 +157,10 @@ RocketBody Rocket::body(int active,double activeFill) const {
              2.2,modules[module].height);
     b.surfaces.push_back({(1/b.mass)*b.center,9.});
     // The symmetric engine cluster acts through the origin at the base.
-    b.power=stages[active].thrust();
-    for (const auto& a:parts) if (a.stage>=active) {
+    b.power=b.corePower=stages[active].thrust();
+    for (int group=0;group<int(parts.size());++group) {
+        const auto& a=parts[group];
+        if (a.stage<active) continue;
         const bool fin=a.kind==PartKind::fin, booster=a.kind==PartKind::booster;
         const double h=stages[a.stage].height();
         const double length=std::min(h,fin?rootChord:booster?8.2:6.6);
@@ -177,19 +180,25 @@ RocketBody Rocket::body(int active,double activeFill) const {
                 const Vec3 centroid=root+Vec3{-1.04*u,0,0}+(span*u)*out;
                 const Vec3 cp=centroid+Vec3{.25*chord,0,0};
                 cylinder(b,massPerCopy,centroid,0,0);
-                b.surfaces.push_back({cp,profileArea(a.kind),cross({1,0,0},out)});
+                b.surfaces.push_back({cp,profileArea(a.kind),cross({1,0,0},out),{},centroid});
                 b.finCenter=b.finCenter+panelArea*cp;
                 b.finArea+=panelArea;
             } else {
                 const Vec3 point=root+1.17*out;
                 cylinder(b,massPerCopy,point,booster?.98:1.,length);
-                b.surfaces.push_back({point,profileArea(a.kind)});
+                b.surfaces.push_back({point,profileArea(a.kind),{},{},point});
                 if (booster && a.stage==active) {
                     const double force=partThrust(a.kind);
+                    b.surfaces.back().rated=force;
                     b.thrustPoint=b.thrustPoint+force*(point-Vec3{.5*length,0,0});
                     b.power+=force;
                 }
             }
+            auto& surface=b.surfaces.back();
+            surface.joint=Vec3{base[a.stage]+std::clamp(a.station*h,2.25,h-.18),0,0}+2.2*out;
+            surface.group=group;
+            surface.copy=j;
+            surface.kg=massPerCopy;
         }
     }
     b.center=(1/b.mass)*b.center;
@@ -225,13 +234,29 @@ Vec3 RocketBody::acceleration(Vec3 torque,Vec3 omega) const {
     return {x,y,z};
 }
 
-RocketLoads RocketBody::loads(double thrust,double density,Vec3 airVelocity,Vec3 omega) const {
+RocketLoads RocketBody::loads(double thrust,double density,Vec3 airVelocity,Vec3 omega,
+                              Deflection deflection) const {
     RocketLoads result;
-    // All engines are parallel and throttle together. This weighted nozzle
-    // center gives precisely the sum of their individual moments.
+    if (!(power>0 && mass>0)) return result;
+    const double throttle=thrust/power;
+    const double degrees=std::hypot(deflection.gimbalY,deflection.gimbalZ);
+    const double theta=std::min(degrees,gimbalLimit)*pi/180.;
+    const double scale=degrees>0?std::sin(theta)/degrees:0.;
+    // Start with all nozzles straight and replace just the core engines'
+    // contribution. The thrust line passes through the pivot when tilted.
+    const auto correction=(corePower*throttle)*Vec3{std::cos(theta)-1,
+        scale*deflection.gimbalY,scale*deflection.gimbalZ};
+    result.thrustForce=Vec3{thrust,0,0}+correction;
     result.thrustMoment=cross(thrustPoint-center,{thrust,0,0});
-    if (!(density>0)) return result;
-    for (const auto& s:surfaces) {
+    result.thrustMoment=result.thrustMoment+cross(Vec3{pivot,0,0}-center,correction);
+    auto consider=[&](Member member,double ratio,int group=-1,int copy=0) {
+        if (ratio>result.stress.ratio) result.stress={member,ratio,group,copy};
+    };
+    // Fictional allowable loads. Gimbal frame carries lateral force and
+    // stage skin carries profile drag. Evaluate the mounts separately.
+    consider(Member::engine,std::hypot(correction.y,correction.z)/(.14*corePower));
+    auto aerodynamic=[&](const Surface& s) {
+        if (!(density>0)) return Vec3{};
         const auto arm=s.point-center;
         const auto v=airVelocity+cross(omega,arm);
         Vec3 force=(-.5*density*s.dragArea*norm(v))*v;
@@ -241,9 +266,39 @@ RocketLoads RocketBody::loads(double thrust,double density,Vec3 airVelocity,Vec3
             const double normal=v.y*s.normal.y+v.z*s.normal.z;
             force=force-(density*panelArea*std::hypot(v.x,normal)*normal)*s.normal;
         }
+        return force;
+    };
+    for (const auto& s:surfaces) {
+        const auto force=aerodynamic(s);
         result.aeroForce=result.aeroForce+force;
-        result.aeroMoment=result.aeroMoment+cross(arm,force);
+        result.aeroMoment=result.aeroMoment+cross(s.point-center,force);
+        if (s.group<0) consider(Member::stage,norm(force)/1.8e6);
+    }
+    // Quasi-static joint reactions. Gravity acts equally on the vehicle and
+    // each component, so use only the vehicle's specific acceleration here.
+    const Vec3 acceleration=(1/mass)*(result.thrustForce+result.aeroForce);
+    for (const auto& s:surfaces) if (s.group>=0) {
+        const Vec3 ownThrust{throttle*s.rated,0,0};
+        const auto moment=cross(s.point-s.joint,aerodynamic(s))+
+                          cross(s.centroid-s.joint,ownThrust-s.kg*acceleration);
+        const bool fin=s.normal!=Vec3{};
+        consider(fin?Member::fin:Member::mount,norm(moment)/(fin?420000.:5.5e6),s.group,s.copy);
     }
     return result;
+}
+
+Stability analyze(const Rocket& rocket,int active,double fill,double speed,double alphaDeg,Deflection d) {
+    const auto b=rocket.body(active,fill);
+    if (!b.power || !std::isfinite(speed) || !std::isfinite(alphaDeg) || speed<0) return {};
+    // Positive incidence is a nose-up rotation about +Z. In body coordinates
+    // the same inertial velocity then has a negative +Y component.
+    const auto sample=[&](double angle) {
+        return b.loads(b.power,atmosphere::seaLevel,speed*Vec3{std::cos(angle),-std::sin(angle),0},{},d);
+    };
+    const auto selected=sample(alphaDeg*pi/180.);
+    constexpr double h=1e-5; // radians, controls held fixed
+    // Thrust torque is independent of incidence and cancels analytically.
+    const double slope=(sample(h).aeroMoment.z-sample(-h).aeroMoment.z)/(2*h);
+    return {slope,selected.thrustMoment.z+selected.aeroMoment.z,selected.stress};
 }
 } // namespace solar

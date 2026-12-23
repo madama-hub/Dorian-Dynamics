@@ -23,6 +23,8 @@ struct Frame {
     Transform pose{};
     double time=0,power=0,size=32,framing=32,heat=0;
     const solar::Rocket* rocket=nullptr;
+    solar::Deflection controls{};
+    solar::Stress damage{};
     int active=0;
     bool hopper=false;
     double canopyOpen=0;
@@ -47,6 +49,7 @@ struct Frame {
 
 Frame frame(const Atlas& a) {
     Frame f;
+    if (a.assembling() && a.testingControls) f.controls=a.testDeflection;
     if (a.atCenter()) {
         f.size=f.framing=130;
         return f;
@@ -56,6 +59,8 @@ Frame frame(const Atlas& a) {
         f.framing=f.size=std::max(solar::airframes[design.airframe].length,solar::wings[design.wing].span);
         if (!a.airframe) {
             const auto& s=*a.plane;
+            f.controls=s.deflection;
+            if (s.stress.failed()) f.damage=s.stress;
             f.time=s.seconds();
             f.place.altitude=s.y;
             const double yaw=s.heading*rad,p=s.pitch*rad,b=s.bank*rad;
@@ -72,6 +77,8 @@ Frame frame(const Atlas& a) {
     }
     if (a.blueprint) {
         f.rocket=&*a.blueprint;
+        if (a.testingControls)
+            f.active=std::clamp(a.testStage,0,std::max(0,int(f.rocket->stages.size())-1));
     } else if (a.exploring) {
         f.place.body=a.selected;
         // The explorer looks down over a patch. Its zoom can carry the
@@ -82,6 +89,8 @@ Frame frame(const Atlas& a) {
         f.size=62;
     } else if (a.ascent) {
         const auto& s=*a.ascent;
+        f.controls=s.deflection;
+        if (s.stress.failed()) f.damage=s.stress;
         f.time=s.seconds();
         f.rocket=&s.design;
         f.active=s.stage()-1;
@@ -207,13 +216,17 @@ struct Site {
 struct Stack {
     Mesh mesh;
     std::optional<solar::Rocket> design;
+    solar::Deflection controls{};
+    solar::Stress damage{};
     int index=-1,highlight=-1;
-    const Mesh& get(const solar::Rocket& r,int active,int selected) {
-        if (design!=r || index!=active || highlight!=selected) {
+    const Mesh& get(const solar::Rocket& r,const Frame& f,int selected) {
+        if (design!=r || index!=f.active || highlight!=selected || controls!=f.controls || damage!=f.damage) {
             mesh.clear();
-            rocket(mesh,r,active,selected);
+            rocket(mesh,r,f.active,selected,f.controls,f.damage);
             design=r;
-            index=active;
+            controls=f.controls;
+            damage=f.damage;
+            index=f.active;
             highlight=selected;
         }
         return mesh;
@@ -230,13 +243,13 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
         if (a.blueprint && a.layout && a.layout->ghost) {
             auto preview=*a.blueprint;
             preview.parts.push_back(*a.layout->ghost);
-            ship=&cache.get(preview,0,a.layout->ghost->stage);
-        } else ship=&cache.get(*f.rocket,f.active,a.blueprint?a.selectedStage:-1);
+            ship=&cache.get(preview,f,a.layout->ghost->stage);
+        } else ship=&cache.get(*f.rocket,f,a.blueprint && !a.testingControls?a.selectedStage:-1);
         const auto& stage=f.rocket->stages[f.active];
         for (int i=0;i<stage.engines;++i)
-            plume(exhaust,bell(stage,i),bellRadius(stage),f.time,f.power,f.place.altitude);
+            plume(exhaust,bell(stage,i),bellRadius(stage),f.time,f.power,f.place.altitude,f.controls);
         if (f.power>0) attached::boosterPlumes(exhaust,*f.rocket,f.active,f.time,f.power,f.place.altitude);
-        if (a.ascent && f.active && a.ascent->lastSeparationTime>=0) {
+        if (!a.blueprint && a.ascent && f.active && a.ascent->lastSeparationTime>=0) {
             // The spent stage is a visual cue. Its future orbit is not propagated.
             const double dt=f.time-a.ascent->lastSeparationTime;
             if (dt>=0 && dt<6) {
@@ -323,11 +336,15 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
         auto design=a.airframe?*a.airframe:a.plane->design;
         if (a.airframe && a.layout && a.layout->ghost) design.parts.push_back(*a.layout->ghost);
         static thread_local std::optional<solar::Aircraft> cached;
+        static thread_local solar::Deflection controls{};
+        static thread_local solar::Stress damage{};
         static thread_local Mesh airplane;
-        if(cached!=design) {
+        if(cached!=design || controls!=f.controls || damage!=f.damage) {
             airplane.clear();
-            aviation::airplane(airplane,design);
+            aviation::airplane(airplane,design,f.controls,f.damage);
             cached=design;
+            controls=f.controls;
+            damage=f.damage;
         }
         if (f.place.altitude<500) buffer.draw(airplane,f.pose,Paint::shadow);
         buffer.draw(airplane,f.pose);

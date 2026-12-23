@@ -1,6 +1,7 @@
 #pragma once
 
 #include "aircraft.hpp"
+#include "controls.hpp"
 #include "mesh.hpp"
 
 #ifdef __OBJC__
@@ -12,7 +13,7 @@ struct Atlas;
 enum class Action;
 
 namespace aviation {
-void airplane(three::Mesh&,const solar::Aircraft&);
+void airplane(three::Mesh&,const solar::Aircraft&,solar::Deflection={},solar::Stress={});
 void airfield(three::Mesh&);
 void perform(Atlas&,Action);
 #ifdef __OBJC__

@@ -1,10 +1,14 @@
 """Repeat the asymmetric flights at three time steps without changing app saves."""
 
+import argparse
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--refine", action="store_true", help="Include two finer time steps")
+args = parser.parse_args()
 root = Path(__file__).resolve().parents[3]
 sim = root / "simulation"
 probe = r"""
@@ -25,12 +29,16 @@ int main() {
     Ascent a(r);
     a.rate=0;
     a.launch();
+    auto locked=a;
+    locked.setGimbal(false);
+    locked.advance(10s);
     a.advance(10s);
-    if (f.done() || a.done() || f.seconds()!=24 || a.seconds()!=10) return 1;
+    if (f.done() || a.done() || locked.done() || f.seconds()!=24 ||
+        a.seconds()!=10 || locked.seconds()!=10) return 1;
     std::cout << std::setprecision(12)
               << f.hz << " Hz aircraft, 24 s   z " << f.z << " m, heading " << f.heading << " deg\n"
               << a.hz << " Hz rocket,   10 s   z " << a.state.position.z
-              << " m, yaw " << a.yaw << " deg\n";
+              << " m, yaw " << a.yaw << " deg, locked z " << locked.state.position.z << " m\n";
 }
 """
 
@@ -39,7 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (work / "probe.cpp").write_text(probe)
     for name in ("ascent", "aircraft"):
         shutil.copyfile(sim / f"{name}.cpp", work / f"{name}.cpp")
-    for scale in (1, 2, 4):
+    for scale in ((1, 2, 4, 8, 16) if args.refine else (1, 2, 4)):
         # The world tick stays fixed at 28.125 s. Keep the 8 rotation
         # substeps per ascent step as both intervals are refined together.
         for name, old, new in [

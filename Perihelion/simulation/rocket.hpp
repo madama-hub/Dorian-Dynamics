@@ -2,6 +2,7 @@
 
 #include "attachments.hpp"
 #include "centers.hpp"
+#include "controls.hpp"
 #include <array>
 #include <vector>
 
@@ -45,19 +46,28 @@ struct Stage {
 // Body axes: +x nose, +y east and +z north on the initial pad. Moments
 // about the current mass center, excluding guidance actuators and gravity.
 struct RocketLoads {
-    perihelion::Vec3 thrustMoment{},aeroMoment{},aeroForce{};
+    perihelion::Vec3 thrustMoment{},aeroMoment{},aeroForce{},thrustForce{};
+    Stress stress{};
 };
 
 struct RocketBody {
     using Vec3=perihelion::Vec3;
-    struct Surface { Vec3 point; double dragArea; Vec3 normal{}; };
+    static constexpr double gimbalLimit=6, gimbalRate=24, pivot=1.5; // deg, deg/s, m
+    struct Surface {
+        Vec3 point;
+        double dragArea;
+        Vec3 normal{},joint{},centroid{};
+        int group=-1,copy=0;
+        double kg=0,rated=0;
+    };
     std::vector<Surface> surfaces;
     Vec3 center{},thrustPoint{},finCenter{};
-    double mass=0,power=0,finArea=0;
+    double mass=0,power=0,finArea=0,corePower=0;
     Vec3 diagonal{},offDiagonal{}; // inertia tensor, kg m². Off diagonal order xy, xz, yz
     Vec3 momentum(Vec3 omega) const;
     Vec3 acceleration(Vec3 torque,Vec3 omega) const;
-    RocketLoads loads(double thrust,double density,Vec3 airVelocity,Vec3 omega={}) const;
+    RocketLoads loads(double thrust,double density,Vec3 airVelocity,Vec3 omega={},
+                      Deflection deflection={}) const;
 };
 
 struct Rocket {

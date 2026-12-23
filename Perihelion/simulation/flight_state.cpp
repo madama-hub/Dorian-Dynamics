@@ -96,7 +96,7 @@ struct Private {
         if (a.success()) require(a.steps>0 && a.steps%a.stepsPerWorld==0);
     }
 
-    static void verifyAscent(const Ascent& a) {
+    static void verifyAscent(Ascent& a) {
         using Phase=Ascent::Phase;
         const bool burning=a.phase==Phase::booster || a.phase==Phase::upper;
         require(a.fuel>=a.reserve && a.fuel<=a.design.fuel(a.active));
@@ -105,6 +105,8 @@ struct Private {
                     a.active+1<int(a.design.stages.size()));
         else if (burning || a.phase==Phase::coast) require(a.stageFuel()>0);
         require(std::abs(a.thrust-a.commandedThrust())<1e-6);
+        require(a.stress.failed()==(a.failure==Ascent::Failure::structure));
+        if (a.stress.failed()) a.fail(a.failure); // Restore the member-specific message.
         if (!a.active) require(a.lastSeparationTime==-1);
         else require(a.lastSeparationTime>=0 && onTick(a.lastSeparationTime,a.hz));
         if (!a.steps) {
@@ -162,9 +164,13 @@ void write(StateWriter& w,const Ascent& a) {
     w.number(a.pitchTarget); w.number(a.yawTarget); w.number(a.rollTarget);
     w.word(a.path.size());
     for (auto p:a.path) w.vector(p);
+    w.flag(a.gimbalEnabled);
+    w.number(a.deflection.gimbalY); w.number(a.deflection.gimbalZ);
+    w.word(int(a.stress.member)); w.number(a.stress.ratio);
+    w.word(a.stress.group+1); w.word(a.stress.copy);
 }
 
-Ascent readAscent(StateReader& r,const Rocket& design) {
+Ascent readAscent(StateReader& r,const Rocket& design,bool modern) {
     require(design.valid());
     Ascent a(design);
     readPhase(r,a,Ascent::Phase::failed,int(a.rates.size())-1);
@@ -203,6 +209,25 @@ Ascent readAscent(StateReader& r,const Rocket& design) {
     if (a.autopilot) require(a.throttle==1 && a.yawTarget==0 && a.rollTarget==0);
     a.path.resize(r.integer(1,3601));
     for (auto& p:a.path) { p=r.vector(); checkPosition(p); }
+    if (modern) {
+        a.gimbalEnabled=r.flag();
+        a.deflection.gimbalY=r.number();
+        a.deflection.gimbalZ=r.number();
+        require(std::hypot(a.deflection.gimbalY,a.deflection.gimbalZ)<=a.gimbalLimit+1e-9);
+        auto& s=a.stress;
+        s.member=Member(r.integer(0,int(Member::fin)));
+        s.ratio=bounded(r,0,1e9);
+        s.group=r.integer(0,int(design.parts.size()))-1;
+        s.copy=r.integer(0,7);
+        if (s.group<0) {
+            require(s.copy==0 && (s.member==Member::stage || s.member==Member::engine ||
+                                 (s.member==Member::none && s.ratio==0)));
+        } else {
+            const auto& part=design.parts[s.group];
+            require(part.stage>=a.stage()-1 && s.copy<part.copies &&
+                    s.member==(part.kind==PartKind::fin?Member::fin:Member::mount));
+        }
+    }
     Private::verifyAscent(a);
     return a;
 }

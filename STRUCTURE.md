@@ -2,6 +2,12 @@
 
 **Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
 
+## Flight controls and structural limits in 0.30
+
+- [controls.hpp](Perihelion/simulation/controls.hpp) defines the angles, the most loaded member and the result of a fixed-control pitch test. The [Flight lab](Perihelion/app/lab.mm) asks the aircraft or rocket force model to evaluate each point on the plot.
+- [aircraft.cpp](Perihelion/simulation/aircraft.cpp) converts attitude targets into hinge motion. [ascent.cpp](Perihelion/simulation/ascent.cpp) steers the core engines and [rocket.cpp](Perihelion/simulation/rocket.cpp) computes the resulting forces and joint loads. The [control experiments](Perihelion/experiments/01-solar-system/CONTROLS.md) show how to audit those calculations.
+- [aircraft_models.cpp](Perihelion/app/aircraft_models.cpp), [models.cpp](Perihelion/app/models.cpp), [attached.cpp](Perihelion/app/attached.cpp) and [effects.cpp](Perihelion/app/effects.cpp) use the actual control angles and failure record to render the moving parts, exhaust and damage. [articulation.mm](Perihelion/app/tests/articulation.mm) checks movement directions.
+
 ## Forces and collisions in 0.29
 
 - [centers.hpp](Perihelion/simulation/centers.hpp) exposes the three reference points in local metres. [placement.mm](Perihelion/app/placement.mm) projects them onto the same camera as the hardware and previews selected fuel and stage settings.
@@ -24,7 +30,7 @@ The synthetic examples further down explain the foundational code. They run in s
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.29 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.30 belong to episode 01.
 
 ```text
 Dorian Dynamics/

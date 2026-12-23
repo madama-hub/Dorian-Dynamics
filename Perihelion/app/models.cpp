@@ -1,5 +1,6 @@
 #include "models.hpp"
 #include "attached.hpp"
+#include "effects.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,7 +22,7 @@ V radial(double r,double y,double angle) {
 // Revolve a continuous profile about +y. Each station colors the preceding
 // segment. Equal heights form rings, zero radii form properly closed ends.
 struct Ring { double y,r; Color color=0; };
-void turn(Mesh& m,V origin,int n,std::initializer_list<Ring> rings) {
+void turn(Mesh& m,V origin,int n,std::initializer_list<Ring> rings,const Hinge* joint=nullptr) {
     for (int i=0;i<n;++i) {
         const auto a=radial(1,0,tau*i/n), b=radial(1,0,tau*(i+1)/n);
         auto previous=*rings.begin();
@@ -32,10 +33,12 @@ void turn(Mesh& m,V origin,int n,std::initializer_list<Ring> rings) {
             // Normals follow the slope of each revolved strip. Preserve
             // hard breaks at the tank bands, engine lip and heat shield.
             const V rise{0,previous.r-k->r,0};
-            const auto na=packNormal((k->y-previous.y)*a+rise);
-            const auto nb=packNormal((k->y-previous.y)*b+rise);
-            if (previous.r>0) m.smoothTri(p,q,r,k->color,na,nb,nb);
-            if (k->r>0) m.smoothTri(p,r,s,k->color,na,nb,na);
+            auto point=[&](V v){ return joint?joint->apply(v):v; };
+            auto normal=[&](V v){ return packNormal(joint?joint->rotate(v):v); };
+            const auto na=normal((k->y-previous.y)*a+rise);
+            const auto nb=normal((k->y-previous.y)*b+rise);
+            if (previous.r>0) m.smoothTri(point(p),point(q),point(r),k->color,na,nb,nb);
+            if (k->r>0) m.smoothTri(point(p),point(r),point(s),k->color,na,nb,na);
             previous=*k;
         }
     }
@@ -78,25 +81,41 @@ void hullMark(Mesh& m,double r,double y,double h,int sides,int number,Color trim
     }
 }
 
-void engine(Mesh& m,V origin,double radius,int sides,Color trim) {
+void engine(Mesh& m,V origin,double radius,int sides,Color trim,solar::Deflection def={}) {
+    const auto joint=gimbal(origin,def);
     turn(m,origin,sides,{
         {.90,0},{.9,.45*radius,0x080f1c},{.14,.84*radius,0x242034},{0,.91*radius,0x68423a},
         {0,radius,nickel},{.12,radius,trim},{.53,.76*radius,basalt},
         {.59,.75*radius,weld},{.88,.59*radius,basalt},
         {1.38,.38*radius,carbon},{1.59,.48*radius,copper},{1.68,.54*radius,alloy},
         {1.96,.48*radius,steel}
-    });
+    },&joint);
+    // Two pairs of hydraulic struts connect a fixed thrust plate to the
+    // moving throat. Every bell has its own bearing at the same axial level.
+    for (int i=0;i<4;++i) {
+        const double a=tau*(i+.5)/4;
+        const V fixed=origin+radial(.83*radius,1.94,a);
+        const V moving=joint.apply(origin+radial(.53*radius,.97,a));
+        const V sleeve=fixed+.55*(moving-fixed);
+        m.beam(fixed,sleeve,.068*radius,steel,6);
+        m.beam(sleeve,moving,.044*radius,nickel,6);
+        m.beam(sleeve,sleeve+.09*(moving-fixed),.073*radius,amber,6);
+    }
 }
 
-void stageMesh(Mesh& m,const solar::Stage& stage,double y,bool topMounted,bool selected,int number=0) {
+void stageMesh(Mesh& m,const solar::Stage& stage,double y,bool topMounted,bool selected,int number=0,
+               solar::Deflection def={},solar::Stress stress={}) {
     constexpr Color tankTrim[]{ocean,amber,0x7f94e2,0x17a89b};
     constexpr Color motorTrim[]{copper,0x50c5ff,0xd7b5ee,coral};
     const Color trim=selected?mint:tankTrim[stage.tank];
     const Color motor=selected?mint:motorTrim[stage.engine];
     const int sides=stage.engines>3?8:stage.engines>1?12:16;
     const V base{0,y,0};
+    const auto first=m.faces.size();
     for (int i=0;i<stage.engines;++i)
-        engine(m,base+bell(stage,i),bellRadius(stage),sides,motor);
+        engine(m,base+bell(stage,i),bellRadius(stage),sides,motor,def);
+    if (stress.failed() && stress.group<0 && stress.member==solar::Member::engine)
+        fracture(m,first,{base+V{0,1.67,0},{1,0,1},26.},{1.6,-1.4,1.1},1.7);
     if (topMounted) {
         // An open lattice connects this thrust frame to the lower stage.
         for (int i=0;i<8;++i)
@@ -203,13 +222,18 @@ void spentStage(Mesh& m,const solar::Stage& stage) {
     if (stage.valid()) stageMesh(m,stage,0,false,false);
 }
 
-void rocket(Mesh& m,const solar::Rocket& design,int active,int selected) {
+void rocket(Mesh& m,const solar::Rocket& design,int active,int selected,
+            solar::Deflection def,solar::Stress stress) {
     if (!design.valid() || active<0 || active>int(design.stages.size())) return;
     double y=0;
     for (int i=active;i<int(design.stages.size());++i) {
         const auto& stage=design.stages[i];
-        stageMesh(m,stage,y,i>active,i==selected,i+1);
-        attached::stage(m,design,i,y);
+        const auto first=m.faces.size();
+        stageMesh(m,stage,y,i>active,i==selected,i+1,i==active?def:solar::Deflection{},
+                  i==active?stress:solar::Stress{});
+        attached::stage(m,design,i,y,stress);
+        if (stress.failed() && stress.member==solar::Member::stage && i==active)
+            fracture(m,first,{{0,y+stage.height(),0},{1,0,1},10.},{.3,-1.7,1.1},2.);
         y+=stage.height();
     }
     if (design.module==0) capsule(m,{0,y,0});

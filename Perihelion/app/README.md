@@ -1,14 +1,20 @@
-# Perihelion 0.29 · From orbital mechanics to a Mac window
+# Perihelion 0.30 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
 Open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. Click the tall rocket building, the low aircraft hangar or the tracking dishes. The same choices appear along the bottom.
 
+## Flight lab and controls
+
+Press **T** inside either hangar. Drag the sliders and the pitch curve. **V** switches to a close-up. **S** selects a rocket stage. **R** resets the conditions. **T** returns to the editor. [Read the curve and replay a fin failure](../experiments/01-solar-system/CONTROLS.md). The gauge names the member closest to its limit. At 100% in flight the simulation stops at the failure.
+
+On aircraft **F** cycles the flap target. **Q/E** change the rudder bias in 5° steps and **V** resets it. **G** toggles aircraft guidance. On a rocket **G** toggles gimbal lock and **A** toggles guidance. A locked gimbal travels back to center at its usual rate.
+
 ## Balance and clearance
 
 Press **C** in either hangar to toggle the markers. **R** fits the camera. Inside **P** placement, use **F** for empty or full tanks and **S** to cycle rocket stages. Watch the projected thrust line and read its distance from the mass center in the footer. The violet diamond marks the reference for lift on the wings or fins. Red marks identify overlaps. **Review** selects affected groups. You can save a draft with overlaps and correct it before rollout.
 
-[Compare a right-side jet with a mirrored pair](../experiments/01-solar-system/FORCES.md). In flight the aircraft displays roll, yaw and pitch moments. A rocket with mounted hardware displays separate thrust and aerodynamic moments. The controller acts in addition to those loads.
+[Compare a right-side jet with a mirrored pair](../experiments/01-solar-system/FORCES.md). In flight the aircraft displays roll, yaw and pitch moments. A rocket with mounted hardware displays separate thrust and aerodynamic moments. The controller commands actual surface and nozzle angles. The gauges track their motion.
 
 ## Space center and aircraft
 

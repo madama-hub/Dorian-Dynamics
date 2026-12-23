@@ -2,6 +2,7 @@
 
 #include "attachments.hpp"
 #include "centers.hpp"
+#include "controls.hpp"
 #include <array>
 #include <chrono>
 
@@ -75,7 +76,11 @@ struct PlaneFlight {
     // Body rates in rad/s, positive for right wing down, nose up, nose right.
     // Heading is the nose azimuth. The ground track follows atan2(vz,vx).
     double rollRate=0,pitchRate=0,yawRate=0;
-    perihelion::Vec3 moment{}; // applied r × F before controls, N m (+roll, -yaw, +pitch)
+    perihelion::Vec3 moment{}; // applied r × F including surfaces, N m (+roll, -yaw, +pitch)
+    Deflection deflection{}; // actual angles in degrees, independent of targets
+    Stress stress{};
+    double rudderTarget=0; // manual bias, +/-25 degrees
+    int flapTarget=0; // 0, 15 or 30 degrees
     double throttle=1,fuel=0,thrust=0,lift=0,drag=0,alpha=0; // kg, N, degrees
     std::uint64_t steps=0,fraction=0;
     double seconds() const { return double(steps)/hz; }
@@ -87,6 +92,8 @@ struct PlaneFlight {
 
     void launch();
     void adjust(double power,double pitchDegrees,double bankDegrees=0);
+    void setFlaps(int degrees);
+    void rudder(double deltaDegrees);
     void setAutopilot(bool enabled);
     void advance(std::chrono::nanoseconds elapsed);
 private:

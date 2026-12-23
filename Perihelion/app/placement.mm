@@ -452,8 +452,10 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
     const auto [w,h]=ui.size;
     if (!a.layout) {
         const double y=a.airframe?92:80;
-        ui.button(Action::placeParts,NSMakeRect(w*.5-121,y,133,36),@"Place parts   P",true,true,mint);
-        ui.button(Action::partBalance,NSMakeRect(w*.5+18,y,103,36),@"Centers   C",a.showCenters,true,amber);
+        const double cell=std::min(119.,.108*w);
+        ui.button(Action::testControls,NSMakeRect(w*.5-1.5*cell+2,y,cell-4,36),@"Flight lab  T",true,true,cyan);
+        ui.button(Action::placeParts,NSMakeRect(w*.5-.5*cell+2,y,cell-4,36),@"Place parts  P",true,true,mint);
+        ui.button(Action::partBalance,NSMakeRect(w*.5+.5*cell+2,y,cell-4,36),@"Centers  C",a.showCenters,true,amber);
         return;
     }
     const Area area(ui.size);
@@ -469,7 +471,7 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
         box(NSMakeRect(14,h-66,w-28,52),13,panel,.97,.17);
         text(plane?@"Aircraft hangar":@"Rocket hangar",31,h-40,18,white,0,false,0,true);
         text(@"PLACE PARTS",194,h-41,11,cyan,0,true,1,true);
-        if(w>=1010) text(@"Rotate by dragging empty space",326,h-41,12,dim);
+        if(w>=1100) text(@"Rotate by dragging empty space",436,h-41,12,dim);
         box(NSMakeRect(left,b,p,t-b),14,panel,.96,.18);
         box(NSMakeRect(right,b,p,t-b),14,panel,.96,.18);
         text(@"ATTACHMENTS",x,t-22,11,cyan,0,true,1,true);
@@ -477,6 +479,7 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
         text(@"Symmetry",x,b+119,13,white,0,false,0,true);
         text(@"X",x+span,b+119,12,dim,1,true);
     }
+    ui.button(Action::testControls,NSMakeRect(282,h-56,std::min(w-716,126.),32),@"Flight lab  T",true);
     ui.button(Action::partUndo,NSMakeRect(w-428,h-56,60,32),@"Undo",false,!e.undo.empty());
     ui.button(Action::partRedo,NSMakeRect(w-362,h-56,60,32),@"Redo",false,!e.redo.empty());
     ui.button(Action::fit,NSMakeRect(w-296,h-56,51,32),@"Fit");

@@ -1,6 +1,7 @@
 #include "aviation.hpp"
 #include "attached.hpp"
 #include "clearance.hpp"
+#include "effects.hpp"
 #include <algorithm>
 #include <numbers>
 #include <span>
@@ -66,9 +67,16 @@ struct Layout {
     }
 };
 
-// Tapered wing in an arbitrary plane, with a rounded leading edge and
-// narrow hinge line on the control surface. Chords are measured along X.
-void foil(Mesh& m,V root,V tip,V normal,double chord,double taper,Color accent) {
+struct Surface {
+    double start,end,angle; // span fractions, degrees toward the local normal
+    Color color;
+};
+
+// Each door rotates rigidly about its swept spanwise hinge. The hinge
+// vector changes handedness between the port and starboard wing halves.
+// Clearance uses the original neutral skin envelope, excluding hardware.
+void foil(Mesh& m,V root,V tip,V normal,double chord,double taper,Color accent,
+          bool envelope,std::initializer_list<Surface> surfaces) {
     constexpr double offsets[]={-.50,-.29,-.27,.20,.43,.50};
     constexpr double thickness[]={.006,.032,.033,.053,.035,.005};
     constexpr double stations[]={0,.79,.84,.93,1};
@@ -76,24 +84,67 @@ void foil(Mesh& m,V root,V tip,V normal,double chord,double taper,Color accent) 
         const double width=chord*std::lerp(1.,taper,u);
         return (1-u)*root+u*tip+width*(V{offsets[i],0,0}+side*thickness[i]*normal);
     };
-    for (int i=0;i<5;++i) {
+    for (int i=envelope?0:2;i<5;++i) {
         for (int j=0;j<4;++j) {
             const double a=stations[j],b=stations[j+1];
             for (double s:{-1.,1.}) {
                 const auto color=j==3?accent:j==1?navy:i==1?slate:i==0||i==4||s<0?alloy:pearl;
                 m.quad(p(a,i,s),p(a,i+1,s),p(b,i+1,s),p(b,i,s),color);
             }
-            if (i==0 || i==4) {
-                const int k=i==0?0:5;
+            if (i==(envelope?0:2) || i==4) {
+                const int k=i==4?5:i;
                 m.quad(p(a,k,1),p(a,k,-1),p(b,k,-1),p(b,k,1),alloy);
             }
         }
         m.quad(p(1,i,-1),p(1,i+1,-1),p(1,i+1,1),p(1,i,1),accent);
     }
+    if (envelope) return;
+    auto axis=[&](double u){return p(u,1,0);};
+    const V direction=axis(1)-axis(0);
+    const double sign=direction.y*normal.z-direction.z*normal.y>0?1.:-1.;
+    auto section=[&](double a,double b,double angle,Color color,bool moving) {
+        const Hinge joint{axis(a),sign*direction,angle};
+        auto edge=[&](double u,double side,int k) {
+            return joint.apply(p(u,k,side));
+        };
+        for (double s:{-1.,1.}) {
+            const auto backA=edge(a,s,0),backB=edge(b,s,0);
+            const auto lipA=edge(a,s,1),lipB=edge(b,s,1);
+            const auto stripeA=backA+.18*(lipA-backA),stripeB=backB+.18*(lipB-backB);
+            m.quad(backA,backB,stripeB,stripeA,moving?navy:slate);
+            m.quad(stripeA,stripeB,lipB,lipA,color);
+        }
+        for (double u:{a,b}) m.quad(edge(u,-1,0),edge(u,-1,1),edge(u,1,1),edge(u,1,0),navy);
+        for (int k:{0,1}) m.quad(edge(a,-1,k),edge(a,1,k),edge(b,1,k),edge(b,-1,k),navy);
+        if (!moving) return;
+        // Hinge knuckles and a short actuator from the fixed skin to a
+        // horn on the moving surface make small deflections legible.
+        for (double t:{.13,.53,.87}) {
+            const auto u=std::lerp(a,b,t),du=(b-a)*.032;
+            const double r=chord*std::lerp(1.,taper,u)*.045;
+            m.beam(axis(u-du),axis(u+du),r,alloy,8);
+            m.beam(axis(u-du*.46),axis(u+du*.46),r*1.04,navy,8);
+        }
+        const auto u=std::lerp(a,b,.30);
+        const auto fixed=.4*p(u,3,1)+.6*p(u,2,1)+.045*normal;
+        const auto horn=joint.apply(.54*p(u,1,1)+.46*p(u,0,1)+.067*normal);
+        m.beam(horn,.54*edge(u,1,1)+.46*edge(u,1,0),.024,slate);
+        m.beam(fixed,horn,.015,navy);
+        m.beam(fixed,.57*fixed+.43*horn,.032,alloy);
+    };
+    m.beam(axis(0),axis(1),.019*chord,navy,8);
+    double last=0;
+    for (const auto& device:surfaces) {
+        section(last,device.start-.004,0,alloy,false);
+        section(device.start,device.end,device.angle,device.color,true);
+        last=device.end+.004;
+    }
+    section(last,1,0,accent,false);
 }
 } // namespace
 
-static void standardParts(Mesh& m,const solar::Aircraft& d,clearance::detail::Solids* solids) {
+static void standardParts(Mesh& m,const solar::Aircraft& d,clearance::detail::Solids* solids,
+                          solar::Deflection def={},solar::Stress stress={}) {
     std::size_t mark=0;
     auto capture=[&](int id,double side=1.) {
         if (solids) clearance::detail::capture(*solids,id,side<0,m,mark);
@@ -102,7 +153,16 @@ static void standardParts(Mesh& m,const solar::Aircraft& d,clearance::detail::So
     const Layout layout{d};
     const double L=layout.L, y=layout.y;
     const double r=L*.054, canopy=L*.047;
-    shell(m,0,fuselage(L,y),pearl,true);
+    const auto body=fuselage(L,y);
+    const bool broken=stress.failed() && stress.group<0;
+    const bool split=broken && stress.member==solar::Member::airframe;
+    const auto seam=V{.19*L,y,0};
+    if (split) {
+        shell(m,0,std::span(body).first(5),pearl,true);
+        m.cylinder(seam,seam+V{.05,0,0},r,r,navy,16);
+    }
+    const auto nose=m.faces.size();
+    shell(m,0,std::span(body).subspan(split?4:0),pearl,true);
     const double deck=y+r*.77;
     mark=m.faces.size();
     shell(m,0,{{.027*L,deck,.01,.04},{.15*L,deck,.90*canopy,.78*canopy},
@@ -129,33 +189,60 @@ static void standardParts(Mesh& m,const solar::Aircraft& d,clearance::detail::So
     };
     const double tire=layout.tire, tail=layout.tailX;
     wheel(.32*L,0,.81*tire,{.29*L,y-.22,0});
+    if (split) fracture(m,nose,{seam,{0,0,1},-21.},{.93,.23,.49},r);
     m.beam(layout.spine(tail),{tail,y+.24,0},.102,slate);
     m.beam(layout.spine(layout.wingX),{layout.wingX,y-.12,0},.12,slate);
     for (double s:{-1.,1.}) {
         const double span=layout.span,sweep=layout.sweep;
         const V tip{layout.wingX-span*sweep,y+.18,s*span};
+        const bool damaged=broken && stress.copy==int(s<0);
+        const auto wingStart=m.faces.size();
         mark=m.faces.size();
-        foil(m,{layout.wingX,y-.12,0},tip,{0,1,0},wing.area/(.69*wing.span),.38,teal);
+        const V root{layout.wingX,y-.12,0};
+        foil(m,root,tip,{0,1,0},wing.area/(.69*wing.span),.38,teal,solids!=nullptr,
+             {{.16,.54,-def.flap,0x4583b5},{.565,.935,s*def.aileron,0xffac41}});
         capture(clearance::wing,s);
         m.box(tip,{.17,.094,.086},s>0?0x37ebb1:0xff5446);
+        // A tank close to the wing rides on that wing. A separately
+        // positioned tank stays attached by its own fuselage beam.
+        const bool onWing=std::abs(d.tankStation-d.wingStation)*L<=.25;
+        auto fuelTank=[&] {
+            const auto [a,h,z]=layout.handle(4,s);
+            const double w=d.tank==2?.233:d.tank==0?.17:.11;
+            m.box({a,h+.08,z},{.81,.32,.068},slate);
+            if (!onWing) m.beam({a,h+.19,z},layout.spine((d.tankStation-.5)*L),.079,slate);
+            mark=m.faces.size();
+            shell(m,z,{{a-6*w,h,.01,.01},{a-2*w,h,w,w},{a+3*w,h,w,w},{a+5*w,h,.01,.01}},navy);
+            capture(clearance::tank,s);
+            shell(m,z,{{a+2*w,h,w+.01,w+.01},{a+2.6*w,h,w+.01,w+.01}},ember);
+        };
+        if (onWing) fuelTank();
+        if (damaged && stress.member==solar::Member::wing)
+            fracture(m,wingStart,{root,{1,0,0},-s*31.},{-.67,.16,s*1.02},.69);
+        if (!onWing) fuelTank();
         const auto gear=layout.handle(3,s);
         const V upper{gear.x+.039*L,y-.115,s*.83};
         wheel(gear.x,gear.z,tire,upper);
         m.beam(upper,layout.spine(gear.x),.08,slate);
         mark=m.faces.size();
+        const auto tailStart=mark;
         if (d.tail==1)
-            foil(m,{tail+.015*L,y+.21,0},{tail-.105*L,y+1.94,s*2.02},{0,.76,-s*.65},1.63,.37,ember);
+            foil(m,{tail+.015*L,y+.21,0},{tail-.105*L,y+1.94,s*2.02},{0,.76,-s*.65},1.63,.37,ember,
+                 solids!=nullptr,{{.10,.925,.76*def.elevator-s*.65*def.rudder,teal}});
         else {
-            foil(m,{tail,y+.25,0},{tail-.089*L,y+.42,s*2.35},{0,1,0},1.58,.40,teal);
+            foil(m,{tail,y+.25,0},{tail-.089*L,y+.42,s*2.35},{0,1,0},1.58,.40,teal,
+                 solids!=nullptr,{{.13,.91,def.elevator,teal}});
             if (s>0 || d.tail==2) {
                 capture(clearance::tail,s);
                 mark=m.faces.size();
                 const double z=d.tail==2?s*1.1:0;
                 foil(m,{tail-.013*L,y+.27,z},{tail-.114*L,y+(d.tail==2?1.99:2.48),z*1.25},
-                     {0,0,1},1.83,.34,ember);
+                     {0,0,1},1.83,.34,ember,solids!=nullptr,{{.12,.91,def.rudder,ember}});
             }
         }
         capture(clearance::tail,s);
+        if (damaged && stress.member==solar::Member::tail)
+            fracture(m,tailStart,{{tail,y+.24,0},{1,0,1},s*34.},{-.95,.45,s*.74},.58);
 
         // Two rear-mounted engine pods. The jet catalogue gives total thrust.
         const double size=layout.size;
@@ -170,21 +257,12 @@ static void standardParts(Mesh& m,const solar::Aircraft& d,clearance::detail::So
         m.cylinder(axis(2.13),axis(2.42),.34*size,.02,alloy,12);
         m.cylinder(axis(-3.03),axis(-3),.61*size,.61*size,rubber,16);
         capture(clearance::jet,s);
-        const auto [a,h,z]=layout.handle(4,s);
-        const double w=d.tank==2?.233:d.tank==0?.17:.11;
-        m.box({a,h+.08,z},{.81,.32,.068},slate);
-        if (std::abs(d.tankStation-d.wingStation)*L>.25)
-            m.beam({a,h+.19,z},layout.spine((d.tankStation-.5)*L),.079,slate);
-        mark=m.faces.size();
-        shell(m,z,{{a-6*w,h,.01,.01},{a-2*w,h,w,w},{a+3*w,h,w,w},{a+5*w,h,.01,.01}},navy);
-        capture(clearance::tank,s);
-        shell(m,z,{{a+2*w,h,w+.01,w+.01},{a+2.6*w,h,w+.01,w+.01}},ember);
     }
 }
 
-void airplane(Mesh& m,const solar::Aircraft& d) {
-    standardParts(m,d,nullptr);
-    attached::plane(m,d);
+void airplane(Mesh& m,const solar::Aircraft& d,solar::Deflection def,solar::Stress stress) {
+    standardParts(m,d,nullptr,def,stress);
+    attached::plane(m,d,stress);
 }
 
 void airfield(Mesh& m) {

@@ -284,7 +284,7 @@ void layouts() {
     solar::PlaneFlight forward(ac);
     forward.launch();
     forward.advance(20s);
-    check(forward.phase==solar::PlaneFlight::Phase::crashed && forward.pitch>30 &&
+    check(forward.phase==solar::PlaneFlight::Phase::crashed && std::abs(forward.pitch-22.52)<2 &&
           forward.strike==solar::PlaneFlight::Strike::tail && forward.y>0,"Forward panels should cause a tail strike");
     std::cout << "Forward panels caused a tail strike at " << forward.seconds() << " s, pitch " << forward.pitch << " deg\n";
     capture(d,@"plane-forward.png");

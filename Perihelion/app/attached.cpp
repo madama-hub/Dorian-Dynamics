@@ -187,12 +187,16 @@ V anchor(const solar::Aircraft& d,const Attachment& a,int copy) {
     return V{x,y,0}+(radius(d,a.station,a.angle)+a.offset)*wingRay(a,copy);
 }
 
-void stage(Mesh& m,const solar::Rocket& d,int index,double baseY) {
+void stage(Mesh& m,const solar::Rocket& d,int index,double baseY,solar::Stress stress) {
     const double h=d.stages[index].height();
     for (const auto& a:d.parts) if (a.stage==index) {
         for (int i=0;i<a.copies;++i) {
             const auto o=rocketRay(a,i);
-            radialPart({m,stagePoint(a,i,h,baseY),{0,1,0},o,{o.z,0,-o.x}},a,h);
+            const auto first=m.faces.size();
+            const Mount b{m,stagePoint(a,i,h,baseY),{0,1,0},o,{o.z,0,-o.x}};
+            radialPart(b,a,h);
+            if (stress.failed() && stress.group==int(&a-d.parts.data()) && stress.copy==i)
+                fracture(m,first,{b.pivot,b.side,-22.},1.85*o+V{0,-1.,0},.86);
         }
     }
 }
@@ -209,7 +213,7 @@ void boosterPlumes(Mesh& m,const solar::Rocket& d,int active,double time,double 
     }
 }
 
-void plane(Mesh& m,const solar::Aircraft& d) {
+void plane(Mesh& m,const solar::Aircraft& d,solar::Stress stress) {
     const double L=solar::airframes[d.airframe].length,y=solar::landingGears[d.gear].height+.1;
     for (const auto& a:d.parts) {
         for (int i=0;i<a.copies;++i) {
@@ -218,7 +222,10 @@ void plane(Mesh& m,const solar::Aircraft& d) {
             const double x=std::clamp(p.x,-.4*L,.4*L);
             const V root{x,y+.28*std::clamp(-x/L*4.-.65,0.,1.),0};
             pylon(b,root,root+V{x>0?-.64:.64,0,0},a.offset,.088);
+            const auto first=m.faces.size();
             planePart(b,a);
+            if (stress.failed() && stress.group==int(&a-d.parts.data()) && stress.copy==i)
+                fracture(m,first,{p,b.side,29.},.85*o+V{-.62,.24,0},.43);
         }
     }
 }

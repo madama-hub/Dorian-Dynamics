@@ -7,6 +7,7 @@
 #include "ascent.hpp"
 #include "entry.hpp"
 #include "aircraft.hpp"
+#include "controls.hpp"
 #include <optional>
 
 namespace viewer {
@@ -37,7 +38,10 @@ enum class Action {
     placeParts, partA, partB, partC, partSelect, partUndo, partRedo, partDelete, partDuplicate, partSnap,
     partSym1,partSym2,partSym3,partSym4,partSym6,partSym8,partSymCycle,
     partPrev,partNext,partForward,partBack,partLeft,partRight,partIn,partOut,partReset,partBalance,
-    partHandle, partCanvas, partCancel, partSideView, partTopView, partFuel, partConflict, partStage
+    partHandle, partCanvas, partCancel, partSideView, partTopView, partFuel, partConflict, partStage,
+    testControls, testReset, testDetail, testSpeed, testAlpha, testFill, testElevator, testAileron,
+    testRudder, testFlap, testGimbalY, testGimbalZ, testGraph,
+    rudderLeft, rudderRight, rudderCenter, cycleFlaps, toggleGimbal
 };
 
 constexpr Action follow(int number) {
@@ -85,6 +89,12 @@ struct Atlas : SolarSnapshot {
     };
     std::optional<LayoutEdit> layout;
     bool showCenters=true;
+    // Transient bench settings. Leave the parked flight and draft unchanged.
+    bool testingControls=false,testDetail=false;
+    ChaseCamera pretestChase{};
+    solar::Deflection testDeflection{};
+    double testSpeed=75,testAlpha=0,testFill=1;
+    int testStage=0;
     solar::Rocket design;
     solar::Aircraft planeDesign;
     std::optional<solar::Aircraft> airframe;

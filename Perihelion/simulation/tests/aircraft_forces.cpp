@@ -101,7 +101,9 @@ void balance() {
     auto shifted=airborne(forward);
     standard.advance(step);
     shifted.advance(step);
-    check(std::abs(standard.pitchRate)<1e-10 && shifted.pitchRate>0,"Shifted wing must pitch up from stock trim");
+    // Servos start at neutral and cannot supply instant trim at t=0.
+    check(shifted.pitchRate>standard.pitchRate && shifted.pitchRate>0 &&
+          shifted.moment.z>standard.moment.z,"Moving the wing forward must increase pitch-up torque");
     Aircraft shortTail;
     shortTail.tailStation=.47;
     auto reduced=airborne(shortTail);
@@ -110,8 +112,15 @@ void balance() {
     reduced.advance(100ms);
     check(reduced.pitchRate<standard.pitchRate,"Moving the tail near the CG should reduce pitch authority");
 
-    // V1 stored the same design and track-aligned attitude without rates.
+    // Remove V3 controls and stress, then V2 rates, moment and strike.
     auto legacy=save(standard);
+    legacy[0]=2;
+    legacy.resize(legacy.size()-6*sizeof(double)-4*sizeof(std::uint64_t));
+    StateReader previous{legacy};
+    auto v2=aircraftState::readFlight(previous);
+    previous.finish();
+    check(v2.pitchRate==standard.pitchRate && v2.deflection==Deflection{} &&
+          !v2.stress.failed(),"V2 flight import");
     legacy[0]=1;
     legacy.resize(legacy.size()-6*sizeof(double)-sizeof(std::uint64_t));
     StateReader old{legacy};

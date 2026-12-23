@@ -1,6 +1,7 @@
 #pragma once
 
 #include "aircraft.hpp"
+#include "controls.hpp"
 #include "mesh.hpp"
 #include "rocket.hpp"
 
@@ -14,7 +15,7 @@ double radius(const solar::Aircraft&,double station,double angle);
 three::V handle(const solar::Aircraft&,int category,int side=1);
 
 // baseY is relative to the bottom of the current stack, or zero for debris.
-void stage(three::Mesh&,const solar::Rocket&,int index,double baseY=0);
+void stage(three::Mesh&,const solar::Rocket&,int index,double baseY=0,solar::Stress={});
 void boosterPlumes(three::Mesh&,const solar::Rocket&,int active,double time,double power,double altitude);
-void plane(three::Mesh&,const solar::Aircraft&);
+void plane(three::Mesh&,const solar::Aircraft&,solar::Stress={});
 } // namespace viewer::attached

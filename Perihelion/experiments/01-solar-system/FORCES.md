@@ -1,5 +1,7 @@
 # Why does one more engine turn the plane? · Perihelion 0.29
 
+The flight measurements below describe 0.29. [The 0.30 comparison](CONTROLS.md#repeat-the-checks) includes finite actuator travel and the new load limits.
+
 From the repository root, run `open -n Perihelion/Perihelion.app`. Press **A** for the aircraft hangar or **W** for the rocket hangar. The vehicles and aerodynamic coefficients are fictional. All distances in the physics model are in metres.
 
 ## Try it in the hangar

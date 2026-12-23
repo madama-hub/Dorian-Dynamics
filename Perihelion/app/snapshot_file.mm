@@ -91,6 +91,7 @@ void openFile(NSURL* url, Display& display, bool allowStudy) {
         a.airframe.reset();
         a.blueprint.reset();
         a.layout.reset();
+        a.testingControls=false;
         if (aircraft) {
             a.airframe=plane;
             a.chase={-.68,.31,1,0};
@@ -101,7 +102,7 @@ void openFile(NSURL* url, Display& display, bool allowStudy) {
         }
         a.cinematic=a.flightMap=false;
     } else if (contents.starts_with(checkpoint::header) || contents.starts_with(checkpoint::legacyHeader)
-               || contents.starts_with(checkpoint::v9Header)) {
+               || contents.starts_with(checkpoint::v9Header) || contents.starts_with(checkpoint::v10Header)) {
         auto loaded=checkpoint::decode(contents);
         display.atlas.emplace(std::move(loaded));
         display.parkedAtlas.reset();

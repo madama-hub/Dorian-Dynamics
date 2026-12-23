@@ -201,7 +201,9 @@ Atlas decode(std::string_view bytes) {
     // Missions 8, 9 and 10 stored rocket formats 1, 2 and 3 respectively,
     // including the assemblies in both potential orbital histories.
     const int rocketVersion=bytes.starts_with(legacyHeader)?1:bytes.starts_with(v9Header)?2:3;
-    auto r=unpack(bytes,rocketVersion==1?legacyHeader:rocketVersion==2?v9Header:header,maxBytes);
+    const auto tag=rocketVersion==1?legacyHeader:rocketVersion==2?v9Header:
+        bytes.starts_with(v10Header)?v10Header:header;
+    auto r=unpack(bytes,tag,maxBytes);
     check(r.word()==solar::Ascent::hz && r.word()==solar::Ground::hz);
     if (rocketVersion>=2) check(r.word()==solar::PlaneFlight::hz);
     Atlas a{SolarSnapshot::decode(r.block(Snapshot::maxBytes))};
@@ -214,7 +216,7 @@ Atlas decode(std::string_view bytes) {
     readVehicle(r,a.mapVehicle,a.mapStage,a.time,rocketVersion);
     if (r.flag()) a.ground=solar::flightState::readGround(r);
     if (r.flag()) {
-        a.ascent=solar::flightState::readAscent(r,a.design);
+        a.ascent=solar::flightState::readAscent(r,a.design,tag==header);
         a.ascent->terrain=terrain;
         check(a.ascent->phase==solar::Ascent::Phase::ready || a.ascent->planeDegrees==a.launchInclination);
     }

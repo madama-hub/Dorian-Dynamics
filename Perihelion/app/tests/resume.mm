@@ -43,7 +43,8 @@ void same(const Atlas& a,const Atlas& b) {
                 x.waiting==y.waiting && x.mass()==y.mass() && x.stageFuel()==y.stageFuel() &&
                 x.lastSeparationTime==y.lastSeparationTime && x.planeDegrees==y.planeDegrees &&
                 x.autopilot==y.autopilot && x.throttle==y.throttle && x.heatLoad==y.heatLoad &&
-                x.localBasis()==y.localBasis() && x.attitude.omega==y.attitude.omega,"Ascent diverged");
+                x.localBasis()==y.localBasis() && x.attitude.omega==y.attitude.omega &&
+                x.gimbalEnabled==y.gimbalEnabled && x.deflection==y.deflection && x.stress==y.stress,"Ascent diverged");
     }
     if (a.orbital) {
         const auto& x=*a.orbital;

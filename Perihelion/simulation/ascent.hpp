@@ -31,6 +31,10 @@ struct Ascent {
     double load=0, peakLoad=0, dynamicPressure=0, peakQ=0, insertionDv=0; // g, g, Pa, Pa, m/s
     double heatRate=0, peakHeatRate=0, heatLoad=0; // W/m², W/m², J/m²
     Attitude attitude{};
+    static constexpr double gimbalLimit=RocketBody::gimbalLimit,gimbalRate=RocketBody::gimbalRate;
+    Deflection deflection{};
+    Stress stress{};
+    bool gimbalEnabled=true;
     double (*terrain)(perihelion::Vec3 unitUp)=nullptr;
     int planeDegrees=0;
     bool autopilot=true;
@@ -57,6 +61,7 @@ struct Ascent {
     bool separate();
     void adjust(double power,double pitchDegrees,double yawDegrees=0,double rollDegrees=0);
     void setAutopilot(bool enabled);
+    void setGimbal(bool enabled);
     void abort();
     double angularRate() const; // degrees per second
     std::array<perihelion::Vec3,3> localBasis() const; // vehicle axes in east/up/south
@@ -67,7 +72,7 @@ private:
     // Stored numerically in saved flights. Append new codes at the end.
     enum class Failure {
         none, aborted, badDesign, liftoff, impact, timeout, empty, transverse,
-        low, high, impulse, insufficientFuel, spin, count
+        low, high, impulse, insufficientFuel, spin, structure, count
     };
     Failure failure=Failure::none;
     int active=0;
@@ -76,7 +81,8 @@ private:
     void attach(int index);
     void fail(Failure code);
     double commandedThrust() const;
-    Attitude turn(double fuelUsed,const RocketBody* body,perihelion::Vec3 midV,double density);
+    Attitude turn(const RocketBody& body,perihelion::Vec3 midV,double density,Deflection& midDeflection);
+    void refreshLoads();
     void readAngles();
     void step();
     void circularize();
