@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Perihelion VERSION 0.32.0 LANGUAGES CXX)
+project(Perihelion VERSION 0.33.0 LANGUAGES CXX)
 include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -144,6 +144,7 @@ if(APPLE)
   set(CMAKE_OBJCXX_STANDARD_REQUIRED YES)
   add_library(mac_map app/display.mm app/atlas.mm app/lunar.mm app/spacecraft.mm app/maneuver.mm
               app/ground.mm app/mission.mm app/spheres.cpp app/snapshot_file.mm app/checkpoint.mm
+              app/history.mm app/transport.mm
               app/builder.mm app/aviation.mm app/cockpit.mm app/aircraft_models.cpp app/attached.cpp app/placement.mm app/clearance.cpp app/tracking.mm app/lab.mm
               app/spaceport.mm app/flight_map.mm app/mesh.cpp app/models.cpp app/landscape.mm app/raster.cpp app/world.cpp app/gpu.mm
               app/effects.cpp app/weather.cpp app/lighting.cpp app/orbital_flight.mm)

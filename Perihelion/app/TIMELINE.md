@@ -1,6 +1,12 @@
-# Rewinding a simulation · Perihelion 0.3 through 0.32
+# Rewinding a simulation · Perihelion 0.3 through 0.33
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+## Flight history in 0.33
+
+Mission 14 adds a local flight recording and the last accepted orbital recording. Aircraft record 6 adds gear, strut, tire and liquid state. The earlier readers initialize missing liquid modes at rest. Older missions can start recording when play resumes. No pre-save flight controls can be inferred from those files.
+
+The [recorder](history.mm) indexes immutable vehicle records by physical time. A live copy detaches when edited. Each recording shares an orbital trajectory across its hardware records. A separate trajectory is saved only when scrubbing into an earlier phase would otherwise leave the future orbit out of the file. A mission can occupy up to 320 MiB, with up to 250,000 records per recording and a 1 MiB maximum per vehicle record. Each embedded solar history retains its 64 MiB limit. A saved review reopens paused with later frames available. The [flight guide](../experiments/01-solar-system/REWIND.md) covers branching, the map and limits.
 
 ## Piloted flight in 0.32
 

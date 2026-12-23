@@ -4,6 +4,7 @@
 
 namespace viewer::missionView {
 void advance(Atlas& a, std::chrono::nanoseconds elapsed);
+void integrate(Atlas& a, std::chrono::nanoseconds elapsed);
 void draw(const Atlas& a, NSSize size, Action hovered);
 void perform(Atlas& a, Action action);
 Action pick(const Atlas& a, NSPoint point, NSSize size);

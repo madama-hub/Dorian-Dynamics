@@ -7,14 +7,17 @@ inline constexpr std::string_view v9Header="Perihelion 9 | mission | SI | LE64\n
 inline constexpr std::string_view v10Header="Perihelion 10 | mission | SI | LE64\n";
 inline constexpr std::string_view v11Header="Perihelion 11 | mission | SI | LE64\n";
 inline constexpr std::string_view v12Header="Perihelion 12 | mission | SI | LE64\n";
-inline constexpr std::string_view header="Perihelion 13 | mission | SI | LE64\n";
+inline constexpr std::string_view v13Header="Perihelion 13 | mission | SI | LE64\n";
+inline constexpr std::string_view header="Perihelion 14 | mission | SI | LE64\n";
 inline constexpr std::string_view legacyRocketHeader="Perihelion rocket 1 | SI | LE64\n";
 inline constexpr std::string_view v2RocketHeader="Perihelion rocket 2 | SI | LE64\n";
 inline constexpr std::string_view rocketHeader="Perihelion rocket 3 | SI | LE64\n";
 inline constexpr std::string_view planeHeader="Perihelion plane 1 | SI | LE64\n";
 // Two independent histories may coexist during an uncommitted launch.
 // Each still has its own 64 MiB limit, including its legacy checksum.
-inline constexpr std::size_t maxBytes=2*Snapshot::maxBytes+1024*1024;
+inline constexpr std::size_t maxBytes=3*Snapshot::maxBytes+128*1024*1024;
+history::Frame frame(const Atlas&,history::Kind,int scale);
+void restoreFrame(Atlas&,const history::Frame&);
 inline constexpr std::size_t maxRocketBytes=4096;
 inline constexpr std::size_t maxPlaneBytes=4096;
 

@@ -3,6 +3,7 @@
 #include "attachments.hpp"
 #include "centers.hpp"
 #include "controls.hpp"
+#include "slosh.hpp"
 #include <array>
 #include <vector>
 
@@ -51,11 +52,14 @@ struct RocketLoads {
 };
 
 // Indices refer to the original vehicle. For a side tank, tank is -1 and
-// group/copy identify the mount. Center is the centroid of settled liquid.
+// group/copy identify the mount. Center includes the liquid displacement.
 struct TankState {
     int stage, tank, group, copy;
     double fuel, capacity;
     perihelion::Vec3 center;
+    double radius=0,length=0;
+    perihelion::Vec3 offset{},velocity{};
+    int surface=-1;
 };
 
 struct RocketBody {
@@ -71,10 +75,12 @@ struct RocketBody {
     std::vector<Surface> surfaces;
     std::vector<TankState> propellant;
     Vec3 center{},thrustPoint{},finCenter{};
+    Vec3 liquidMomentum{}; // angular momentum of liquid motion relative to the bus, kg m²/s
     double mass=0,power=0,finArea=0,corePower=0;
     Vec3 diagonal{},offDiagonal{}; // inertia tensor, kg m². Off diagonal order xy, xz, yz
     Vec3 momentum(Vec3 omega) const;
     Vec3 acceleration(Vec3 torque,Vec3 omega) const;
+    bool advanceSlosh(Slosh& slosh,double dt,Vec3 specific,Vec3 omega,Vec3 alpha);
     RocketLoads loads(double thrust,double density,Vec3 airVelocity,Vec3 omega={},
                       Deflection deflection={},double dragFactor=1.) const;
 };
@@ -97,7 +103,8 @@ struct Rocket {
     double stageThrust(int index,double pressure=101325.) const;
     double stageExhaustSpeed(int index,double pressure=101325.) const;
     double dragArea(int active=0) const;
-    RocketBody body(int active=0,double activeFill=1.,double payloadUsed=0.) const;
+    RocketBody body(int active=0,double activeFill=1.,double payloadUsed=0.,
+                    const Slosh& slosh={}) const;
     double height(int active=0) const;
     bool operator==(const Rocket&) const = default;
 };

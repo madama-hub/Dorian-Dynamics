@@ -75,6 +75,14 @@ public:
     void restart();
     Ticks currentTicks() const { return now_; }
     Ticks latestTicks() const { return latest_; }
+    void seekTicksExact(Ticks target) {
+        moveTo(target<latest_?target:latest_);
+        paused_=true;
+        reverse_=false;
+    }
+    void discardFuture() {
+        if (run_.inFlight() && now_<latest_) branchFlight();
+    }
     static Timeline restore(Ticks now, Ticks latest, double rate,
                             std::vector<perihelion::Bodies> daily, std::optional<Flight> flight = {});
 

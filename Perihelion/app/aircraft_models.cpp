@@ -141,10 +141,103 @@ void foil(Mesh& m,V root,V tip,V normal,double chord,double taper,Color accent,
     }
     section(last,1,0,accent,false);
 }
+// A local basis keeps the tyre, rotating rim and fixed brake in the same
+// steering plane. Positive spin carries the top of the wheel toward +X.
+void rollingWheel(Mesh& m,V hub,double radius,V front,V up,V axle,double angle,double slip) {
+    const double tau=2*std::numbers::pi;
+    auto disc=[&](double a) { return std::cos(a)*front+std::sin(a)*up; };
+    auto point=[&](double depth,double r,double a) {
+        return hub+radius*(depth*axle+r*disc(a-angle));
+    };
+    struct Profile { double depth,r; Color c; };
+    constexpr Profile tire[]{{-.38,.51,rubber},{-.38,.76,0x243140},{-.31,.92,rubber},
+        {-.22,1.,0x192331},{-.036,1.,0x24303a},{0,.965,rubber},{.036,1.,rubber},
+        {.22,1.,0x24303a},{.31,.92,0x192331},{.38,.76,rubber},{.38,.51,0x243140}};
+    for (int i=0;i<20;++i) {
+        const double a=tau*i/20,b=tau*(i+1)/20;
+        for (std::size_t k=1;k<std::size(tire);++k) {
+            const auto lo=tire[k-1],hi=tire[k];
+            const bool marker=i==0 && (k==1 || k==std::size(tire)-1);
+            m.quad(point(lo.depth,lo.r,a),point(lo.depth,lo.r,b),
+                   point(hi.depth,hi.r,b),point(hi.depth,hi.r,a),marker?pearl:hi.c);
+        }
+    }
+    const V half=(.4*radius)*axle;
+    m.cylinder(hub-half,hub+half,.54*radius,.54*radius,alloy,16);
+    m.cylinder(hub-1.024*half,hub+1.024*half,.44*radius,.44*radius,slate,16);
+    m.cylinder(hub-1.17*half,hub+1.17*half,.19*radius,.19*radius,navy,10);
+    for (double s:{-1.,1.}) {
+        for (int k=0;k<6;++k) {
+            const double a=tau*k/6;
+            m.quad(point(.416*s,.18,a-.28),point(.416*s,.18,a+.28),
+                   point(.416*s,.49,a+.19),point(.416*s,.49,a-.09),k?pearl:ember);
+        }
+        // A caliper stays on the fixed fork as the hub turns inside it.
+        const V p=hub+s*1.08*half-.33*radius*front;
+        m.beam(p-.14*radius*up,p+.14*radius*up,.092*radius,
+               std::abs(slip)>4.?ember:navy,5);
+    }
+}
+
+void leg(Mesh& m,const Layout& layout,int index,double extension,double compression,
+         double steer,double angle,double slip,bool collapsed) {
+    const auto& d=layout.d;
+    const double s=index==0?0.:index==1?1.:-1.;
+    const auto wheel=solar::wheelHub(d,index,extension,compression);
+    const auto radius=solar::wheelRadius(d,index);
+    const double L=layout.L,y=layout.y;
+    const auto anchor=index==0?V{.29*L,y-.22,0}:V{(d.gearStation-.461)*L,y-.115,s*.83};
+    const double fold=(1.-extension)*std::numbers::pi*.5;
+    const double c=std::cos(s*fold),b=std::sin(s*fold);
+    const V up{0,c,b};
+    const V front{std::cos(steer),-b*std::sin(steer),c*std::sin(steer)};
+    const V axle{-std::sin(steer),-b*std::cos(steer),c*std::cos(steer)};
+    const V direction=wheel-anchor;
+    auto along=[&](double t) { return anchor+t*direction; };
+    const V fork=along(.82);
+    // The chrome piston slides into a fixed-length sleeve. Both sides
+    // of the fork terminate on the physical axle, even on partial travel.
+    const double tube=std::min(.72,.42*y/std::max(.03,norm(direction)));
+    m.beam(anchor,along(tube),.078,slate,8);
+    m.beam(along(tube*.85),along(tube),.084,collapsed?ember:teal,8);
+    m.beam(along(tube),fork,.051,pearl,8);
+    m.beam(along(.78),along(.83),.071,navy,8);
+    for (double side:{-1.,1.}) {
+        const V arm=side*.51*radius*axle;
+        m.beam(fork,fork+arm,.037,slate);
+        m.beam(fork+arm,wheel+arm,.031,alloy);
+    }
+    m.beam(wheel-.57*radius*axle,wheel+.57*radius*axle,.04,slate);
+    // Folding drag brace, hinge pin, and a contrasting service line.
+    const V stay=anchor+V{.31,0,0};
+    const V hinge=along(.36)+(.19+.17*std::sin(fold)+compression*.32)*front;
+    m.beam(stay,hinge,.036,alloy);
+    m.beam(hinge,along(.69),.029,slate);
+    m.beam(hinge-.052*axle,hinge+.052*axle,.042,ember,6);
+    m.beam(anchor-.055*front,fork-.075*front,.012,navy,5);
+    rollingWheel(m,wheel,radius,front,up,axle,angle,slip);
+
+    // Split bay doors fold against the belly when the gear is stowed.
+    for (double side:{-1.,1.}) {
+        if (s && s!=side) continue;
+        const double half=index?.29:.148;
+        const V edge{index?(d.gearStation-.5)*L:.32*L-.52*y,
+                     index?y-.32:y-.41,side*2.*half};
+        const double open=std::min(1.,.24*extension+1.25*std::sin(extension*std::numbers::pi));
+        const Hinge door{edge,{1,0,0},-side*open*79.};
+        auto p=[&](double x,double width) {
+            return door.apply(edge+V{x,.023*width,-side*width*half*1.97});
+        };
+        m.quad(p(-.52,0),p(.52,0),p(.43,.88),p(-.48,.88),alloy);
+        m.quad(p(-.48,.88),p(.43,.88),p(.42,1),p(-.47,1),collapsed?ember:navy);
+        m.beam(p(-.43,0),p(.39,0),.022,slate);
+        m.beam(anchor,p(-.24,0),.028,slate);
+    }
+}
 } // namespace
 
 static void standardParts(Mesh& m,const solar::Aircraft& d,clearance::detail::Solids* solids,
-                          solar::Deflection def={},solar::Stress stress={}) {
+                          solar::Deflection def={},solar::Stress stress={},bool withGear=true) {
     std::size_t mark=0;
     auto capture=[&](int id,double side=1.) {
         if (solids) clearance::detail::capture(*solids,id,side<0,m,mark);
@@ -174,6 +267,9 @@ static void standardParts(Mesh& m,const solar::Aircraft& d,clearance::detail::So
     // Include only the raised canopy above the wing carry-through.
     if (solids) for (auto& v:solids->back().vertices) v.y=std::max(v.y,deck-.15*r);
     auto wheel=[&](double x,double z,double size,V top) {
+        if (!withGear) return;
+        if (!solids) return leg(m,layout,z==0?0:z>0?1:2,1.,.06,0,0,0,false);
+        // Preserve the neutral clearance envelope in the assembly editor.
         const V hub{x,size,z};
         const int id=z==0?clearance::noseGear:clearance::gear;
         mark=m.faces.size();
@@ -260,9 +356,18 @@ static void standardParts(Mesh& m,const solar::Aircraft& d,clearance::detail::So
     }
 }
 
-void airplane(Mesh& m,const solar::Aircraft& d,solar::Deflection def,solar::Stress stress) {
-    standardParts(m,d,nullptr,def,stress);
+void airplane(Mesh& m,const solar::Aircraft& d,solar::Deflection def,solar::Stress stress,bool withGear) {
+    standardParts(m,d,nullptr,def,stress,withGear);
     attached::plane(m,d,stress);
+}
+
+void landingGear(Mesh& m,const solar::PlaneFlight& f) {
+    const Layout layout{f.design};
+    for (int i=0;i<3;++i) {
+        const auto& w=f.wheels[i];
+        leg(m,layout,i,f.gearExtension,w.compression,w.steer,w.angle,w.contact?w.slip:0.,
+            f.strike==solar::PlaneFlight::Strike::gear);
+    }
 }
 
 void airfield(Mesh& m) {

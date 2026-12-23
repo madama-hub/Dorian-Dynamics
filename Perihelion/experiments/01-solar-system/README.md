@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.33 · Landing and replay
+
+[Fly a landing and rewind the approach](REWIND.md). The new source models liquid motion, moving mass properties and three independent wheel contacts. Recorded flight states include attitude, fuel and the changing landing gear. A build and numerical comparisons are pending.
+
 ## Perihelion 0.32 · Six degrees of freedom
 
 [Fly a loop, reverse course and use RCS in orbit](PILOT.md). Includes the current controls, the force and torque equations, fuel distribution and test results. Older walkthroughs describe the keys and calibration of their original release.

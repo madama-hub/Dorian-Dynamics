@@ -4,6 +4,8 @@ Perihelion is growing into a [scientific spaceflight game](Perihelion/DESIGN.md#
 
 [Perihelion 0.32](Perihelion/README.md) lets you [assemble a rocket and fly from the ground to orbit and back in 3D](Perihelion/experiments/01-solar-system/CONTINUOUS-FLIGHT.md). You can also explore the ten mutually gravitating bodies with no spacecraft present. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/LUNAR.md).
 
+[0.33 development source](Perihelion/experiments/01-solar-system/REWIND.md) adds moving fuel, retractable landing gear and recorded flight history. The macOS build and flight comparisons are pending.
+
 ## Getting started on your Mac
 
 The repository contains source code. On a fresh checkout, follow the [environment setup](Perihelion/experiments/01-solar-system/README.md#run-on-this-mac) and [Mac build instructions](Perihelion/README.md#build-and-test-on-this-mac) to create the application.

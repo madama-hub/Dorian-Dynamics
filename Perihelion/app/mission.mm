@@ -73,6 +73,10 @@ Action pick(const Atlas& a, NSPoint point, NSSize size) {
 }
 
 void advance(Atlas& a, std::chrono::nanoseconds elapsed) {
+    history::advance(a,elapsed);
+}
+
+void integrate(Atlas& a, std::chrono::nanoseconds elapsed) {
     if (a.ascent) {
         const bool failed=a.ascent->done();
         a.ascent->advance(elapsed);
@@ -194,6 +198,7 @@ void perform(Atlas& a, Action action) {
         a.orbital.reset();
         a.mapVehicle.reset();
         a.mapPilot.reset();
+        a.kept={};
         a.ground.reset();
         a.entry.reset();
         a.perform(Action::lunar);

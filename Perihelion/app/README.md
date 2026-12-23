@@ -1,4 +1,6 @@
-# Perihelion 0.32 · From orbital mechanics to a Mac window
+# Perihelion 0.33 · From orbital mechanics to a Mac window
+
+[Development build and flight guide](../experiments/01-solar-system/REWIND.md). Open the clock for flight history. **Comma** rewinds. **Space** pauses or replays. **Period** returns to the latest record. **Take control** starts a branch, as does steering in the past. In an aircraft use **V** for retractable gear, **A/D** to steer and hold **B** to brake. Inspect the selected tank with **U**. The build and flight comparisons for this source are pending.
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 

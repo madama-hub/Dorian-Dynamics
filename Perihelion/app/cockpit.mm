@@ -49,11 +49,18 @@ Sample sample(const Atlas& a) {
         s.v={f.vx,f.vy,f.vz}; s.altitude=f.y; s.climb=f.vy;
         s.time=f.seconds(); s.rate=f.rates[f.rate]; s.ready=f.phase==Plane::Phase::ready;
         s.done=f.done(); s.paused=f.paused; s.throttle=f.throttle; s.fuel=f.fuel/f.design.capacity();
-        s.status=s.ready?@"Runway":s.done?(f.success()?@"Landed":@"Impact"):f.automatic?@"Guided":f.sas?@"SAS":@"Manual";
+        s.status=s.ready?@"Runway":s.done?(f.success()?@"Landed":@"Impact"):
+                 f.phase==Plane::Phase::rollout?@"Rollout":f.phase==Plane::Phase::roll?@"Takeoff roll":
+                 f.automatic?@"Guided":f.sas?@"SAS":@"Manual";
         if (f.stress.failed()) s.alert=[lab::member(f.stress) stringByAppendingString:@" failure"];
+        else if (f.strike==Plane::Strike::gear) s.alert=@"Landing gear strike";
         else if (f.strike!=Plane::Strike::none)
             s.alert=@[@"",@"Wing strike",@"Jet strike",@"Tank strike",@"Tail strike"][int(f.strike)];
-        else if (f.stalled && !s.done) s.alert=@"Stall";
+        else if (f.phase==Plane::Phase::flying && f.y<45 && f.vy<-.5 && f.gearExtension<.999)
+            s.alert=f.gearDown?@"Landing gear in transit":@"Lower landing gear    V";
+        else if (f.phase==Plane::Phase::flying && f.stalled) s.alert=@"Stall";
+        else if (f.phase==Plane::Phase::rollout && !f.automatic && !f.brakes)
+            s.alert=@"Hold B to brake";
     } else if (a.ascent) {
         const auto& f=*a.ascent;
         const auto* part=a.followedPiece();
@@ -198,11 +205,12 @@ struct HUD {
         const double w=size.width,h=size.height;
         const double x=w-242,y=h-78;
         const bool craft=a.ascent || a.plane;
-        if (a.showFuel && craft) {
+        if (a.showFuel && (craft || a.orbitalPilot())) {
             const bool edit=a.plane && s.ready;
-            const double bottom=y-(edit?192:a.plane?154:112);
+            const double bottom=y-(edit?214:a.plane && !s.done?176:132);
             card(NSMakeRect(x,bottom,224,y-bottom));
-            const auto levels=a.ascent?a.ascent->tanks():std::vector<solar::TankState>{};
+            const auto levels=a.ascent?a.ascent->tanks():a.orbitalPilot()?
+                a.orbital->pilot.body(*a.orbital->vehicle,a.orbital->active).propellant:std::vector<solar::TankState>{};
             const int count=int(a.plane?a.plane->tanks.size():levels.size());
             if (!count) return;
             const int i=a.fuelTank%count;
@@ -217,10 +225,13 @@ struct HUD {
                 text([NSString stringWithFormat:@"%.1f / %.0f kg",kg,capacity],x+112,y-59,14,white,.5,true);
                 box(NSMakeRect(x+19,y-87,186,6),3,muted,.25);
                 if (kg>0.) box(NSMakeRect(x+19,y-87,186*kg/capacity,6),3,mint,1);
+                const auto offset=a.plane?a.plane->slosh.offset(i):levels[i].offset;
+                text(@"Fuel shift",x+19,y-107,12,muted);
+                text(kg>0?value(@"%.1f mm",1000*norm(offset)):@"Empty",x+205,y-107,12,kg>0?gold:muted,1,true);
             }
             if (edit) {
-                button(A::tankLess,NSMakeRect(x+9,y-134,102,31),@"−10%",true);
-                button(A::tankMore,NSMakeRect(x+113,y-134,102,31),@"+10%",true);
+                button(A::tankLess,NSMakeRect(x+9,y-156,102,31),@"−10%",true);
+                button(A::tankMore,NSMakeRect(x+113,y-156,102,31),@"+10%",true);
             }
             if (a.plane && !s.done) {
                 button(A::transferLeft,NSMakeRect(x+9,bottom+11,102,31),@"Pump left",true);
@@ -238,7 +249,7 @@ struct HUD {
                 }
                 top-=35;
             };
-            const int count=craft?(a.ascent?9:8):a.orbitalPilot()?6:3;
+            const int count=craft?9:a.orbitalPilot()?7:3;
             card(NSMakeRect(x,y-count*35-18,224,count*35.+18));
             if (craft) {
                 const bool plane=bool(a.plane);
@@ -251,7 +262,10 @@ struct HUD {
                     item(A::toggleGimbal,@"Gimbal",@"V",f.gimbalEnabled);
                 }
                 item(A::toggleWheels,@"Reaction wheels",@"Y",jets.wheels);
-                if (plane) item(A::cycleFlaps,[NSString stringWithFormat:@"Flaps   %d°",a.plane->flapTarget],@"F");
+                if (plane) {
+                    item(A::cycleFlaps,[NSString stringWithFormat:@"Flaps   %d°",a.plane->flapTarget],@"F");
+                    item(A::toggleGear,@"Landing gear",@"V",a.plane->gearDown);
+                }
                 else if (s.ready) {
                     button(A::bankLeft,NSMakeRect(x+8,top-15,37,30),@"−");
                     button(A::bankRight,NSMakeRect(x+179,top-15,37,30),@"+");
@@ -264,6 +278,7 @@ struct HUD {
                 item(A::cycleSas,@"Stabilization",@"T",p.sas);
                 item(A::toggleWheels,@"Reaction wheels",@"Y",p.jets.wheels);
                 item(A::toggleRcs,@"RCS",@"R",p.jets.rcs);
+                item(A::fuelPanel,@"Fuel tanks",@"U");
             }
             item(A::resetView,@"Center camera",@"C");
             item(A::hide,@"Hide instruments",@"`");
@@ -271,14 +286,14 @@ struct HUD {
         }
         if (!a.flightData || !paint) return;
         // The entire instrument panel is optional, including its hit area.
-        const double ht=std::min(h-192.,craft?342.:a.orbitalPilot() || a.entry?200.:110.);
+        const double ht=std::min(h-192.,a.plane?390.:craft?342.:a.orbitalPilot() || a.entry?200.:110.);
         card(NSMakeRect(x,y-ht,224,ht));
         double rowY=y-22;
         auto row=[&](NSString* key,NSString* val, Color c=white) {
             if (rowY<y-ht+12) return;
             text(key,x+15,rowY,12,muted);
             text(val,x+209,rowY,12,c,1,true,0,true);
-            rowY-=22;
+            rowY-=a.plane?std::min(22.,(ht-54)/15.):22.;
         };
         auto number=[&](NSString* name,NSString* fmt,double n) { row(name,value(fmt,n)); };
         if (a.orbital && !a.entry) {
@@ -320,6 +335,9 @@ struct HUD {
             number(@"Structure",@"%.0f%%",100*f.stress.ratio);
             number(@"Fuel",@"%.1f kg",f.fuel);
             number(@"Lateral CG",@"%+.3f m",f.centers().mass.z);
+            number(@"Gear extension",@"%.0f%%",100*f.gearExtension);
+            number(@"Gear load",@"%.0f%%",100*f.gearLoad);
+            number(@"Touchdown",@"%.2f m/s",f.touchdownSpeed);
         } else {
             auto& f=*a.ascent;
             number(@"Load",@"%.1f g",f.load);
@@ -376,12 +394,13 @@ struct HUD {
         button(A::flightData,NSMakeRect(w-109,bar-17,41,34),nil,a.flightData,false,@"chart.xyaxis.line");
         button(A::flightSettings,NSMakeRect(w-65,bar-17,41,34),nil,a.flightSettings,false,@"ellipsis");
         if (paint) {
+            const double alertY=bar-(a.tape.visible?141:49);
             if (s.alert.length) {
-                box(NSMakeRect(c-142,bar-65,284,32),16,panel,.9);
-                text(s.alert,c,bar-49,13,danger,.5,false,0,true);
+                box(NSMakeRect(c-142,alertY-16,284,32),16,panel,.9);
+                text(s.alert,c,alertY,13,danger,.5,false,0,true);
             } else if (orbit && a.orbital->provisional && (a.time.run().flight() || a.time.latestTicks()>a.time.currentTicks())) {
-                box(NSMakeRect(c-170,bar-65,340,32),16,panel,.9);
-                text(@"Keeping this orbit replaces the previous flight history",c,bar-49,12,gold,.5);
+                box(NSMakeRect(c-170,alertY-16,340,32),16,panel,.9);
+                text(@"Keeping this orbit replaces the previous flight history",c,alertY,12,gold,.5);
             }
             const double span=r+110;
             card(NSMakeRect(c-span,y-31,span*2,62),20);
@@ -406,6 +425,29 @@ struct HUD {
                 meter(@"Fuel   ›",s.fuel,45,s.fuel<.1?gold:mint);
             }
             if (!paint && NSPointInRect(location,NSMakeRect(18,20,155,68))) hit=A::fuelPanel;
+            if (a.plane) {
+                const auto& p=*a.plane;
+                const bool braking=p.brakes || (p.automatic && p.phase==Plane::Phase::rollout);
+                const bool down=p.gearExtension>=.999,up=p.gearExtension<.001;
+                const bool strike=p.strike==Plane::Strike::gear;
+                const double base=landed?96:136;
+                card(NSMakeRect(18,base,155,36),17);
+                button(A::toggleGear,NSMakeRect(21,base+3,88,30),@"");
+                if (paint) {
+                    const Color c=strike?danger:down?mint:up?muted:gold;
+                    const auto title=strike?@"Strike":down?@"Gear ↓ V":up?@"Gear ↑ V":
+                        value(@"%.0f%%",p.gearExtension*100);
+                    for (int i=0;i<3;++i) {
+                        const double x=38+(i==1?5:i==2?-5:0);
+                        const double y=base+(i?14:23);
+                        dotAt(x,y,3.35,c,1.);
+                        if (!p.wheels[i].contact) dotAt(x,y,1.9,panel,1.);
+                    }
+                    text(title,76,base+18,11,c,.5,false,0,true);
+                    box(NSMakeRect(106,base+4,62,28),14,braking?gold:white,braking?1.:.09);
+                    text(braking?@"Braking":@"Brake B",137,base+18,11,braking?panel:muted,.5,false,0,true);
+                }
+            }
             if (!landed && !a.followedPiece()) {
                 card(NSMakeRect(18,96,155,32));
                 NSString* mode;
@@ -421,6 +463,8 @@ struct HUD {
                 card(NSMakeRect(18,68,180,36),18);
                 button(A::cycleSas,NSMakeRect(21,71,82,30),pilot.sas?@"SAS":@"Direct",pilot.sas);
                 button(A::toggleRcs,NSMakeRect(106,71,89,30),@"RCS",pilot.jets.rcs);
+                card(NSMakeRect(18,112,180,34),17);
+                button(A::fuelPanel,NSMakeRect(21,115,174,28),@"Fuel tanks    U",a.showFuel);
             }
             card(NSMakeRect(18,20,180,40),20);
             button(A::planBurn,NSMakeRect(22,24,90,32),@"Maneuver");
@@ -430,7 +474,9 @@ struct HUD {
             card(NSMakeRect(w-150,y,132,40),20);
             button(action,NSMakeRect(w-147,y+3,126,34),title,false,primary);
         };
-        if (s.ready) {
+        const bool reviewing=a.tape.play || a.tape.now<a.tape.end;
+        if (reviewing) right(A::play,a.tape.play?@"Pause":@"Replay",20,!a.tape.play);
+        else if (s.ready) {
             if (!a.entry || a.entry->valid) right(A::groundLaunch,a.plane?@"Take off":a.ascent?@"Launch":@"Deorbit",20,true);
         } else if (s.done) right(craft?A::reset:A::groundLaunch,craft?@"Fly again":@"Finish",20,true);
         else right(A::play,s.paused?@"Resume":@"Pause",20,s.paused);

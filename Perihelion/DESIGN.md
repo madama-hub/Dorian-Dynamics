@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.32 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
+**Development version 0.33 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -33,6 +33,8 @@
 **Implemented in 0.16 through 0.25.** [Continuous flight](experiments/01-solar-system/CONTINUOUS-FLIGHT.md) adds configurable rockets, an adaptive globe, native Metal rendering, shared atmospheric equations, torque-controlled 3D ascent, automatic orbital handoff and terrain-aware return. The solar timeline used in the chase view is provisional. Opening the map or planner accepts the result. Format 7 stores the achieved state and impulses.
 
 **Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
+
+**0.33 source, pending evaluation.** [The flight recorder](experiments/01-solar-system/REWIND.md) restores the earlier rigid body, liquid modes, actuators, wheel contacts and solver clocks. It runs the equations forward to a selected time. The map retains its own gravitational trajectory and timed impulses. Each aircraft tire can spin, slip and transmit a load at its contact patch.
 
 **Implemented in 0.32.** [Six degrees of freedom](experiments/01-solar-system/PILOT.md) ties the camera, vehicle and navball to the same body frame. Tank loading moves the center of mass. Three flexible interfaces can respond together. Finite wheel momentum and propellant limit control. An upper stage takes its attitude, angular rate and hardware into the orbital timeline, which can record timed RCS pulses.
 

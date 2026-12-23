@@ -12,7 +12,7 @@ using Pilot=solar::OrbitControl;
 // Keep the orbital clock continuous, splitting it only at the physical
 // instants of a translation pulse. Pure rotations do not subdivide a
 // gravitational integration step or alter the saved orbital trajectory.
-void coast(Atlas::OrbitalView& view,Ns duration) {
+void coast(Atlas::OrbitalView& view,Ns duration,bool replaying=false) {
     auto& time=view.time;
     const auto ns=std::clamp<std::int64_t>(duration.count(),0,86'400'000'000'000);
     if (!ns || time.finished() || time.run().flight()->landed()) return;
@@ -28,13 +28,17 @@ void coast(Atlas::OrbitalView& view,Ns duration) {
                 p.clearOutput();
                 break;
             }
-            if (p.jets.propellant!=propellant) {
+            const bool movingFuel=p.slosh.active();
+            if (p.jets.propellant!=propellant || movingFuel) {
                 body=p.body(*view.vehicle,view.active);
-                propellant=p.jets.propellant;
+                // Refresh once more on the first fully settled sample.
+                propellant=movingFuel?-1.:p.jets.propellant;
             }
             const auto prior=p;
             const auto dv=p.step(body);
-            if (dv==perihelion::Vec3{}) continue;
+            // Replay runs the same hardware and liquid dynamics. The
+            // accepted impulses are already in the trajectory history.
+            if (replaying || dv==perihelion::Vec3{}) continue;
             time.advanceFlight(Ns(next-elapsed),view.fraction);
             elapsed=next;
             if (time.finished() || time.run().flight()->landed() || !time.pulse(dv)) {
@@ -53,6 +57,7 @@ void coast(Atlas::OrbitalView& view,Ns duration) {
 }
 
 void accept(Atlas& a) {
+    history::park(a);
     auto& flight=*a.orbital;
     a.mapVehicle=std::move(flight.vehicle);
     a.mapStage=flight.active;
@@ -93,6 +98,7 @@ bool insert(Atlas& a) {
     const auto& s=*a.ascent;
     if (!s.success()) return false;
     auto& o=a.orbital.emplace(a.time);
+    if (a.tape.data) o.time.seekTicksExact(a.tape.data->launchTicks);
     if (!o.time.insertLaunch(s.state,s.worldSteps(),a.launchInclination)) {
         a.orbital.reset();
         return false;
@@ -102,6 +108,7 @@ bool insert(Atlas& a) {
     auto& p=o.pilot;
     p.jets=s.jets;
     p.attitude=s.attitude;
+    p.slosh=s.slosh;
     p.fuel=s.fuel;
     p.sas=s.sas!=solar::Ascent::SAS::direct;
     const auto plane=solar::Quaternion::fromRotation({a.launchInclination*std::numbers::pi/180.,0,0});
@@ -109,8 +116,10 @@ bool insert(Atlas& a) {
     o.provisional=true;
     o.startTime=o.time.flightSeconds()-s.seconds();
     o.rateIndex=s.rate;
-    coast(o,s.coastRemainder());
+    const auto remaining=s.coastRemainder();
     a.ascent.reset();
+    history::inserted(a,remaining);
+    coast(o,remaining);
     return true;
 }
 
@@ -135,6 +144,7 @@ void resume(Atlas& a) {
     }
     if (!o.time.paused()) o.time.toggle();
     o.paused=a.time.paused();
+    history::resume(a);
 }
 
 void beginEntry(Atlas& a) {
@@ -143,10 +153,10 @@ void beginEntry(Atlas& a) {
     entry.terrain=[](perihelion::Vec3 up) { return world::height(solar::earthIndex,up); };
 }
 
-void advance(Atlas& a,std::chrono::nanoseconds elapsed) {
+void advance(Atlas& a,std::chrono::nanoseconds elapsed,bool replaying) {
     auto& o=*a.orbital;
     if (o.paused || elapsed.count()<=0) return;
-    coast(o,elapsed*o.rate());
+    coast(o,elapsed*o.rate(),replaying);
     if (o.time.finished() || o.time.run().flight()->landed()) o.paused=true;
 }
 

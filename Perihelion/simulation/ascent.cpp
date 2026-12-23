@@ -200,7 +200,7 @@ int Ascent::criticalJoint() const {
 
 RocketBody Ascent::body() const {
     if (!design.valid()) return {};
-    return design.body(active,stageFuel()/design.stageCapacity(active),rcsUsed());
+    return design.body(active,stageFuel()/design.stageCapacity(active),rcsUsed(),slosh);
 }
 
 double Ascent::mach() const { return speed()/atmosphere::sample(altitude()).soundSpeed; }
@@ -326,7 +326,7 @@ void Ascent::refreshLoads() {
     }
 }
 
-Attitude Ascent::turn(const RocketBody& body,Vec3 midV,double density,double dragFactor,
+Attitude Ascent::turn(RocketBody body,Vec3 midV,double density,double dragFactor,
                       double pressureAtm,Deflection& midDeflection,Vec3& jetImpulse) {
     constexpr int substeps=8;
     constexpr double h=dt/substeps;
@@ -381,14 +381,21 @@ Attitude Ascent::turn(const RocketBody& body,Vec3 midV,double density,double dra
         slew(deflection,torque,authority,.5*h);
         const auto applied=bodyLoads(body,half,thrust,density,v,deflection,dragFactor,shift);
         const auto alpha=body.acceleration(jets.torque+applied.thrustMoment+applied.aeroMoment,half.omega);
+        const auto specific=(1/body.mass)*(applied.thrustForce+applied.aeroForce+jets.force);
         if (spine.end>spine.first && !joint.failed()) {
             spine.bend(joints,h,half.orientation.conjugate().rotate(v),half.omega,alpha,
-                       (1/body.mass)*(applied.thrustForce+applied.aeroForce+jets.force),
-                       jets.torque,density,dragFactor);
+                       specific,jets.torque,density,dragFactor);
             joint=joints[criticalJoint()];
         }
-        attitude.orientation=(q*Quaternion::fromRotation(h*half.omega)).normalized();
+        const auto turn=Quaternion::fromRotation(h*half.omega);
+        attitude.orientation=(q*turn).normalized();
         attitude.omega=attitude.omega+h*alpha;
+        // The rigid update includes external torque and gyroscopic drift.
+        // Exchange angular momentum with the liquid internally. Moving fuel
+        // can rotate the bus but cannot accelerate the system's mass center.
+        const auto total=body.momentum(attitude.omega)+turn.conjugate().rotate(body.liquidMomentum);
+        if (body.advanceSlosh(slosh,h,specific,half.omega,alpha) || body.liquidMomentum!=Vec3{})
+            attitude.omega=body.acceleration(total-body.liquidMomentum,{});
         attitude.torque=jets.torque; // gimbal included in thrustMoment
         slew(deflection,torque,authority,.5*h);
         // A half-radian sweep per translation step already gives about
@@ -407,6 +414,16 @@ bool Ascent::separate() {
     if ((phase!=Phase::booster && phase!=Phase::upper) ||
         active+1>=int(design.stages.size())) return false;
     debris.detach(*this,active);
+    // Drop both the spent core tanks and any radial tanks attached there.
+    // The surviving cells retain their original ordering within each bank.
+    if (!slosh.cells.empty()) {
+        const auto attached=tanks();
+        Slosh retained;
+        for (std::size_t i=0;i<attached.size();++i)
+            if (attached[i].stage>active)
+                retained.cells.push_back({slosh.offset(i),slosh.velocity(i)});
+        slosh=std::move(retained);
+    }
     // Release the upper member with its current elastic deflection and spin.
     const auto& released=joints[active];
     const auto bend=Quaternion::fromRotation({0,-released.yaw,released.pitch});
@@ -484,7 +501,7 @@ void Ascent::step() {
     const double used=thrust*dt/exhaust;
     // Freeze the geometry at mean fill for one translation step. The fuel
     // change and any separation are reflected on the next step.
-    const auto body=design.body(active,(stageFuel()-.5*used)/design.stageCapacity(active),rcsUsed());
+    const auto body=design.body(active,(stageFuel()-.5*used)/design.stageCapacity(active),rcsUsed(),slosh);
     // Explicit midpoint for position, velocity and the decreasing burn mass.
     const auto acceleration=gravity(r)+specificForce(r,v,m,thrust,attitude,body,deflection);
     const auto midR=r+(.5*dt)*v, midV=v+(.5*dt)*acceleration;
@@ -493,6 +510,7 @@ void Ascent::step() {
     const auto oldJoint=joint;
     const auto oldJoints=joints;
     const auto previousJets=jets;
+    const auto previousSlosh=slosh;
     Vec3 jetImpulse{};
     Deflection midDeflection;
     const auto air=atmosphere::sample(norm(midR)-earthRadius);
@@ -504,6 +522,7 @@ void Ascent::step() {
         joint=oldJoint;
         joints=oldJoints;
         jets=previousJets;
+        slosh=previousSlosh;
         if (steps%hz) path.push_back(r);
         load=norm(loads().aeroForce)/(mass()*g0);
         return;

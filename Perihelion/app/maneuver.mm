@@ -333,13 +333,16 @@ void edit(Atlas& a, Action action) {
             a.plan.reset();
             a.prediction={};
             return;
-        case Action::executeBurn:
+        case Action::executeBurn: {
+            const auto before=a.time.currentTicks();
             if (!a.apsisUnavailable && a.prediction.valid && a.time.execute(m)) {
+                history::mapBurn(a,before);
                 a.plan.reset();
                 a.prediction={};
                 a.guides=true;
             }
             return;
+        }
         case Action::roundApogee: case Action::roundPerigee: {
             auto circular=a.time.circularizeAtApsis(action==Action::roundApogee);
             if (!circular) {

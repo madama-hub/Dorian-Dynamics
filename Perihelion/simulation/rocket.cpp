@@ -142,7 +142,7 @@ double Rocket::height(int active) const {
     return meters;
 }
 
-RocketBody Rocket::body(int active,double activeFill,double payloadUsed) const {
+RocketBody Rocket::body(int active,double activeFill,double payloadUsed,const Slosh& slosh) const {
     RocketBody b;
     if (!valid() || active<0 || active>=int(stages.size()) || !std::isfinite(activeFill) ||
         !(payloadUsed>=0 && payloadUsed<payload)) return b;
@@ -151,13 +151,20 @@ RocketBody Rocket::body(int active,double activeFill,double payloadUsed) const {
     double top=0;
     // The feed manifold draws from core and radial banks in proportion to
     // installed capacity. Within the core the forward tanks drain first.
-    // Each tank retains its shell. Liquid settles aft, including in coast
-    // (a baffled tank model without slosh). Its own length sets its inertia.
+    // Axial settling sets each column's length. Its lateral mode moves the
+    // liquid centroid independently of the fixed shell and drag surfaces.
+    Vec3 displacementMoment{};
     auto liquid=[&](int i,int j,int group,int copy,double capacity,double fill,
                     Vec3 shell,double radius,double height) {
-        const auto center=shell-Vec3{.5*(1-fill)*height,0,0};
+        const auto index=b.propellant.size();
+        const bool mobile=fill>0 && fill<1;
+        const auto offset=mobile?slosh.offset(index):Vec3{};
+        const auto velocity=mobile?slosh.velocity(index):Vec3{};
+        const auto center=shell-Vec3{.5*(1-fill)*height,0,0}+offset;
         const double fuel=fill*capacity;
-        b.propellant.push_back({i,j,group,copy,fuel,capacity,center});
+        b.propellant.push_back({i,j,group,copy,fuel,capacity,center,radius,height,offset,velocity,
+                                group<0?-1:int(b.surfaces.size())});
+        displacementMoment=displacementMoment+fuel*offset;
         cylinder(b,fuel,center,radius,fill*height);
         return center;
     };
@@ -176,7 +183,7 @@ RocketBody Rocket::body(int active,double activeFill,double payloadUsed) const {
     }
     cylinder(b,payload+modules[module].addedMass-payloadUsed,{top+.5*modules[module].height,0,0},
              2.2,modules[module].height);
-    b.surfaces.push_back({(1/b.mass)*b.center,9.});
+    b.surfaces.push_back({(1/b.mass)*(b.center-displacementMoment),9.});
     // The symmetric engine cluster acts through the origin at the base.
     b.power=b.corePower=stages[active].thrust();
     for (int group=0;group<int(parts.size());++group) {
@@ -228,9 +235,49 @@ RocketBody Rocket::body(int active,double activeFill,double payloadUsed) const {
     }
     b.center=(1/b.mass)*b.center;
     shift(b,-b.mass,b.center);
+    for (const auto& t:b.propellant)
+        b.liquidMomentum=b.liquidMomentum+t.fuel*cross(t.center-b.center,t.velocity);
     b.thrustPoint=(1/b.power)*b.thrustPoint;
     if (b.finArea>0) b.finCenter=(1/b.finArea)*b.finCenter;
     return b;
+}
+
+bool RocketBody::advanceSlosh(Slosh& slosh,double dt,Vec3 specific,Vec3 omega,Vec3 alpha) {
+    // Freeze the common vehicle acceleration for this substep. Each tank
+    // sees its own Euler, centripetal and Coriolis terms in body coordinates.
+    slosh.resize(propellant.size());
+    Vec3 firstMoment{};
+    bool moved=false;
+    for (std::size_t i=0;i<propellant.size();++i) {
+        auto& t=propellant[i];
+        const auto r=t.center-center;
+        const auto local=specific+cross(alpha,r)+cross(omega,cross(omega,r)+2.*t.velocity);
+        slosh.advance(i,dt,t.fuel/t.capacity,t.radius,t.length,local);
+        const auto& cell=slosh.cells[i];
+        if (cell.offset==t.offset && cell.velocity==t.velocity) continue;
+        moved=true;
+        const auto delta=cell.offset-t.offset;
+        // Remove the previous parallel-axis contribution, then add the
+        // displaced one about the same reference point. Update CM last.
+        shift(*this,-t.fuel,r);
+        shift(*this,t.fuel,r+delta);
+        firstMoment=firstMoment+t.fuel*delta;
+        if (t.surface>=0) {
+            auto& s=surfaces[t.surface];
+            s.centroid=s.centroid+(t.fuel/s.kg)*delta;
+        }
+        t.center=t.center+delta;
+        t.offset=cell.offset;
+        t.velocity=cell.velocity;
+    }
+    if (!moved) return false;
+    const auto displacement=(1/mass)*firstMoment;
+    center=center+displacement;
+    shift(*this,-mass,displacement);
+    liquidMomentum={};
+    for (const auto& t:propellant)
+        liquidMomentum=liquidMomentum+t.fuel*cross(t.center-center,t.velocity);
+    return true;
 }
 
 Centers centers(const Rocket& rocket,int active,double activeFill) {

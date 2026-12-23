@@ -100,10 +100,12 @@ void editor(const Aircraft& d,UI& ui) {
 NSString* phase(const Flight& f) {
     if (f.phase==Flight::Phase::ready) return @"Ready for takeoff";
     if (f.stress.failed()) return [lab::member(f.stress) stringByAppendingString:@" failure"];
+    if (f.strike==Flight::Strike::gear) return @"Landing gear strike";
     if (f.strike!=Flight::Strike::none)
         return @[@"",@"Wing strike",@"Jet strike",@"Tank strike",@"Tail strike"][int(f.strike)];
     if (f.done()) return f.success()?@"Landed":f.onRunway()?@"Hard landing":@"Off runway";
     if (f.paused) return @"Paused";
+    if (f.phase==Flight::Phase::rollout) return f.brakes || f.automatic?@"Rollout, braking":@"Rollout";
     if (f.stalled) return @"Stall  ·  lower nose";
     return f.phase==Flight::Phase::roll?@"Takeoff roll":@"Airborne";
 }
@@ -186,7 +188,8 @@ NSString* description(const Atlas& a) {
     if (a.airframe) return [NSString stringWithFormat:@"Aircraft hangar, takeoff mass %.0f kg, stall speed %.1f m/s",
                            a.airframe->mass(),a.airframe->stallSpeed()];
     const auto& f=*a.plane;
-    return [NSString stringWithFormat:@"%@, airspeed %.1f m/s, height %.1f m, pitch %.1f°, bank %.1f°",
-            phase(f),f.speed(),f.y,f.pitch,f.bank];
+    return [NSString stringWithFormat:@"%@, airspeed %.1f m/s, height %.1f m, pitch %.1f°, bank %.1f°, gear %.0f percent extended%@",
+            phase(f),f.speed(),f.y,f.pitch,f.bank,100*f.gearExtension,
+            f.brakes || (f.automatic && f.phase==Flight::Phase::rollout)?@", braking":@""];
 }
 } // namespace viewer::aviation

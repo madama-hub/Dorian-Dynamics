@@ -37,6 +37,20 @@ AirLoad mounted(const Aircraft& plane) {
 }
 }
 
+double wheelRadius(const Aircraft& d,int index) {
+    const double tire=d.gear==2?.31:d.gear==0?.24:.19;
+    return index==0?.81*tire:tire;
+}
+
+perihelion::Vec3 wheelHub(const Aircraft& d,int index,double extension,double compression) {
+    const double length=airframes[d.airframe].length,h=landingGears[d.gear].height+.1;
+    const double angle=(1.-extension)*.5*std::numbers::pi;
+    const double y=std::lerp(h-.12,wheelRadius(d,index)-.06+compression,std::cos(angle));
+    if (!index) return {.32*length-.7*h*std::sin(angle),y,0};
+    const double track=std::lerp(1.16+.11*d.gear,.23,std::sin(angle));
+    return {(d.gearStation-.5)*length,y,index==1?track:-track};
+}
+
 double aircraftRadius(const Aircraft& d,double station,double angle) {
     // Interpolate the same elliptical sections as the hull loft. The aft
     // centerline rises above the mounting axis, so some rays miss the hull.
@@ -119,12 +133,13 @@ struct Mount {
 };
 struct Geometry {
     Centers c;
-    V inertia{},offDiagonal{},wing{},tail{},gear{},body{};
+    V inertia{},offDiagonal{},wing{},tail{},gear{},body{},liquidMomentum{};
     std::array<Mount,2*maxAttachments> mounts{};
     int count=0;
-    double mass=0;
+    double mass=0,gearExtension=1;
 
-    Geometry(const Aircraft& d,double fill,const std::vector<PlaneTank>* tanks=nullptr) {
+    Geometry(const Aircraft& d,double fill,const std::vector<PlaneTank>* tanks=nullptr,
+             const PlaneFlight* flight=nullptr) {
         const auto& hull=airframes[d.airframe];
         const auto& main=wings[d.wing];
         const auto& wheels=landingGears[d.gear];
@@ -132,7 +147,6 @@ struct Geometry {
         const double h=wheels.height+.1,L=hull.length,b=.5*main.span;
         const double sweep=d.wing==2?.45:d.wing==1?.075:.21;
         const double jetRadius=d.engine==2?.46:d.engine==1?.32:.38;
-        const double tire=d.gear==2?.31:d.gear==0?.24:.19;
         auto x=[&](double station){return (station-.5)*L;};
         V second{};
         double area=main.area;
@@ -158,17 +172,31 @@ struct Geometry {
         const double spread=.63*L*.054+jetRadius;
         add(jets[d.engine].mass,jet,{.25,0,spread*spread});
         c.thrust=c.power*jet;
-        gear={x(d.gearStation),tire,0};
-        const double axle=1.16+.11*d.gear;
-        add(.8*wheels.mass,gear,{0,0,axle*axle});
-        add(.2*wheels.mass,{.32*L,.81*tire,0});
+        gearExtension=flight?flight->gearExtension:1.;
+        for (int i=0;i<3;++i) {
+            const auto hub=wheelHub(d,i,gearExtension,flight?flight->wheels[i].compression:.06);
+            add((i?.4:.2)*wheels.mass,hub);
+            if (i) gear=gear+.5*hub;
+        }
         size_t next=0;
-        auto fuel=[&](double capacity) {
-            return tanks?tanks->at(next++).kg:fill*capacity;
+        V relative{};
+        auto fuel=[&](double capacity,V anchor,V variance=V{}) {
+            const size_t i=next++;
+            const double kg=tanks?tanks->at(i).kg:fill*capacity;
+            const auto at=flight?anchor+flight->slosh.offset(i):anchor;
+            add(kg,at,variance);
+            if (flight) {
+                const V momentum=kg*flight->slosh.velocity(i);
+                relative=relative+momentum;
+                liquidMomentum=liquidMomentum+cross(at,momentum);
+            }
+            return kg;
         };
-        for (double side:{1.,-1.})
-            add(.5*tank.mass+fuel(.5*tank.capacity),
-                {x(d.tankStation)-.57*b*sweep,h-.24,side*.57*b},{.25,0,0});
+        for (double side:{1.,-1.}) {
+            const V at{x(d.tankStation)-.57*b*sweep,h-.24,side*.57*b};
+            add(.5*tank.mass,at,{.25,0,0});
+            fuel(.5*tank.capacity,at,{.25,0,0});
+        }
         tail={x(d.tailStation)-.04*L,h+(d.tail==1?.96:.44),0};
         add(tails[d.tail].mass,tail,{.2,.25,1.3});
         for (int group=0;group<int(d.parts.size());++group) {
@@ -181,8 +209,8 @@ struct Geometry {
                 V at=V{x(a.station),h,0}+(radius+reach)*ray;
                 if (panel) at.x-=1.12*centroid(1.1/2.6);
                 const double capacity=partFuel(a.kind);
-                const double part=partMass(a.kind)-capacity+(capacity?fuel(capacity):0.);
-                add(part,at);
+                const double part=partMass(a.kind)-capacity+(capacity?fuel(capacity,at):0.);
+                add(partMass(a.kind)-capacity,at);
                 if (panel) {
                     at.x+=quarter(2.6,1.1/2.6);
                     const double verticalArea=6*ray.z*ray.z;
@@ -196,6 +224,7 @@ struct Geometry {
             }
         }
         c.mass=(1/mass)*c.mass;
+        liquidMomentum=liquidMomentum-cross(c.mass,relative);
         c.lift=(1/area)*c.lift;
         c.thrust=(1/c.power)*c.thrust;
         second=second-mass*square(c.mass);
@@ -256,22 +285,43 @@ PlaneFlight::PlaneFlight(Aircraft a) : design(a),fuel(a.capacity()) {
         if (p.kind==PartKind::pod)
             for (int j=0;j<p.copies;++j) add(i,j,partFuel(p.kind));
     }
+    slosh.resize(tanks.size());
+}
+
+void PlaneFlight::toggleGear() {
+    if (done() || (gearDown && (phase!=Phase::flying || onWheels()))) return;
+    gearDown=!gearDown;
+}
+
+perihelion::Vec3 PlaneFlight::tankPosition(std::size_t index) const {
+    const auto& t=tanks.at(index);
+    const double length=airframes[design.airframe].length,h=landingGears[design.gear].height+.1;
+    const double side=t.copy?-1.:1.;
+    if (t.group<0) {
+        const double z=.57*.5*wings[design.wing].span;
+        const double sweep=design.wing==2?.45:design.wing==1?.075:.21;
+        return {(design.tankStation-.5)*length-z*sweep,h-.24,side*z};
+    }
+    const auto& a=design.parts[t.group];
+    const double distance=aircraftRadius(design,a.station,a.angle)+a.offset+.41;
+    return {(a.station-.5)*length,h+distance*std::sin(a.angle),side*distance*std::cos(a.angle)};
 }
 
 void PlaneFlight::setTank(int index,double kg) {
     if (index<0 || index>=int(tanks.size()) || !std::isfinite(kg)) return;
     auto& t=tanks[index];
     t.kg=std::clamp(kg,0.,t.capacity);
+    if (t.kg==0 || t.kg==t.capacity) slosh.cells[index]={};
     fuel=contents(tanks);
 }
 
 Centers PlaneFlight::centers() const {
-    return Geometry(design,0,&tanks).c;
+    return Geometry(design,0,&tanks,this).c;
 }
 
 perihelion::Vec3 PlaneFlight::angularMomentum() const {
-    const auto body=Geometry(design,0,&tanks).momentum({rollRate,-yawRate,pitchRate});
-    return orientation.rotate(body+jets.momentum);
+    const Geometry g(design,0,&tanks,this);
+    return orientation.rotate(g.momentum({rollRate,-yawRate,pitchRate})+g.liquidMomentum+jets.momentum);
 }
 
 void PlaneFlight::setOrientation(Quaternion value) {
@@ -360,6 +410,11 @@ void PlaneFlight::adjust(double power,double pitchDegrees,double bankDegrees) {
 void PlaneFlight::guide() {
     bankTarget=0;
     const double v=speed();
+    if (phase==Phase::rollout) {
+        throttle=0;
+        pitchTarget=0;
+        return;
+    }
     if (phase!=Phase::flying) {
         throttle=1;
         pitchTarget=v>1.10*design.stallSpeed()?11.:0.;
@@ -395,22 +450,161 @@ struct Axes {
     V world(V v) const { return v.x*x+v.y*y+v.z*z; }
 };
 
+// Tricycle gear. The support forces act at three distinct patches and
+// enter the same translational and rotational equations as airborne loads.
+// All coefficients here are illustrative, not airframe certification data.
+void undercarriage(PlaneFlight& f,const Geometry& g,const Axes& axes,V& force,double h) {
+    const auto& d=f.design;
+    const auto& gear=landingGears[d.gear];
+    const V up=axes.body({0,1,0}),omega{f.rollRate,-f.yawRate,f.pitchRate};
+    const V velocity{f.vx,f.vy,f.vz},origin=V{f.x,f.y,f.z}+g.c.mass;
+    const V freeAcceleration=(1/g.mass)*force;
+    const double speed=std::hypot(f.vx,f.vz);
+    const double steering=rad*std::lerp(26.,3.,std::clamp((speed-6.)/34.,0.,1.));
+    const double steeringInput=f.automatic?
+        limit(-.11*f.heading-.055*f.z-.36*f.yawRate,1.):
+        limit(f.stick.z+f.rudderTarget/25.,1.);
+    const bool brake=f.brakes || (f.automatic && f.phase==PlaneFlight::Phase::rollout);
+    const double travel=d.gear==1?.17:d.gear==2?.30:.24;
+    const double reference=3260*gravity*(gear.mass/190.);
+    f.gearLoad=0;
+    for (int i=0;i<3;++i) {
+        auto& wheel=f.wheels[i];
+        const bool nose=i==0,previous=wheel.contact;
+        wheel.steer=moveToward(wheel.steer,nose && f.gearExtension==1?steeringInput*steering:0.,
+                               58*rad*h);
+        const double radius=wheelRadius(d,i);
+        const auto freeHub=wheelHub(d,i,f.gearExtension,0.);
+        const V hubWorld=origin+axes.world(freeHub-g.c.mass);
+        const V hubVelocity=velocity+axes.world(cross(omega,freeHub-g.c.mass));
+        // Evaluate penetration at the middle of the step. The oleo slides
+        // along body Y. A tilted strut needs more stroke per vertical metre.
+        const double depth=radius-hubWorld.y-.5*h*hubVelocity.y;
+        const double compression=std::max(0.,depth/std::max(.35,up.y));
+        wheel.compression=std::min(travel,compression);
+        wheel.load=wheel.slip=0;
+        wheel.contact=false;
+        const double rimMass=gear.mass*(nose?.026:.057); // I_wheel / radius²
+        const double rimSpeed=wheel.spin*radius;
+        const bool mainBrake=brake && !nose;
+        // A free wheel coasts on its bearings. Retraction and braking
+        // dissipate angular momentum without applying a force in the air.
+        double brakeImpulse=h*rimMass*(mainBrake || !f.gearDown?36.:.12);
+        double traction=0;
+        if (compression>0) {
+            const V hub=wheelHub(d,i,f.gearExtension,wheel.compression);
+            const V arm=hub-g.c.mass-radius*up;
+            auto inverseMass=[&](V direction) {
+                const auto lever=cross(arm,direction);
+                return 1/g.mass+dot(lever,g.solve(lever,{}));
+            };
+            const double nominal=(nose?.14:.43)*reference;
+            const double spring=nominal/.06;
+            const double damping=1.3*std::sqrt(spring/inverseMass(up));
+            const double normal=std::max(0.,spring*compression-damping*hubVelocity.y);
+            const double sink=std::max(0.,-hubVelocity.y);
+            const double ultimate=spring*travel+damping*gear.maxSink;
+            wheel.load=normal;
+            wheel.contact=normal>0;
+            f.gearLoad=std::max({f.gearLoad,normal/ultimate,compression/travel});
+            if (f.gearExtension<1.) f.gearLoad=std::max(1.,f.gearLoad);
+            if (!previous && wheel.contact && f.phase!=PlaneFlight::Phase::roll) {
+                f.touchdownSpeed=std::max(f.touchdownSpeed,sink);
+                f.gearLoad=std::max(f.gearLoad,sink/gear.maxSink);
+            }
+            const auto hubPoint=origin+axes.world(hub-g.c.mass);
+            const bool paved=hubPoint.x>=f.runwayStart && hubPoint.x<=f.runwayEnd &&
+                             std::abs(hubPoint.z)<=f.runwayHalfWidth;
+            const auto ground=std::cos(wheel.steer)*axes.x+std::sin(wheel.steer)*axes.z;
+            const double projected=std::hypot(ground.x,ground.z);
+            if (normal>0 && projected>1.e-8) {
+                const V along{ground.x/projected,0,ground.z/projected};
+                const V lateral{-along.z,0,along.x};
+                const V patch=velocity+axes.world(cross(omega,arm));
+                const double vf=dot(patch,along),vs=dot(patch,lateral);
+                wheel.slip=std::hypot(vf-rimSpeed,vs);
+                // Combine spin and translation in the longitudinal slip
+                // equation. The implicit force remains bounded near rest.
+                // A locked brake is used only if its available impulse
+                // can actually stop the wheel during this integration step.
+                const double rolling=(paved?gear.rolling:.105)*normal;
+                brakeImpulse+=h*(rolling+(mainBrake?.74*nominal:0.));
+                const double invX=inverseMass(axes.body(along)),invZ=inverseMass(axes.body(lateral));
+                const double tireSpeed=std::max(1.,std::abs(vf));
+                const double trial=vf+h*dot(freeAcceleration,along);
+                const double locked=-trial/(3*h*invX+tireSpeed/(18*normal));
+                const double drag=std::copysign(brakeImpulse,std::abs(rimSpeed)>.01?rimSpeed:trial);
+                traction=std::abs(rimMass*rimSpeed-h*locked)<=brakeImpulse?locked:
+                    -(trial-rimSpeed+drag/rimMass)/(h*(invX+1/rimMass)+tireSpeed/(16*normal));
+                double corner=-vs/(3*h*invZ+tireSpeed/(10*normal));
+                // One friction budget for braking and lateral cornering.
+                const double grip=(paved?.84:.40)*normal;
+                const double scale=std::min(1.,grip/std::max(1.e-9,std::hypot(traction,corner)));
+                traction*=scale;
+                corner*=scale;
+                const V reaction=V{0,normal,0}+traction*along+corner*lateral;
+                force=force+reaction;
+                f.moment=f.moment+cross(arm,axes.body(reaction));
+            }
+        }
+        const double next=moveToward(rimMass*rimSpeed-h*traction,0.,brakeImpulse)/(rimMass*radius);
+        wheel.angle=std::remainder(wheel.angle+.5*h*(next+wheel.spin),2*std::numbers::pi);
+        wheel.spin=next;
+    }
+}
+
+// One baffled free surface per physical tank. The horizontal cell radius
+// is an effective span of a bay, not the length of the entire wing tank.
+// Integrating the relative angular momentum accounts for the opposite
+// reaction on the airframe, without adding a spurious net force to its CM.
+void moveLiquid(PlaneFlight& f,const Geometry& g,V specific,const std::vector<PlaneTank>& fuel,double h) {
+    const V omega{f.rollRate,-f.yawRate,f.pitchRate};
+    const V spinRate=g.solve(f.moment-cross(omega,g.momentum(omega)),{});
+    V reaction{};
+    for (size_t i=0;i<fuel.size();++i) {
+        const auto& tank=fuel[i];
+        const double radius=tank.group>=0?.25:f.design.tank==2?.233:f.design.tank==0?.17:.11;
+        const V arm=f.tankPosition(i)-g.c.mass;
+        const V before=arm+f.slosh.offset(i),velocity=f.slosh.velocity(i);
+        const V local=specific+cross(spinRate,before)+cross(omega,cross(omega,before))+
+                      2.*cross(omega,velocity);
+        f.slosh.advance(i,h,f.tanks[i].kg/tank.capacity,radius,2*radius,local,{0,1,0});
+        const V after=arm+f.slosh.offset(i),next=f.slosh.velocity(i);
+        const V first=cross(before,cross(omega,before)+velocity);
+        const V last=cross(after,cross(omega,after)+next);
+        const V moving=.5*(cross(before,velocity)+cross(after,next));
+        reaction=reaction-tank.kg*((1/h)*(last-first)+cross(omega,moving));
+    }
+    f.moment=f.moment+reaction;
+}
+
 // Test exposed parts against the flat runway and surrounding ground.
-// Relative to the gear-height pivot the lowest point on a ring is its
-// projected center minus its radius projected onto the local vertical.
+// The lowest point on a ring is its projected center minus the radius
+// projected onto the local vertical. Older saves used the gear datum.
 // For linearly tapered surfaces it suffices to check root and tip sections.
 using Strike=PlaneFlight::Strike;
-Strike groundStrike(const PlaneFlight& f) {
+Strike groundStrike(const PlaneFlight& f,const V* center=nullptr) {
     if (f.y>18.) return Strike::none; // outside even the longest mount's reach
     const auto& d=f.design;
     const V up=Axes(f).body({0,1,0});
-    const double pivot=landingGears[d.gear].height+.1;
+    const double datum=landingGears[d.gear].height+.1;
+    const double pivot=center?center->y+dot(up,V{0,datum,0}-*center):datum;
     const double length=airframes[d.airframe].length;
     const auto station=[&](double u){return (u-.5)*length;};
     const double scale=std::hypot(up.y,up.z);
     auto touches=[&](V at,double radius=0.) {
         return f.y+pivot+dot(up,at)-radius*scale<=0;
     };
+    if (center) {
+        // A belly strike is possible with retracted or collapsed legs.
+        // These are the same hull stations as the fuselage loft.
+        const double r=.054*length;
+        if (touches({-.44*length,.24,0},.29*r) ||
+            touches({-.25*length,.11,0},.72*r) ||
+            touches({-.07*length,0,0},r) || touches({.19*length,0,0},r) ||
+            touches({.39*length,-.035,0},.65*r) ||
+            touches({.50*length,-.14,0},.005)) return Strike::gear;
+    }
     auto foil=[&](V p,V normal,double width) {
         const double thick=std::abs(dot(up,normal))*width;
         const auto h=f.y+pivot+dot(up,p);
@@ -487,7 +681,7 @@ struct Loads {
         };
         apply(g.c.thrust,{thrust,0,0});
         resistance(g.body,airframes[d.airframe].dragArea);
-        resistance(g.gear,landingGears[d.gear].dragArea);
+        resistance(g.gear,landingGears[d.gear].dragArea*g.gearExtension);
         const V normal=cross({0,0,1},wind);
         const double incidence=std::atan2(-wind.y,wind.x);
         // Passive stabilizer lift increases with incidence. Elevator up
@@ -715,8 +909,14 @@ void PlaneFlight::step() {
         if (std::abs(contents(tanks)-fuel)>1e-8)
             for (auto& t:tanks) t.kg=t.capacity*(fuel/design.capacity());
     }
+    if (!steps && phase==Phase::flying) {
+        for (auto& wheel:wheels) {
+            wheel.contact=false;
+            wheel.compression=0;
+        }
+    }
     if (automatic) guide();
-    const auto& gear=landingGears[design.gear];
+    gearExtension=moveToward(gearExtension,gearDown?1.:0.,dt/2.8);
     const auto& engine=solar::jets[design.engine];
     const auto extra=mounted(design);
     const double rated=engine.thrust+extra.thrust;
@@ -729,7 +929,7 @@ void PlaneFlight::step() {
     auto halfFuel=tanks;
     drain(halfFuel,.5*spent);
     const double v=speed(),q=atmosphere::pressure(y,v);
-    const Geometry geometry(design,fill,&halfFuel);
+    const Geometry geometry(design,fill,&halfFuel,this);
     const Axes axes(*this);
     const V wind=v>0?axes.body((1/v)*V{vx,vy,vz}):V{1,0,0};
     // Sample the held deflections first. Servo motion over this interval
@@ -742,53 +942,37 @@ void PlaneFlight::step() {
     lift=loads.lift;
     drag=loads.drag;
     auto force=axes.world(loads.force);
-    if (phase==Phase::roll) {
-        const double normal=m*gravity-force.y;
-        if (normal<0) phase=Phase::flying;
-        else {
-            force.x=std::max(-m*v/dt,force.x-gear.rolling*normal);
-            force.z=0;
-        }
-    }
-    const double ax=force.x/m,az=force.z/m;
-    const double ay=phase==Phase::roll?0.:force.y/m-gravity;
-    // Constant force over one short step. Resolve the first ground crossing
-    // on that same segment so touchdown velocity excludes time underground.
-    double h=dt;
-    const bool contact=phase==Phase::flying && y+dt*(vy+.5*dt*ay)<=0;
-    if (contact) {
-        double lo=0,hi=dt;
-        for (int i=0;i<24;++i) {
-            const double mid=.5*(lo+hi);
-            if (y+mid*(vy+.5*mid*ay)>0) lo=mid;
-            else hi=mid;
-        }
-        h=hi;
-    }
-    drain(tanks,spent*(h/dt));
+    undercarriage(*this,geometry,axes,force,dt);
+    drain(tanks,spent);
     fuel=contents(tanks);
-    actuate(*this,geometry,q,wind,fill,h);
-    if (phase==Phase::flying) rotate(*this,geometry,q,h);
-    else {
-        // Wheels constrain roll and yaw. Model pitch rotation about the
-        // wheels as strongly damped, bounded by actual aerodynamic torque.
-        // A stopped airplane cannot rotate by commanding a stick angle.
-        const double response=moment.z/(8*geometry.inertia.z*rad);
-        const double rate=limit(response,tails[design.tail].pitchRate);
-        if (!sas || stick.x) pitch=std::max(0.,pitch+rate*h);
-        else if ((pitchTarget-pitch)*rate>0) pitch=moveToward(pitch,pitchTarget,std::abs(rate)*h);
-        orientation=pose(pitch,0,0);
-    }
-    x+=h*(vx+.5*h*ax); y+=h*(vy+.5*h*ay); z+=h*(vz+.5*h*az);
-    vx+=h*ax; vy+=h*ay; vz+=h*az;
-    if (phase==Phase::roll) vx=std::max(0.,vx);
+    actuate(*this,geometry,q,wind,fill,dt);
+    moveLiquid(*this,geometry,(1/m)*axes.body(force),halfFuel,dt);
+    // Wheels now provide support, steering and braking through their
+    // individual reactions. No kinematic runway lock or pitch command.
+    rotate(*this,geometry,q,dt);
+    const V acceleration=(1/m)*force-V{0,gravity,0};
+    x+=dt*(vx+.5*dt*acceleration.x);
+    y+=dt*(vy+.5*dt*acceleration.y);
+    z+=dt*(vz+.5*dt*acceleration.z);
+    vx+=dt*acceleration.x; vy+=dt*acceleration.y; vz+=dt*acceleration.z;
     ++steps;
-    if (contact) y=0;
-    strike=groundStrike(*this);
+    if (y<=18.) {
+        const auto center=centers().mass;
+        strike=groundStrike(*this,&center);
+    }
+    if (strike==Strike::none && gearLoad>=1.) strike=Strike::gear;
     if (stress.failed() || strike!=Strike::none) {
         phase=Phase::crashed;
-    } else if (contact) {
+    } else if (phase==Phase::flying && onWheels()) {
+        phase=Phase::rollout;
+    } else if ((phase==Phase::roll || phase==Phase::rollout) && !onWheels() && y>.35) {
+        // A short bounce stays in rollout. A real climb can go around.
+        phase=Phase::flying;
+    } else if (phase==Phase::rollout && wheels[1].contact && wheels[2].contact &&
+               throttle<.08 && speed()<.35 && std::abs(rollRate)+std::abs(pitchRate)<.1) {
         phase=gentleTouchdown(*this)?Phase::landed:Phase::crashed;
+        vx=vy=vz=rollRate=pitchRate=yawRate=0;
+        for (auto& wheel:wheels) wheel.spin=wheel.slip=0;
     } else if (phase==Phase::roll && (!onRunway() || (fuel==0 && speed()<.01))) {
         phase=Phase::crashed;
     }
@@ -808,7 +992,7 @@ void PlaneFlight::advance(std::chrono::nanoseconds elapsed) {
 
 namespace aircraftState {
 namespace {
-constexpr std::uint64_t designVersion=2,flightVersion=5;
+constexpr std::uint64_t designVersion=2,flightVersion=6;
 void require(bool ok) {
     if (!ok) throw std::invalid_argument("Invalid aircraft or flight record.");
 }
@@ -867,21 +1051,29 @@ void write(StateWriter& w,const PlaneFlight& f) {
     w.flag(f.jets.wheels); w.vector(f.jets.momentum);
     w.word(f.tanks.size());
     for (const auto& t:f.tanks) w.number(t.kg);
+    w.flag(f.gearDown); w.number(f.gearExtension);
+    w.number(f.gearLoad); w.number(f.touchdownSpeed);
+    for (const auto& wheel:f.wheels) {
+        w.number(wheel.compression); w.number(wheel.spin); w.number(wheel.angle);
+        w.number(wheel.steer); w.number(wheel.load); w.number(wheel.slip);
+        w.flag(wheel.contact);
+    }
+    f.slosh.write(w);
 }
 
 PlaneFlight readFlight(StateReader& r) {
     using Phase=PlaneFlight::Phase;
     const int version=r.integer(1,flightVersion);
     PlaneFlight f(readAircraft(r));
-    f.phase=Phase(r.integer(0,int(Phase::crashed)));
+    f.phase=Phase(r.integer(0,int(version>=6?Phase::rollout:Phase::crashed)));
     f.rate=r.integer(0,int(f.rates.size())-1);
     const int mode=r.integer(0,version>=4?2:1);
     f.automatic=mode==1; f.sas=mode!=2; f.stalled=r.flag();
     f.steps=r.word(); f.fraction=r.word();
     require(f.steps<365*86400ULL*f.hz && f.fraction<nanos);
-    f.paused=f.phase==Phase::roll || f.phase==Phase::flying;
+    f.paused=f.phase==Phase::roll || f.phase==Phase::flying || f.phase==Phase::rollout;
     const auto p=r.vector(),v=r.vector();
-    require(norm(p)<1e8 && p.y>=0 && p.y<2e5 && norm(v)<2000);
+    require(norm(p)<1e8 && p.y>=(version>=6?-20.:0.) && p.y<2e5 && norm(v)<2000);
     f.x=p.x; f.y=p.y; f.z=p.z; f.vx=v.x; f.vy=v.y; f.vz=v.z;
     f.pitch=bounded(r,version==1?-30:version>=5?-90:-80,version==1?35:version>=5?90:80);
     f.bank=bounded(r,version==1?-70:-180,version==1?70:180);
@@ -898,9 +1090,9 @@ PlaneFlight readFlight(StateReader& r) {
         f.pitchRate=bounded(r,-100,100);
         f.yawRate=bounded(r,-100,100);
         f.moment=r.vector();
-        f.strike=Strike(r.integer(0,int(Strike::tail)));
+        f.strike=Strike(r.integer(0,int(version>=6?Strike::gear:Strike::tail)));
         require(norm(f.moment)<1e10);
-        if (f.phase==Phase::ready || f.phase==Phase::roll)
+        if (f.phase==Phase::ready || (version<6 && f.phase==Phase::roll))
             require(!f.rollRate && !f.pitchRate && !f.yawRate);
     }
     if (version>=3) {
@@ -943,15 +1135,45 @@ PlaneFlight readFlight(StateReader& r) {
         // Prior records distributed aggregate fuel uniformly by capacity.
         for (auto& t:f.tanks) t.kg=t.capacity*(f.fuel/f.design.capacity());
     }
+    if (version>=6) {
+        f.gearDown=r.flag();
+        f.gearExtension=bounded(r,0,1);
+        f.gearLoad=bounded(r,0,1.e8);
+        f.touchdownSpeed=bounded(r,0,1.e5);
+        for (auto& wheel:f.wheels) {
+            wheel.compression=bounded(r,0,.30);
+            wheel.spin=bounded(r,-1.e5,1.e5);
+            wheel.angle=bounded(r,-std::numbers::pi,std::numbers::pi);
+            wheel.steer=bounded(r,-.5,.5);
+            wheel.load=bounded(r,0,1.e10);
+            wheel.slip=bounded(r,0,1.e5);
+            wheel.contact=r.flag();
+        }
+        f.slosh.read(r,f.tanks.size());
+        require(f.slosh.cells.size()==f.tanks.size());
+        if (f.gearLoad>=1) require(f.phase==Phase::crashed);
+        if (f.phase==Phase::ready) require(f.gearDown && f.gearExtension==1.);
+    } else {
+        for (int i=0;i<3;++i) {
+            auto& wheel=f.wheels[i];
+            wheel.contact=f.phase!=Phase::flying;
+            wheel.compression=wheel.contact?.06:0.;
+            if (f.phase==Phase::roll) wheel.spin=f.vx/wheelRadius(f.design,i);
+        }
+    }
     if (f.phase==Phase::ready) require(!f.steps && !f.fraction && f.thrust==0);
     if (!f.steps) require(p==perihelion::Vec3{} && v==perihelion::Vec3{} &&
                           (version>=5 || f.fuel==f.design.capacity()));
-    if (f.phase==Phase::roll)
+    if (version<6 && f.phase==Phase::roll)
         require(f.onRunway() && f.z==0 && f.vx>=0 && f.vy==0 && f.vz==0 && f.bank==0 && f.heading==0);
     if (version==1 && std::hypot(f.vx,f.vz)>1e-8)
         require(std::abs(f.heading-std::atan2(f.vz,f.vx)/rad)<1e-8);
-    if (f.strike!=Strike::none) require(f.phase==Phase::crashed && groundStrike(f)==f.strike);
-    else if (!f.stress.failed()) require((f.phase==Phase::flying)==(f.y>0));
+    if (f.strike!=Strike::none) {
+        require(f.phase==Phase::crashed);
+        const auto center=f.centers().mass;
+        require((f.strike==Strike::gear && f.gearLoad>=1.) || groundStrike(f)==f.strike ||
+                (version>=6 && groundStrike(f,&center)==f.strike));
+    } else if (version<6 && !f.stress.failed()) require((f.phase==Phase::flying)==(f.y>0));
     if (f.done()) require(f.steps && !f.fraction && f.thrust==0 && f.throttle==0);
     if (f.success()) require(gentleTouchdown(f));
     return f;

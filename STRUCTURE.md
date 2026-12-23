@@ -2,6 +2,12 @@
 
 **Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
 
+## Moving fuel, wheels and rewind in 0.33
+
+- [slosh.hpp](Perihelion/simulation/slosh.hpp) stores liquid displacement and velocity per tank. [rocket.cpp](Perihelion/simulation/rocket.cpp) uses them in the moving mass properties. [aircraft.cpp](Perihelion/simulation/aircraft.cpp) combines them with wheel forces. [aircraft_models.cpp](Perihelion/app/aircraft_models.cpp) poses the undercarriage.
+- [history.hpp](Perihelion/app/history.hpp) defines the recording and playhead. [history.mm](Perihelion/app/history.mm) records, seeks and branches. [transport.mm](Perihelion/app/transport.mm) owns the clock and scrubber. [checkpoint.mm](Perihelion/app/checkpoint.mm) encodes the vehicle and its history.
+- [The flight guide](Perihelion/experiments/01-solar-system/REWIND.md) explains the equations, controls, assumptions and pending comparisons.
+
 ## Six degrees of freedom in 0.32
 
 - [main.mm](Perihelion/app/main.mm) tracks held keys. [atlas.mm](Perihelion/app/atlas.mm) dispatches button actions and tank transfers. [cockpit.mm](Perihelion/app/cockpit.mm) draws the shared navball and uses the same layout for clicks.
@@ -43,7 +49,7 @@ The synthetic examples further down explain the foundational code. They run in s
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.31 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.33 belong to episode 01.
 
 ```text
 Dorian Dynamics/

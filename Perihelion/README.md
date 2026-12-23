@@ -1,6 +1,8 @@
 # Perihelion
 
-**0.32 · Six degrees of freedom on macOS**
+**0.33 · Fuel slosh, aircraft landing gear and flight rewind**
+
+[Build and fly the 0.33 development source](experiments/01-solar-system/REWIND.md). This version has yet to be built or tested. The previous installed app remains 0.32. Aircraft **V** toggles gear and **B** applies brakes while held. **Comma** rewinds, **Space** pauses or replays, and **period** returns to the latest state. Steering from the past replaces the recorded future.
 
 [Fly a loop, turn around and pulse the orbital thrusters](experiments/01-solar-system/PILOT.md). Use **↑ / ↓** to raise or lower the nose, **← / →** to roll and **A / D** to yaw. Releasing a key centers that axis. Click **Fuel** for individual tanks. Open the chart for flight data or the ellipsis for systems.
 

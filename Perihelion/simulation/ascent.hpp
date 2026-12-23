@@ -59,6 +59,7 @@ struct Ascent {
     std::array<FlexJoint,3> joints{}; // indexed by original lower stage
     FlexJoint joint; // highest loaded attached joint for the summary display
     Actuators jets;
+    Slosh slosh;
     DebrisField debris;
     double throttle=1, yaw=0, roll=0; // fraction, degrees, degrees
     double pitchTarget=0, yawTarget=0, rollTarget=0; // degrees in the local horizon
@@ -111,7 +112,7 @@ private:
     void attach(int index);
     void fail(Failure code);
     double commandedThrust(bool legacy=false) const;
-    Attitude turn(const RocketBody& body,perihelion::Vec3 midV,double density,double dragFactor,
+    Attitude turn(RocketBody body,perihelion::Vec3 midV,double density,double dragFactor,
                   double pressureAtm,Deflection& midDeflection,perihelion::Vec3& jetImpulse);
     void refreshLoads();
     void readAngles();

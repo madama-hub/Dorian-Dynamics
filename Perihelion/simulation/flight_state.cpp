@@ -203,9 +203,11 @@ void write(StateWriter& w,const Ascent& a) {
     const auto& jets=a.jets;
     w.flag(jets.wheels); w.flag(jets.rcs); w.number(jets.propellant);
     w.vector(jets.momentum); w.vector(jets.force); w.vector(jets.torque); w.vector(jets.wheelTorque);
+    // v14 stores the lateral mode independently of the fuel ledger.
+    a.slosh.write(w);
 }
 
-Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible,bool stack) {
+Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible,bool stack,bool sloshing) {
     require(design.valid());
     flexible=flexible && modern;
     stack=stack && flexible;
@@ -306,6 +308,7 @@ Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible,
             require(jets.valid() && jets.torque==a.attitude.torque &&
                     norm(jets.torque-jets.wheelTorque)<=norm(Actuators::jetMoment)+1e-8);
             if (!a.seconds()) require(a.rcsUsed()==0 && jets.momentum==Vec3{});
+            if (sloshing) a.slosh.read(r,a.body().propellant.size());
         } else if (a.stage()<int(design.stages.size())) {
             // v12 tracked only the first remaining joint.
             a.joints[a.stage()-1]=a.joint;

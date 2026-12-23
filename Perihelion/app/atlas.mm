@@ -297,6 +297,10 @@ View Atlas::projection(NSSize size) const {
 }
 
 void Atlas::perform(Action action) {
+    history::perform(*this,action);
+}
+
+void Atlas::dispatch(Action action) {
     // A pre-0.29 save can reopen directly on the pad or runway. Preserve
     // airborne checkpoints and offer edits before a fresh launch.
     if (flyingView() && (plane || mission())) {
@@ -304,7 +308,8 @@ void Atlas::perform(Action action) {
         if (action==Action::flightSettings) { flightSettings=!flightSettings; flightData=showFuel=false; return; }
         if (action==Action::fuelPanel) { showFuel=!showFuel; flightData=flightSettings=false; return; }
         if (showFuel && (action==Action::tankPrevious || action==Action::tankNext)) {
-            const int count=plane?int(plane->tanks.size()):ascent?int(ascent->tanks().size()):0;
+            const int count=plane?int(plane->tanks.size()):ascent?int(ascent->tanks().size()):
+                orbitalPilot()?int(orbital->pilot.body(*orbital->vehicle,orbital->active).propellant.size()):0;
             if (count) fuelTank=(fuelTank+count+(action==Action::tankNext?1:-1))%count;
             return;
         }
@@ -469,6 +474,10 @@ void Atlas::perform(Action action) {
         if (action==Action::followFlight) return orbitalFlight::resume(*this);
         if (action==Action::returnMission) {
             chase={};
+            if (kept.end) {
+                orbitalFlight::resume(*this);
+                if (orbital) return perform(Action::returnMission);
+            }
             return orbitalFlight::beginEntry(*this);
         }
     }
@@ -496,6 +505,7 @@ void Atlas::perform(Action action) {
             time.removeFlight();
             mapVehicle.reset();
             mapPilot.reset();
+            kept={};
             mapStage=0;
             perform(Action::lunar);
             return;
@@ -585,11 +595,19 @@ void Atlas::perform(Action action) {
 }
 
 void Atlas::scrub(double x, NSSize size) {
+    if (flyingView()) {
+        const auto u=std::clamp(history::fraction(x,size.width),0.,1.);
+        return history::seek(*this,history::Tick(u*tape.end));
+    }
     const Controls c(size.width);
     time.seek((x-c.railMin)/(c.railMax-c.railMin));
 }
 
 Action Atlas::pick(NSPoint point, NSSize size) const {
+    if (flyingView() && !cinematic) {
+        const auto command=history::pick(*this,point,size.width,size.height);
+        if (command!=Action::none) return command;
+    }
     if (atCenter()) return spaceport::pick(point,size);
     if (flightMap && flyingView()) return viewer::flightMap::pick(*this,point,size);
     if (cinematic && surface()) return Action::none;
@@ -638,6 +656,11 @@ NSString* Atlas::description() const {
 }
 
 void Atlas::draw(NSSize size, Action hovered) const {
+    drawScene(size,hovered);
+    if (flyingView() && !cinematic) history::draw(*this,size.width,size.height);
+}
+
+void Atlas::drawScene(NSSize size, Action hovered) const {
     if (atCenter()) {
         landscape::draw(*this,size);
         return spaceport::draw(size,hovered);

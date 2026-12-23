@@ -33,6 +33,7 @@ struct EntryFlight {
     double speed() const { return norm(state.velocity); }
     double radialSpeed() const; // outward positive
     double seconds() const { return t; }
+    std::int64_t elapsedNs() const { return std::int64_t(t*1.e9+.5)+fraction; }
     double canopyFraction() const {
         return deployedAt<0?0:std::clamp((t-deployedAt)/25.,0.,1.);
     }

@@ -345,6 +345,7 @@ void edit(Atlas& a, Action action) {
             a.time.place(orbit);
             a.mapVehicle.reset();
             a.mapPilot.reset();
+            a.kept={};
             a.draft.reset();
             focus(a);
             a.camera=pose;

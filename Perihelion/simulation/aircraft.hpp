@@ -4,6 +4,7 @@
 #include "actuators.hpp"
 #include "centers.hpp"
 #include "controls.hpp"
+#include "slosh.hpp"
 #include <array>
 #include <chrono>
 
@@ -62,11 +63,22 @@ struct PlaneTank {
     bool operator==(const PlaneTank&) const = default;
 };
 
+// Nose, starboard main, port main. Positive spin rolls the tire forward.
+// The old editor geometry is the resting pose with 60 mm of compression.
+struct Wheel {
+    double compression=.06,spin=0,angle=0,steer=0; // m, rad/s, rad, rad
+    double load=0,slip=0; // normal N, contact patch slip speed m/s
+    bool contact=true;
+    bool operator==(const Wheel&) const = default;
+};
+double wheelRadius(const Aircraft&,int index);
+perihelion::Vec3 wheelHub(const Aircraft&,int index,double extension=1.,double compression=.06);
+
 // Local, flat and windless. Forward is +X, up +Y and right +Z at launch.
 // Degrees: pitch nose up, bank right wing down, heading from +X toward +Z.
 struct PlaneFlight {
-    enum class Phase { ready, roll, flying, landed, crashed };
-    enum class Strike { none, wing, jet, tank, tail };
+    enum class Phase { ready, roll, flying, landed, crashed, rollout };
+    enum class Strike { none, wing, jet, tank, tail, gear };
     static constexpr double runwayStart=-100,runwayEnd=2100,runwayHalfWidth=30;
     static constexpr int hz=120;
     static constexpr std::array rates{.25,.5,1.,2.,4.,8.};
@@ -87,6 +99,10 @@ struct PlaneFlight {
     perihelion::Vec3 stick{}; // normalized pitch, roll, yaw in pilot order
     Actuators jets=Actuators::aircraft();
     std::vector<PlaneTank> tanks;
+    Slosh slosh;
+    std::array<Wheel,3> wheels{};
+    bool gearDown=true,brakes=false;
+    double gearExtension=1,gearLoad=0,touchdownSpeed=0;
     double pitch=0,bank=0,heading=0,pitchTarget=0,bankTarget=0;
     // Body rates in rad/s, positive for right wing down, nose up, nose right.
     // Heading is the nose azimuth. The ground track follows atan2(vz,vx).
@@ -104,8 +120,12 @@ struct PlaneFlight {
     bool done() const { return phase==Phase::landed || phase==Phase::crashed; }
     bool success() const { return phase==Phase::landed; }
     bool onRunway() const { return x>=runwayStart && x<=runwayEnd && std::abs(z)<=runwayHalfWidth; }
+    bool onWheels() const { return wheels[0].contact || wheels[1].contact || wheels[2].contact; }
 
     void launch();
+    void toggleGear();
+    void setBrakes(bool value) { brakes=value && !done(); }
+    perihelion::Vec3 tankPosition(std::size_t index) const;
     void setStick(double pitchUp,double rollRight,double yawRight);
     void setWheels(bool enabled) { if (!done()) jets.wheels=enabled; }
     void setTank(int index,double kg);

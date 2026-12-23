@@ -107,8 +107,9 @@ void writePilot(StateWriter& w,const solar::OrbitControl& p) {
     const auto& j=p.jets;
     w.flag(j.wheels); w.flag(j.rcs); w.number(j.propellant);
     w.vector(j.momentum); w.vector(j.force); w.vector(j.torque); w.vector(j.wheelTorque);
+    p.slosh.write(w);
 }
-solar::OrbitControl readPilot(StateReader& r,const Rocket& rocket,int stage) {
+solar::OrbitControl readPilot(StateReader& r,const Rocket& rocket,int stage,bool sloshing) {
     solar::OrbitControl p;
     auto& q=p.attitude.orientation;
     q.w=r.number(); q.v=r.vector();
@@ -120,6 +121,7 @@ solar::OrbitControl readPilot(StateReader& r,const Rocket& rocket,int stage) {
     check(std::abs(std::hypot(q.w,norm(q.v))-1.)<1.e-8 && norm(p.attitude.omega)<=4.000001 &&
           p.fuel>=rocket.fuel(stage+1) && p.fuel<=rocket.fuel(stage) && j.valid() &&
           norm(j.torque-j.wheelTorque)<=norm(solar::Actuators::jetMoment)+1.e-8);
+    if (sloshing) p.slosh.read(r,p.body(rocket,stage).propellant.size());
     return p;
 }
 
@@ -134,7 +136,7 @@ void saveOrbit(StateWriter& w,const Atlas::OrbitalView& view) {
     w.word(view.fraction);
     if (view.vehicle) writePilot(w,view.pilot);
 }
-void loadOrbit(StateReader& r,Atlas& a,int rocketVersion,bool pilot) {
+void loadOrbit(StateReader& r,Atlas& a,int rocketVersion,bool pilot,bool sloshing) {
     auto state=SolarSnapshot::decode(r.block(Snapshot::maxBytes));
     check(state.time.run().inFlight());
     auto& view=a.orbital.emplace(std::move(state.time));
@@ -143,7 +145,7 @@ void loadOrbit(StateReader& r,Atlas& a,int rocketVersion,bool pilot) {
     view.rateIndex=r.integer(0,int(view.rates.size()-1));
     view.startTime=r.number();
     view.fraction=r.word();
-    if (view.vehicle) view.pilot=pilot?readPilot(r,*view.vehicle,view.active):
+    if (view.vehicle) view.pilot=pilot?readPilot(r,*view.vehicle,view.active,sloshing):
         orbitalFlight::legacyPilot(view.time,*view.vehicle,view.active);
     view.paused=true;
     const auto& flight=*view.time.run().flight();
@@ -152,14 +154,190 @@ void loadOrbit(StateReader& r,Atlas& a,int rocketVersion,bool pilot) {
           inserted-view.startTime<=3600);
     if (view.provisional) {
         check(view.vehicle && *view.vehicle==a.design && flight.launched);
-        check(flight.insertion>=a.time.run().state().steps() &&
-              flight.insertion-a.time.run().state().steps()<=128);
+        if (!sloshing)
+            check(flight.insertion>=a.time.run().state().steps() &&
+                  flight.insertion-a.time.run().state().steps()<=128);
     } else {
         check(a.time.run().inFlight() && flight.insertion==a.time.run().flight()->insertion);
     }
 }
 
 double terrain(perihelion::Vec3 up) { return world::height(solar::earthIndex,up); }
+}
+
+namespace {
+constexpr int frameLimit=250000;
+constexpr std::size_t recordLimit=1024*1024;
+void writeTape(StateWriter& w,const history::Tape& tape,bool trajectoryInFile) {
+    w.flag(tape.end!=0);
+    if (!tape.end) return;
+    const auto& d=*tape.data;
+    const bool separate=d.coast && !trajectoryInFile;
+    w.word(d.launchTicks);
+    w.word(tape.now);
+    w.word(tape.end);
+    w.flag(tape.visible);
+    w.flag(separate);
+    if (separate) w.block(SolarSnapshot{}.encodeTimeline(*d.coast));
+    if (d.frames.size()>frameLimit) throw std::length_error("Too many flight records to save.");
+    w.word(d.frames.size());
+    for (const auto& f:d.frames) {
+        w.word(f->at); w.word(f->orbitTicks);
+        w.word(f->scale); w.word(int(f->kind));
+        check(f->bytes.size()<=recordLimit);
+        w.block(f->bytes);
+        if (w.bytes.size()>maxBytes) throw std::length_error("Flight history exceeds the save limit.");
+    }
+}
+
+history::Tape readTape(StateReader& r) {
+    history::Tape result;
+    if (!r.flag()) return result;
+    auto& d=result.write();
+    d.launchTicks=r.word();
+    result.now=r.word();
+    result.end=r.word();
+    result.visible=r.flag();
+    check(d.launchTicks<=solar::Timeline::limit && result.now<=result.end && result.end &&
+          result.end<=history::second*86400*365*100);
+    if (r.flag()) {
+        auto coast=SolarSnapshot::decode(r.block(Snapshot::maxBytes));
+        check(coast.time.run().inFlight());
+        d.coast=std::make_shared<solar::Timeline>(std::move(coast.time));
+    }
+    const auto count=r.integer(1,frameLimit);
+    for (int i=0;i<count;++i) {
+        auto f=std::make_shared<history::Frame>();
+        f->at=r.word(); f->orbitTicks=r.word();
+        f->scale=r.integer(1,4096);
+        f->kind=history::Kind(r.integer(int(history::Kind::plane),int(history::Kind::ground)));
+        check((i?d.frames.back()->at<f->at:f->at==0) && f->at<=result.end &&
+              f->orbitTicks<=solar::Timeline::limit && !(f->scale&(f->scale-1)));
+        f->bytes=r.block(recordLimit);
+        check(!f->bytes.empty());
+        d.frames.push_back(std::move(f));
+    }
+    // A review always retains an exact endpoint to return to.
+    check(result.now==result.end || d.frames.back()->at==result.end);
+    return result;
+}
+
+perihelion::Vec3 input(StateReader& r) {
+    const auto v=r.vector();
+    check(std::max({std::abs(v.x),std::abs(v.y),std::abs(v.z)})<=1.);
+    return v;
+}
+}
+
+// Reuse the mission vehicle codecs. A record adds the held input for
+// deterministic replay, but never a second copy of the ephemeris.
+history::Frame frame(const Atlas& a,history::Kind kind,int scale) {
+    using history::Kind;
+    history::Frame f{a.tape.now,0,scale,kind,{}};
+    StateWriter w;
+    if (kind==Kind::plane) {
+        solar::aircraftState::write(w,*a.plane);
+        w.vector(a.plane->stick);
+        w.flag(a.plane->brakes);
+    } else if (kind==Kind::ascent) {
+        writeRocket(w,a.ascent->design);
+        solar::flightState::write(w,*a.ascent);
+        w.vector(a.ascent->stick);
+        w.vector(a.ascent->jets.translation);
+    } else if (kind==Kind::ground) {
+        solar::flightState::write(w,*a.ground);
+    } else {
+        w.flag(a.orbital.has_value());
+        if (a.orbital) {
+            const auto& o=*a.orbital;
+            f.orbitTicks=o.time.currentTicks();
+            writeVehicle(w,o.vehicle,o.active);
+            w.flag(o.provisional); w.word(o.rateIndex);
+            w.number(o.startTime); w.word(o.fraction);
+            if (o.vehicle) {
+                writePilot(w,o.pilot);
+                w.vector(o.pilot.stick);
+                w.vector(o.pilot.jets.translation);
+            }
+        }
+        if (kind==Kind::entry) solar::flightState::write(w,*a.entry);
+    }
+    f.bytes=std::move(w.bytes);
+    return f;
+}
+
+void restoreFrame(Atlas& a,const history::Frame& f) {
+    using history::Kind;
+    StateReader r{f.bytes};
+    std::optional<solar::PlaneFlight> plane;
+    std::optional<solar::Ascent> ascent;
+    std::optional<solar::EntryFlight> entry;
+    std::optional<solar::Ground> ground;
+    const auto& d=*a.tape.data;
+    bool keepOrbit=false;
+    if (f.kind==Kind::plane) {
+        plane=solar::aircraftState::readFlight(r);
+        plane->stick=input(r);
+        plane->brakes=r.flag();
+    } else if (f.kind==Kind::ascent) {
+        const auto rocket=readRocket(r,3);
+        ascent=solar::flightState::readAscent(r,rocket);
+        ascent->stick=input(r);
+        ascent->jets.translation=input(r);
+        ascent->terrain=terrain;
+    } else if (f.kind==Kind::ground) {
+        ground=solar::flightState::readGround(r);
+    } else {
+        keepOrbit=r.flag();
+        check(keepOrbit || f.kind==Kind::entry);
+        if (keepOrbit) {
+            check(d.coast && f.orbitTicks<=d.coast->latestTicks());
+            std::optional<Rocket> vehicle;
+            int stage=0;
+            readVehicle(r,vehicle,stage,*d.coast,3);
+            const bool provisional=r.flag();
+            const auto rate=r.integer(0,int(Atlas::OrbitalView::rates.size()-1));
+            const auto start=r.number();
+            const auto fraction=r.integer(0,224);
+            solar::OrbitControl pilot;
+            if (vehicle) {
+                pilot=readPilot(r,*vehicle,stage,true);
+                pilot.stick=input(r);
+                pilot.jets.translation=input(r);
+            }
+            if (f.kind==Kind::entry) entry=solar::flightState::readEntry(r);
+            r.finish();
+            // The original map may have accepted the insertion since this
+            // frame was captured. A return to that map must still be safe.
+            if (!a.orbital) a.orbital.emplace(*d.coast);
+            auto& o=*a.orbital;
+            o.time.seekTicksExact(f.orbitTicks);
+            check(o.time.run().inFlight());
+            o.vehicle=std::move(vehicle);
+            o.active=stage; o.rateIndex=rate; o.startTime=start;
+            o.fraction=fraction; o.pilot=std::move(pilot);
+            o.provisional=provisional && !(a.time.run().inFlight() &&
+                a.time.run().flight()->insertion==o.time.run().flight()->insertion && a.kept.end);
+            o.paused=true;
+            if (o.vehicle) a.design=*o.vehicle;
+        } else entry=solar::flightState::readEntry(r);
+        if (entry) entry->terrain=terrain;
+    }
+    r.finish();
+    if (!keepOrbit) a.orbital.reset();
+    if (plane) a.planeDesign=plane->design;
+    if (ascent) {
+        a.design=ascent->design;
+        a.launchInclination=ascent->planeDegrees;
+    }
+    a.ascent=std::move(ascent);
+    a.plane=std::move(plane);
+    a.entry=std::move(entry);
+    if (ground) a.ground=std::move(ground);
+    if (!a.ascent || a.debrisFocus>=int(a.ascent->debris.pieces.size())) a.debrisFocus=-1;
+    const int count=a.plane?int(a.plane->tanks.size()):a.ascent?int(a.ascent->tanks().size()):
+        a.orbitalPilot()?int(a.orbital->pilot.body(*a.orbital->vehicle,a.orbital->active).propellant.size()):0;
+    if (a.fuelTank>=count) a.fuelTank=0;
 }
 
 std::string encodeRocket(const Rocket& rocket) {
@@ -190,7 +368,7 @@ solar::Aircraft decodePlane(std::string_view bytes) {
 std::string encode(const Atlas& a) {
     if (a.draft || a.plan || a.exploring || a.assembling())
         throw std::invalid_argument("Close the preview before saving this flight.");
-    if (!a.surface() && !a.mapVehicle && a.design==Rocket{} &&
+    if (!a.surface() && !a.kept.end && !a.mapVehicle && a.design==Rocket{} &&
         a.planeDesign==solar::Aircraft{} && a.launchInclination==0)
         return a.SolarSnapshot::encode();
 
@@ -229,6 +407,8 @@ std::string encode(const Atlas& a) {
         solar::aircraftState::write(w,*a.plane);
     }
     w.flag(a.flyingView() && a.flightMap);
+    writeTape(w,a.tape,a.orbital.has_value());
+    writeTape(w,a.kept,true);
     return finish(w,maxBytes);
 }
 
@@ -237,8 +417,10 @@ Atlas decode(std::string_view bytes) {
     // including the assemblies in both potential orbital histories.
     const int rocketVersion=bytes.starts_with(legacyHeader)?1:bytes.starts_with(v9Header)?2:3;
     const auto tag=rocketVersion==1?legacyHeader:rocketVersion==2?v9Header:
-        bytes.starts_with(v10Header)?v10Header:bytes.starts_with(v11Header)?v11Header:bytes.starts_with(v12Header)?v12Header:header;
-    const bool dynamics=tag==v12Header || tag==header;
+        bytes.starts_with(v10Header)?v10Header:bytes.starts_with(v11Header)?v11Header:bytes.starts_with(v12Header)?v12Header:
+        bytes.starts_with(v13Header)?v13Header:header;
+    const bool pilot=tag==v13Header || tag==header;
+    const bool dynamics=tag==v12Header || pilot;
     auto r=unpack(bytes,tag,maxBytes);
     check(r.word()==solar::Ascent::hz && r.word()==solar::Ground::hz);
     if (rocketVersion>=2) check(r.word()==solar::PlaneFlight::hz);
@@ -250,11 +432,11 @@ Atlas decode(std::string_view bytes) {
           a.chase.elevation<=1.52 && a.chase.zoom>=.17 && a.chase.zoom<=50000 &&
           std::abs(a.chase.lift)<=1);
     readVehicle(r,a.mapVehicle,a.mapStage,a.time,rocketVersion);
-    if (a.mapVehicle) a.mapPilot=tag==header?readPilot(r,*a.mapVehicle,a.mapStage):
+    if (a.mapVehicle) a.mapPilot=pilot?readPilot(r,*a.mapVehicle,a.mapStage,tag==header):
         orbitalFlight::legacyPilot(a.time,*a.mapVehicle,a.mapStage);
     if (r.flag()) a.ground=solar::flightState::readGround(r);
     if (r.flag()) {
-        a.ascent=solar::flightState::readAscent(r,a.design,tag==v11Header || dynamics,dynamics,tag==header);
+        a.ascent=solar::flightState::readAscent(r,a.design,tag==v11Header || dynamics,dynamics,pilot,tag==header);
         if (dynamics) {
             a.debrisFocus=r.integer(0,int(a.ascent->debris.pieces.size()))-1;
             a.flightData=r.flag();
@@ -264,7 +446,7 @@ Atlas decode(std::string_view bytes) {
     }
     if (r.flag()) {
         check(!a.ascent);
-        loadOrbit(r,a,rocketVersion,tag==header);
+        loadOrbit(r,a,rocketVersion,pilot,tag==header);
     }
     if (r.flag()) {
         const auto& clock=a.orbital?a.orbital->time:a.time;
@@ -281,6 +463,18 @@ Atlas decode(std::string_view bytes) {
         }
         a.flightMap=r.flag();
         check(!a.flightMap || a.flyingView());
+    }
+    if (tag==header) {
+        a.tape=readTape(r);
+        a.kept=readTape(r);
+        check(!a.tape.end || a.flyingView());
+        check(!a.kept.end || a.time.run().flight());
+        if (a.orbital && a.orbital->provisional) {
+            const auto start=a.tape.data?a.tape.data->launchTicks/solar::Timeline::ticksPerStep:
+                a.time.run().state().steps();
+            const auto insertion=a.orbital->time.run().flight()->insertion;
+            check(insertion>=start && insertion-start<=128);
+        }
     }
     r.finish();
     return a;

@@ -74,9 +74,10 @@ Frame frame(const Atlas& a) {
             if (s.stress.failed()) f.damage=s.stress;
             f.time=s.seconds();
             f.place.altitude=s.y;
-            const double pivot=solar::landingGears[design.gear].height+.1;
-            f.pose=aircraftPose({s.x,s.y,s.z},s.orientation,pivot);
-            f.focusOffset={s.x,s.y+pivot,s.z};
+            const auto center=s.centers().mass;
+            f.focusOffset=V{s.x,s.y,s.z}+center;
+            f.pose=aircraftPose({s.x,s.y,s.z},s.orientation,0);
+            f.pose.base=f.focusOffset-s.orientation.rotate(center);
         }
         return f;
     }
@@ -467,12 +468,24 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
         static thread_local solar::Deflection controls{};
         static thread_local solar::Stress damage{};
         static thread_local Mesh airplane;
-        if(cached!=design || controls!=f.controls || damage!=f.damage) {
+        static thread_local bool withGear=false;
+        const bool stationary=bool(a.airframe);
+        if(cached!=design || controls!=f.controls || damage!=f.damage || withGear!=stationary) {
             airplane.clear();
-            aviation::airplane(airplane,design,f.controls,f.damage);
+            aviation::airplane(airplane,design,f.controls,f.damage,stationary);
             cached=design;
             controls=f.controls;
             damage=f.damage;
+            withGear=stationary;
+        }
+        // Wheel rotation changes much faster than the aerodynamic skin.
+        // Rebuild only the three legs while taxiing on fixed controls.
+        static thread_local Mesh legs;
+        if (!stationary) {
+            legs.clear();
+            aviation::landingGear(legs,*a.plane);
+            if (f.place.altitude<500) buffer.draw(legs,f.pose,Paint::shadow);
+            buffer.draw(legs,f.pose);
         }
         if (f.place.altitude<500) buffer.draw(airplane,f.pose,Paint::shadow);
         buffer.draw(airplane,f.pose);
@@ -501,6 +514,75 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
         }
     }
     if (!a.exploring) vehicle(buffer,a,f);
+}
+
+// A material point on the active rocket, including any hinges below its
+// own stage. The solver uses +X along the stack, +Y east and +Z north.
+V tankPoint(const Frame& f,int stage,V body) {
+    V p{body.y,body.x,-body.z};
+    for (int k=stage-1;k>=f.active;--k) {
+        const auto [pitch,yaw]=f.bends[k];
+        const auto height=f.rocket->height(f.active)-f.rocket->height(k+1);
+        const Hinge pivot{{0,height,0},{-yaw,0,-pitch},std::hypot(pitch,yaw)/rad};
+        p=pivot.apply(p);
+    }
+    return p;
+}
+
+void fuelSight(const Atlas& a,const Frame& f,const Lens& lens,NSSize size,double scale) {
+    if (!a.showFuel || a.assembling() || f.follow || a.entry) return;
+    V reference,actual;
+    if (a.plane) {
+        const auto& p=*a.plane;
+        if (p.tanks.empty()) return;
+        const auto index=std::size_t(a.fuelTank)%p.tanks.size();
+        if (p.tanks[index].kg<=0.) return;
+        // The aircraft already uses model axes (+X forward, +Y up, +Z right).
+        reference=p.tankPosition(index);
+        actual=reference+p.slosh.offset(index);
+    } else if (f.rocket && (a.ascent || a.orbitalPilot())) {
+        const auto body=a.ascent?a.ascent->body():a.orbital->pilot.body(*f.rocket,f.active);
+        if (body.propellant.empty()) return;
+        const auto& t=body.propellant[std::size_t(a.fuelTank)%body.propellant.size()];
+        if (t.fuel<=0.) return;
+        reference=tankPoint(f,t.stage,t.center-t.offset);
+        actual=tankPoint(f,t.stage,t.center);
+    } else return;
+
+    // Through-skin marks at true projected locations. A magnified reticle
+    // alongside the tank resolves travel even below one screen pixel.
+    const V fixed=f.pose.apply(reference),moving=f.pose.apply(actual);
+    const V c=lens.camera(fixed),d=lens.camera(moving);
+    if (c.z<=.1 || d.z<=.1) return;
+    const V base=lens.project(c),liquid=lens.project(d);
+    const double x=base.x/scale,y=size.height-base.y/scale;
+    if (x<0 || x>size.width || y<0 || y>size.height) return;
+    constexpr Color aim=0x70deff,marker=0xffbd5b;
+    using namespace drawing;
+    dotAt(x,y,7,sky,.88);
+    dotAt(x,y,5.6,aim,.94);
+    dotAt(x,y,4.3,sky,1);
+    dotAt(liquid.x/scale,size.height-liquid.y/scale,2.7,marker,1);
+    if (size.width<420 || size.height<330) return;
+    const double side=x<.55*size.width?1.:-1.;
+    const double u=std::clamp(x+side*93.,52.,size.width-52.);
+    const double v=std::clamp(y+37.,119.,size.height-93.);
+    const auto offset=moving-fixed;
+    const double distance=norm(offset);
+    double range=a.plane?.05:.25;
+    while (range<distance) range*=2.;
+    line(x+6*side,y,u,v,aim,.65);
+    dotAt(u,v,31,aim,.63);
+    dotAt(u,v,30,sky,.94);
+    dotAt(u,v,15,aim,.3);
+    dotAt(u,v,14,sky,1.);
+    line(u-25,v,u+25,v,aim,.48);
+    line(u,v-25,u,v+25,aim,.48);
+    const double dx=25*dot3(lens.right,offset)/range,dy=25*dot3(lens.up,offset)/range;
+    line(u,v,u+dx,v+dy,marker,.95,1.8);
+    dotAt(u+dx,v+dy,3.8,marker,1.);
+    box(NSMakeRect(u-45,v-54,90,20),7,sky,.92);
+    text([NSString stringWithFormat:@"%.1f mm",1000*distance],u,v-44,11,white,.5,true);
 }
 
 NSRect exitRect(NSSize size) { return NSMakeRect(size.width-162,size.height-64,136,35); }
@@ -568,6 +650,7 @@ void draw(const Atlas& a,NSSize size) {
                                                    endingColor:drawing::ink(0x020916,0)];
     [shade drawInRect:NSMakeRect(0,size.height-134,size.width,134) angle:270];
     [shade drawInRect:NSMakeRect(0,0,size.width,144) angle:90];
+    fuelSight(a,f,lens,size,scale);
 }
 
 Action pick(NSPoint p, NSSize size) {

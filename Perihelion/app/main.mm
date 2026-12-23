@@ -19,7 +19,7 @@ namespace {
 int pilotCode(unichar key) {
     if (key>=NSUpArrowFunctionKey && key<=NSRightArrowFunctionKey)
         return 128+key-NSUpArrowFunctionKey;
-    return key<128 && std::string_view("wsadeqhnikjl").find(char(key))!=std::string_view::npos?key:0;
+    return key<128 && std::string_view("wsadeqhnikjlb").find(char(key))!=std::string_view::npos?key:0;
 }
 NSString* const recoveryKey=@"PrivateRecoveryID";
 
@@ -91,12 +91,14 @@ NSString* openedNotice(const Display& d) {
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString*)accessibilityRole { return NSAccessibilityGroupRole; }
 - (NSString*)accessibilityLabel {
+    if (display.atlas && display.atlas->flyingView() && display.atlas->tape.visible)
+        return @"Flight history. Comma rewinds. Space pauses or plays. Period returns to the latest state. Drag the timeline to seek. Take control starts a new branch.";
     if (display.atlas && display.atlas->atCenter()) return @"Sage Flats Space Center. W rocket hangar. A aircraft hangar. M tracking station.";
     if (display.atlas && display.atlas->flightMap) return @"Live trajectory. M returns to flight. Drag to rotate. Scroll to zoom.";
     if (display.atlas && display.atlas->testingControls) return @"Flight lab. D switches between static and dynamic pitch tests. Drag the chart to inspect the response. T returns to the hangar.";
     if (display.atlas && display.atlas->layout) return @"Place parts. Choose hardware, click to mount, X cycles symmetry. Drag a handle to move it. C toggles centers. F previews fuel depletion. S cycles rocket stages. T tests stability. Delete removes a group. P finishes.";
     if (display.atlas && display.atlas->airframe) return @"Aircraft hangar. P places parts. T opens the flight lab. Return rolls out. Command S saves the plane.";
-    if (display.atlas && display.atlas->plane) return @"Aircraft. Return takes off. Up raises the nose. Down lowers it. Q E roll, A D yaw. Shift and Control change throttle. F flaps, G guidance, T stabilization, Y wheels, M map.";
+    if (display.atlas && display.atlas->plane) return @"Aircraft. Return takes off. Up raises the nose. Down lowers it. Q E roll, A D yaw. Shift and Control change throttle. V landing gear, hold B to brake, F flaps, G guidance, T stabilization, Y reaction wheels, U fuel tanks, M map. Comma rewinds, period returns to latest.";
     if (display.atlas && display.atlas->blueprint) return @"Build rocket. Select stages with 1 to 4, A switches staging, T opens the flight lab, Command S saves the rocket, Command O opens a file, Return rolls out, Escape cancels.";
     if (display.atlas && display.atlas->exploring) return @"Surface explorer. Drag to rotate. Scroll to zoom. Escape returns.";
     if (display.atlas && display.atlas->orbitalPilot()) return @"Orbital flight. R arms RCS. H N forward and back, J L left and right, I K down and up. Return keeps the flight. B plans a maneuver. P prepares descent.";
@@ -167,27 +169,9 @@ NSString* openedNotice(const Display& d) {
         }
         auto& time=display.atlas->time;
         if (display.atlas->atCenter() || display.atlas->assembling() || display.atlas->exploring) return;
-        if (display.atlas->plane) {
-            auto& p=*display.atlas->plane;
-            if (p.done() || p.paused || p.phase==solar::PlaneFlight::Phase::ready) return;
-            p.advance(elapsed);
-            if (p.done()) display.atlas->cinematic=false;
-            self.needsDisplay=YES;
-            return;
-        }
-        if (display.atlas->mission()) {
-            const auto& a=*display.atlas;
-            if (a.ascent ? (a.ascent->done() && !a.debrisRunning()) || a.ascent->phase==solar::Ascent::Phase::ready || a.ascent->paused :
-                           a.entry ? a.entry->done() || a.entry->paused : a.orbital->paused) return;
-            missionView::advance(*display.atlas,elapsed);
-            self.needsDisplay=YES;
-            return;
-        }
-        if (display.atlas->ground) {
-            const auto& f=*display.atlas->ground;
-            if (f.paused || f.phase!=solar::Ground::Phase::flying) return;
-            groundView::advance(*display.atlas,elapsed);
-            self.needsDisplay=YES;
+        if (display.atlas->flyingView()) {
+            // Ended and paused flights can still be rewound or replayed.
+            if (history::advance(*display.atlas,elapsed)) self.needsDisplay=YES;
             return;
         }
         if (display.atlas->editing()) return;
@@ -283,6 +267,7 @@ NSString* openedNotice(const Display& d) {
 - (BOOL)openSnapshot:(NSURL*)url {
     if (choosingFile) return NO;
     [self updateClock];
+    [self clearStick];
     choosingFile=YES;
     BOOL success=NO;
     if (fileActionsAllowed(display)) success=[self transferSnapshot:url saving:NO];
@@ -332,6 +317,9 @@ NSString* openedNotice(const Display& d) {
         action==Action::buildRocket || action==Action::buildPlane || action==Action::cycleSas ||
         action==Action::toggleRcs || action==Action::open || action==Action::save ||
         action==Action::keepOrbit || action==Action::planBurn || action==Action::returnMission ||
+        action==Action::rewind || action==Action::latest || action==Action::start ||
+        action==Action::takeControl || action==Action::scrub || action==Action::insertionTime ||
+        action==Action::play || (action==Action::groundLaunch && display.atlas && display.atlas->orbital) ||
         action==Action::resumeLast || action==Action::orbitalMap) [self clearStick];
     if (action==Action::save || action==Action::open || action==Action::resumeLast) {
         if (!fileActionsAllowed(display)) NSBeep();
@@ -381,6 +369,7 @@ NSString* openedNotice(const Display& d) {
     }
     if (pressed==Action::scrub) {
         [self updateClock];
+        [self clearStick];
         display.scrub(start.x,self.bounds.size);
         self.needsDisplay = YES;
     }
@@ -407,6 +396,7 @@ NSString* openedNotice(const Display& d) {
     }
     if (display.preview && pressed!=Action::none) return;
     if (pressed==Action::scrub) {
+        [self clearStick];
         display.scrub(p.x,self.bounds.size);
         self.needsDisplay = YES;
         return;
@@ -446,7 +436,7 @@ NSString* openedNotice(const Display& d) {
     }
     // Include the final movement even if AppKit coalesced the drag events.
     [self mouseDragged:event];
-    if (!dragged && event.buttonNumber==0) {
+    if (!dragged && event.buttonNumber==0 && pressed!=Action::scrub) {
         const bool aimed=display.atlas && event.clickCount==2 &&
             (tracking::focus(*display.atlas,pressed) ||
              (pressed==Action::none && tracking::focus(*display.atlas,lastClick)));
@@ -526,18 +516,40 @@ NSString* openedNotice(const Display& d) {
 }
 - (void)clearStick {
     powerDirection=0; powerTime=0;
-    if (std::find(held.begin(),held.end(),true)==held.end()) return;
+    const bool brakes=held['b'];
+    held['b']=false;
+    const bool steering=std::find(held.begin(),held.end(),true)!=held.end();
     held.fill(false);
-    [self applyStick];
+    if ((!brakes && !steering) || !display.atlas || !display.atlas->flyingView()) return;
+    auto& a=*display.atlas;
+    // Recorded controls belong to the sampled instant. Merely moving the
+    // playhead or losing window focus must never fork a recorded flight.
+    if (a.tape.play || a.tape.now<a.tape.end) return;
+    if (brakes && a.plane) a.plane->setBrakes(false);
+    if (steering) [self applyStick];
+    a.tape.dirty=true;
+    self.needsDisplay=YES;
 }
 - (void)lostFocus:(NSNotification*)note { [self clearStick]; }
+- (void)manualKey:(int)code down:(BOOL)down {
+    [self updateClock];
+    if (!down) held[code]=false;
+    if (!display.atlas || !display.atlas->flyingView()) return;
+    auto& a=*display.atlas;
+    if (!down && (a.tape.play || a.tape.now<a.tape.end)) return;
+    if (code=='b' && !a.plane) return;
+    if (a.plane?a.plane->done():a.ascent?a.ascent->done():!a.orbitalPilot()) return;
+    history::edit(a);
+    held[code]=down;
+    if (code=='b') a.plane->setBrakes(down);
+    else [self applyStick];
+    self.needsDisplay=YES;
+}
 - (void)keyUp:(NSEvent*)event {
     auto key=event.charactersIgnoringModifiers.lowercaseString;
     const auto code=key.length?pilotCode([key characterAtIndex:0]):0;
     if (code && held[code]) {
-        [self updateClock];
-        held[code]=false;
-        [self applyStick];
+        [self manualKey:code down:NO];
         return;
     }
     [super keyUp:event];
@@ -569,6 +581,19 @@ NSString* openedNotice(const Display& d) {
     Action action = Action::none;
     if (display.atlas) {
         const auto keyCode=[key characterAtIndex:0];
+        if (display.atlas->flyingView()) {
+            switch (keyCode) {
+                case ',': action=Action::rewind; break;
+                case '.': case NSEndFunctionKey: action=Action::latest; break;
+                case NSHomeFunctionKey: action=Action::start; break;
+                case ' ': action=Action::play; break;
+                case 27: if (display.atlas->tape.visible) action=Action::flightHistory; break;
+            }
+            if (action!=Action::none) {
+                if (!event.isARepeat) [self control:action];
+                return;
+            }
+        }
         if (display.atlas->assembling() && keyCode=='t') {
             if (!event.isARepeat) [self control:Action::testControls];
             return;
@@ -649,10 +674,9 @@ NSString* openedNotice(const Display& d) {
                 return;
             }
             const auto code=pilotCode(keyCode);
-            if (code && (code>=128 || rcs || std::string_view("wsadeq").find(char(code))!=std::string_view::npos)) {
-                [self updateClock];
-                held[code]=true;
-                [self applyStick];
+            if (code && (code=='b'?bool(a.plane):
+                code>=128 || rcs || std::string_view("wsadeq").find(char(code))!=std::string_view::npos)) {
+                [self manualKey:code down:YES];
                 return;
             }
             switch(keyCode) {
@@ -660,9 +684,9 @@ NSString* openedNotice(const Display& d) {
                 case 't': action=Action::cycleSas; break;
                 case 'f': if (a.plane) action=Action::cycleFlaps; break;
                 case 'y': action=Action::toggleWheels; break;
-                case 'u': if (!orbit) action=Action::fuelPanel; break;
+                case 'u': action=Action::fuelPanel; break;
                 case 'r': if (rocket || orbit) action=Action::toggleRcs; break;
-                case 'v': if (rocket) action=Action::toggleGimbal; break;
+                case 'v': if (rocket) action=Action::toggleGimbal; else if (a.plane) action=Action::toggleGear; break;
                 case 'b': if (orbit) action=Action::planBurn; else if (rocket) action=Action::separate; break;
                 case 'k': if (orbit) action=Action::keepOrbit; break;
                 case 'p': if (orbit) action=Action::returnMission; break;
@@ -889,6 +913,7 @@ NSString* openedNotice(const Display& d) {
     item(@"Full Solar System",Action::full);
     item(@"Toggle Vectors",Action::vectors);
     item(@"Show or Hide Flight Instruments",Action::hide);
+    item(@"Flight History",Action::flightHistory);
     item(@"Pause or Resume",Action::play);
     item(@"Rewind or Pause",Action::rewind);
     item(@"Step Backward",Action::back);

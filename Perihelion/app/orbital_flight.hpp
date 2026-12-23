@@ -7,6 +7,6 @@ bool insert(Atlas&);
 void resume(Atlas&);
 void beginEntry(Atlas&);
 void perform(Atlas&,Action);
-void advance(Atlas&,std::chrono::nanoseconds);
+void advance(Atlas&,std::chrono::nanoseconds,bool replaying=false);
 NSString* description(const Atlas&);
 } // namespace viewer::orbitalFlight

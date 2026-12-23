@@ -12,6 +12,7 @@ struct OrbitControl {
     using Vec3=perihelion::Vec3;
     static constexpr std::int64_t tick=125'000'000; // physical ns, eight impulses/second
     Actuators jets;
+    Slosh slosh;
     Attitude attitude;
     Vec3 stick{};
     bool sas=true;
@@ -32,7 +33,7 @@ struct OrbitControl {
     RocketBody body(const Rocket& design,int active) const {
         const double capacity=design.stageCapacity(active);
         const double fill=capacity>0?(fuel-design.fuel(active+1))/capacity:0.;
-        return design.body(active,fill,Actuators::capacity-jets.propellant);
+        return design.body(active,fill,Actuators::capacity-jets.propellant,slosh);
     }
     double mass(const Rocket& design,int active) const {
         return design.mass(active)-design.fuel(active)+fuel-(Actuators::capacity-jets.propellant);
@@ -41,13 +42,13 @@ struct OrbitControl {
         return jets.rcs && jets.propellant>0. && jets.translation!=Vec3{};
     }
     bool settled() const {
-        return attitude.omega==Vec3{} && stick==Vec3{} && !translating();
+        return attitude.omega==Vec3{} && stick==Vec3{} && !translating() && !slosh.active();
     }
     void clearOutput() { attitude.torque=jets.torque=jets.wheelTorque=jets.force={}; }
 
     // One fixed interval. Return the impulse per unit mass in inertial
     // axes, to be recorded once by the orbital trajectory solver.
-    Vec3 step(const RocketBody& rigid) {
+    Vec3 step(RocketBody rigid) {
         constexpr int subdivisions=4;
         constexpr double h=.125/subdivisions;
         constexpr double rate=.3490658503988659; // 20 degrees/s in rate mode
@@ -56,7 +57,7 @@ struct OrbitControl {
         for (int i=0;i<subdivisions;++i) {
             const auto spin=attitude.omega;
             const auto rotor=jets.momentum;
-            const auto total=rigid.momentum(spin)+rotor;
+            const auto total=rigid.momentum(spin)+rotor+rigid.liquidMomentum;
             Vec3 request;
             if (sas) {
                 // Rate servo, including the torque required to carry a
@@ -72,20 +73,21 @@ struct OrbitControl {
             const double before=jets.propellant;
             jets.advance(request,spin,0.,h);
             const Vec3 external=jets.torque-jets.wheelTorque;
-            // Advance total angular momentum (bus + wheels) in inertial
+            // Advance total angular momentum (bus + wheels + liquid) in inertial
             // space. Wheel exchange is internal. Express it in the new
             // body axes before solving I omega = H - H_wheel.
             const auto predict=Quaternion::fromRotation((.5*h)*spin);
             const Vec3 mid=rigid.acceleration(predict.conjugate().rotate(total)
-                            +(.5*h)*external-.5*(rotor+jets.momentum),{});
+                            +(.5*h)*external-.5*(rotor+jets.momentum)-rigid.liquidMomentum,{});
             const auto half=Quaternion::fromRotation((.5*h)*mid);
             const auto turn=half*half;
             const auto inertial=attitude.orientation*half;
             const double mass=rigid.mass-initialPropellant+.5*(before+jets.propellant);
             dv=dv+(h/mass)*inertial.rotate(jets.force);
+            rigid.advanceSlosh(slosh,h,(1/mass)*jets.force,mid,(2./h)*(mid-spin));
             const Vec3 end=turn.conjugate().rotate(total)+h*half.conjugate().rotate(external);
             attitude.orientation=(attitude.orientation*turn).normalized();
-            attitude.omega=rigid.acceleration(end-jets.momentum,{});
+            attitude.omega=rigid.acceleration(end-jets.momentum-rigid.liquidMomentum,{});
             attitude.torque=jets.torque;
             // Outside the supported rate envelope this remains a bounded
             // demonstration. No normal flight command targets this limit.

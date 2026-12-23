@@ -9,6 +9,7 @@
 #include "entry.hpp"
 #include "aircraft.hpp"
 #include "controls.hpp"
+#include "history.hpp"
 #include <optional>
 
 namespace viewer {
@@ -44,7 +45,8 @@ enum class Action {
     testRudder, testFlap, testGimbalY, testGimbalZ, testGraph,
     rudderLeft, rudderRight, rudderCenter, cycleFlaps, toggleGimbal,
     testDynamics, cycleSas, cycleDebris, flightData, centerStick, toggleWheels, toggleRcs, fullThrottle, flightSettings,
-    fuelPanel, tankPrevious, tankNext, tankLess, tankMore, transferLeft, transferRight
+    fuelPanel, tankPrevious, tankNext, tankLess, tankMore, transferLeft, transferRight,
+    flightHistory, takeControl, toggleGear
 };
 
 constexpr Action follow(int number) {
@@ -57,6 +59,7 @@ constexpr bool isSlider(Action action) {
 NSString* bodyTitle(int index);
 
 struct Atlas : SolarSnapshot {
+    history::Tape tape,kept;
     // Transient tracking animation. The ordinary snapshot camera still stores
     // the final pose relative to its Sun or Earth–Moon reference point.
     struct Tracking {
@@ -160,6 +163,8 @@ struct Atlas : SolarSnapshot {
     const perihelion::Bodies& bodies() const { return time.run().state().bodies(); }
     Atlas();
     explicit Atlas(SolarSnapshot saved) : SolarSnapshot(std::move(saved)) {}
+    void dispatch(Action action);
+    void drawScene(NSSize size,Action hovered) const;
     void fit();
     void perform(Action action);
     void scrub(double x, NSSize size);
