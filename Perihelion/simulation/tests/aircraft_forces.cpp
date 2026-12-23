@@ -107,13 +107,15 @@ void balance() {
     Aircraft shortTail;
     shortTail.tailStation=.47;
     auto reduced=airborne(shortTail);
-    reduced.pitchTarget=standard.pitchTarget=10;
+    reduced.adjust(0,10);
+    standard.adjust(0,10);
     standard.advance(100ms);
     reduced.advance(100ms);
     check(reduced.pitchRate<standard.pitchRate,"Moving the tail near the CG should reduce pitch authority");
 
     // Remove V3 controls and stress, then V2 rates, moment and strike.
     auto legacy=save(standard);
+    legacy.resize(legacy.size()-(13+standard.tanks.size())*8); // remove V5 attitude, wheels and tanks
     legacy[0]=2;
     legacy.resize(legacy.size()-6*sizeof(double)-4*sizeof(std::uint64_t));
     StateReader previous{legacy};

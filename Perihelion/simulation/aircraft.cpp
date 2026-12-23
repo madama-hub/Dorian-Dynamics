@@ -65,7 +65,44 @@ using V=perihelion::Vec3;
 double dot(V a,V b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
 V cross(V a,V b) { return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}; }
 V square(V r) { return {r.x*r.x,r.y*r.y,r.z*r.z}; }
+V products(V r) { return {r.x*r.y,r.x*r.z,r.y*r.z}; }
 double limit(double x,double m) { return std::clamp(x,-m,m); }
+
+Quaternion pose(double pitch,double bank,double heading) {
+    return (Quaternion::fromRotation({0,-heading*rad,0})*
+            Quaternion::fromRotation({0,0,pitch*rad})*
+            Quaternion::fromRotation({bank*rad,0,0})).normalized();
+}
+
+void readout(Quaternion q,double& pitch,double& bank,double& heading) {
+    const V nose=q.rotate({1,0,0}),up=q.rotate({0,1,0}),right=q.rotate({0,0,1});
+    const double horizontal=std::hypot(nose.x,nose.z);
+    pitch=std::atan2(nose.y,horizontal)/rad;
+    // At a pole retain the previous meridian for the two display angles.
+    if (horizontal>1.e-10) heading=std::atan2(nose.z,nose.x)/rad;
+    const V starboard{-std::sin(heading*rad),0,std::cos(heading*rad)};
+    bank=std::atan2(dot(up,starboard),dot(right,starboard))/rad;
+}
+
+double contents(const std::vector<PlaneTank>& tanks) {
+    double kg=0;
+    for (const auto& t:tanks) kg+=t.kg;
+    return kg;
+}
+
+// Each manifold drains in proportion to its remaining inventory. Pods
+// supply the engines first, then the two built-in wing tanks.
+void drain(std::vector<PlaneTank>& tanks,double kg) {
+    for (bool pods:{true,false}) {
+        if (!(kg>0)) return;
+        double available=0;
+        for (const auto& t:tanks) if ((t.group>=0)==pods) available+=t.kg;
+        if (!(available>0)) continue;
+        const double ratio=std::min(1.,kg/available);
+        for (auto& t:tanks) if ((t.group>=0)==pods) t.kg-=ratio*t.kg;
+        kg-=available;
+    }
+}
 
 // For chord c(u)=root*(1-(1-taper)*u), integrate u*c(u) and c(u)^2
 // over the semispan. The aerodynamic center is a quarter chord ahead
@@ -82,12 +119,12 @@ struct Mount {
 };
 struct Geometry {
     Centers c;
-    V inertia{},wing{},tail{},gear{},body{};
+    V inertia{},offDiagonal{},wing{},tail{},gear{},body{};
     std::array<Mount,2*maxAttachments> mounts{};
     int count=0;
     double mass=0;
 
-    Geometry(const Aircraft& d,double fill) {
+    Geometry(const Aircraft& d,double fill,const std::vector<PlaneTank>* tanks=nullptr) {
         const auto& hull=airframes[d.airframe];
         const auto& main=wings[d.wing];
         const auto& wheels=landingGears[d.gear];
@@ -99,12 +136,13 @@ struct Geometry {
         auto x=[&](double station){return (station-.5)*L;};
         V second{};
         double area=main.area;
-        // A diagonal inertia estimate from symmetric distributed stock parts
-        // and mounted point masses. The final shift uses the parallel-axis law.
+        // Distributed stock components and mounted point masses. Retain
+        // products of inertia from displaced masses, including the fuel.
         auto add=[&](double m,V at,V variance=V{}) {
             mass+=m;
             c.mass=c.mass+m*at;
             second=second+m*(square(at)+variance);
+            offDiagonal=offDiagonal-m*products(at);
         };
         body={.045*L,h,0};
         add(hull.mass,body,{L*L/12,.00073*L*L,.00073*L*L});
@@ -124,8 +162,13 @@ struct Geometry {
         const double axle=1.16+.11*d.gear;
         add(.8*wheels.mass,gear,{0,0,axle*axle});
         add(.2*wheels.mass,{.32*L,.81*tire,0});
-        add(tank.mass+fill*tank.capacity,{x(d.tankStation)-.57*b*sweep,h-.24,0},
-            {.25,0,.57*.57*b*b});
+        size_t next=0;
+        auto fuel=[&](double capacity) {
+            return tanks?tanks->at(next++).kg:fill*capacity;
+        };
+        for (double side:{1.,-1.})
+            add(.5*tank.mass+fuel(.5*tank.capacity),
+                {x(d.tankStation)-.57*b*sweep,h-.24,side*.57*b},{.25,0,0});
         tail={x(d.tailStation)-.04*L,h+(d.tail==1?.96:.44),0};
         add(tails[d.tail].mass,tail,{.2,.25,1.3});
         for (int group=0;group<int(d.parts.size());++group) {
@@ -137,7 +180,8 @@ struct Geometry {
                 const V ray{0,std::sin(a.angle),(i?-1:1)*std::cos(a.angle)};
                 V at=V{x(a.station),h,0}+(radius+reach)*ray;
                 if (panel) at.x-=1.12*centroid(1.1/2.6);
-                const double part=partMass(a.kind)-(1-fill)*partFuel(a.kind);
+                const double capacity=partFuel(a.kind);
+                const double part=partMass(a.kind)-capacity+(capacity?fuel(capacity):0.);
                 add(part,at);
                 if (panel) {
                     at.x+=quarter(2.6,1.1/2.6);
@@ -155,7 +199,23 @@ struct Geometry {
         c.lift=(1/area)*c.lift;
         c.thrust=(1/c.power)*c.thrust;
         second=second-mass*square(c.mass);
+        offDiagonal=offDiagonal+mass*products(c.mass);
         inertia={second.y+second.z,second.x+second.z,second.x+second.y};
+    }
+
+    V momentum(V w) const {
+        const auto [xy,xz,yz]=offDiagonal;
+        return rotation::product(inertia,w)+V{xy*w.y+xz*w.z,xy*w.x+yz*w.z,xz*w.x+yz*w.y};
+    }
+    // Symmetric elimination for (I + diagonal damping) x = rhs.
+    V solve(V rhs,V damping) const {
+        const auto [a,b,c]=inertia+damping;
+        const auto [xy,xz,yz]=offDiagonal;
+        const double d=b-xy*xy/a,e=yz-xz*xy/a;
+        const double y=rhs.y-xy*rhs.x/a;
+        const double rz=(rhs.z-xz*rhs.x/a-e*y/d)/(c-xz*xz/a-e*e/d);
+        const double ry=(y-e*rz)/d;
+        return {(rhs.x-xy*ry-xz*rz)/a,ry,rz};
     }
 };
 } // namespace
@@ -189,6 +249,55 @@ double Aircraft::stallSpeed() const {
 
 PlaneFlight::PlaneFlight(Aircraft a) : design(a),fuel(a.capacity()) {
     if (!design.valid()) throw std::invalid_argument("Unknown aircraft part.");
+    auto add=[&](int group,int copy,double capacity){tanks.push_back({group,copy,capacity,capacity});};
+    for (int i=0;i<2;++i) add(-1,i,.5*airTanks[design.tank].capacity);
+    for (int i=0;i<int(design.parts.size());++i) {
+        const auto& p=design.parts[i];
+        if (p.kind==PartKind::pod)
+            for (int j=0;j<p.copies;++j) add(i,j,partFuel(p.kind));
+    }
+}
+
+void PlaneFlight::setTank(int index,double kg) {
+    if (index<0 || index>=int(tanks.size()) || !std::isfinite(kg)) return;
+    auto& t=tanks[index];
+    t.kg=std::clamp(kg,0.,t.capacity);
+    fuel=contents(tanks);
+}
+
+Centers PlaneFlight::centers() const {
+    return Geometry(design,0,&tanks).c;
+}
+
+perihelion::Vec3 PlaneFlight::angularMomentum() const {
+    const auto body=Geometry(design,0,&tanks).momentum({rollRate,-yawRate,pitchRate});
+    return orientation.rotate(body+jets.momentum);
+}
+
+void PlaneFlight::setOrientation(Quaternion value) {
+    const auto length=std::hypot(value.w,norm(value.v));
+    if (!(length>0 && std::isfinite(length))) throw std::invalid_argument("Invalid attitude.");
+    orientation=value.normalized();
+    readout(orientation,pitch,bank,heading);
+}
+
+void PlaneFlight::setStick(double pitchUp,double rollRight,double yawRight) {
+    if (done() || !std::isfinite(pitchUp) || !std::isfinite(rollRight) || !std::isfinite(yawRight)) return;
+    const V command{limit(pitchUp,1),limit(rollRight,1),limit(yawRight,1)};
+    if (command==stick) return;
+    setAutopilot(false);
+    if (sas) {
+        hold=orientation;
+        pitchTarget=pitch;
+        bankTarget=bank;
+    } else {
+        // A held axis overrides incremental trim. Release centers that
+        // surface without changing the others.
+        if (command.x!=0 || stick.x!=0) pitchTarget=0;
+        if (command.y!=0 || stick.y!=0) bankTarget=0;
+    }
+    if (command.z!=0 || stick.z!=0) rudderTarget=0;
+    stick=command;
 }
 
 void PlaneFlight::launch() {
@@ -201,9 +310,11 @@ void PlaneFlight::launch() {
 void PlaneFlight::setAutopilot(bool enabled) {
     if (done() || enabled==automatic) return;
     automatic=enabled;
-    pitchTarget=std::clamp(pitch,-30.,35.);
-    bankTarget=std::clamp(bank,-70.,70.);
+    hold=orientation;
+    pitchTarget=pitch;
+    bankTarget=bank;
     if (enabled) {
+        stick={};
         sas=true;
         rudderTarget=0;
         guide();
@@ -213,11 +324,12 @@ void PlaneFlight::setAutopilot(bool enabled) {
 void PlaneFlight::setSas(bool enabled) {
     if (done() || enabled==sas) return;
     // Avoid a step in the command when disconnecting attitude hold.
-    // Re-engagement captures the present attitude inside the pilot envelope.
+    // Re-engagement captures the present attitude, including inverted.
     automatic=false;
     sas=enabled;
-    pitchTarget=enabled?std::clamp(pitch,-30.,35.):deflection.elevator;
-    bankTarget=enabled?limit(bank,70.):deflection.aileron;
+    hold=orientation;
+    pitchTarget=enabled?pitch:deflection.elevator;
+    bankTarget=enabled?bank:deflection.aileron;
     rudderTarget=enabled?0.:deflection.rudder;
 }
 
@@ -235,8 +347,14 @@ void PlaneFlight::adjust(double power,double pitchDegrees,double bankDegrees) {
     if (done()) return;
     setAutopilot(false);
     throttle=std::clamp(throttle+power,0.,1.);
-    pitchTarget=std::clamp(pitchTarget+pitchDegrees,sas?-30.:-25.,sas?35.:25.);
-    bankTarget=limit(bankTarget+bankDegrees,sas?70.:20.);
+    if (sas) {
+        hold=(hold*Quaternion::fromRotation({bankDegrees*rad,0,pitchDegrees*rad})).normalized();
+        double meridian=heading;
+        readout(hold,pitchTarget,bankTarget,meridian);
+    } else {
+        pitchTarget=limit(pitchTarget+pitchDegrees,25.);
+        bankTarget=limit(bankTarget+bankDegrees,20.);
+    }
 }
 
 void PlaneFlight::guide() {
@@ -270,14 +388,9 @@ namespace {
 // direction need not follow the nose. Use it for incidence and drag.
 struct Axes {
     V x,y,z;
-    explicit Axes(const PlaneFlight& f) {
-        const double yaw=f.heading*rad,p=f.pitch*rad,b=f.bank*rad;
-        const V front{std::cos(yaw),0,std::sin(yaw)},right{-std::sin(yaw),0,std::cos(yaw)};
-        const V up{0,1,0},vertical=std::cos(p)*up-std::sin(p)*front;
-        x=std::cos(p)*front+std::sin(p)*up;
-        y=std::cos(b)*vertical+std::sin(b)*right;
-        z=std::cos(b)*right-std::sin(b)*vertical;
-    }
+    explicit Axes(const PlaneFlight& f)
+        :x(f.orientation.rotate({1,0,0})),y(f.orientation.rotate({0,1,0})),
+         z(f.orientation.rotate({0,0,1})) {}
     V body(V v) const { return {dot(v,x),dot(v,y),dot(v,z)}; }
     V world(V v) const { return v.x*x+v.y*y+v.z*z; }
 };
@@ -459,16 +572,24 @@ void actuate(PlaneFlight& f,const Geometry& g,double q,V wind,double fill,double
         u.aileron=moveToward(u.aileron,limit(aileron,20.),110*h);
         u.flap=moveToward(u.flap,f.flapTarget,10*h);
     };
+    const V w{f.rollRate,-f.yawRate,f.pitchRate};
+    const auto stick=f.stick;
+    auto wheels=[&](V request) {
+        f.jets.advance(request,w,1.,h); // sealed wheel unit, no propellant
+        f.moment=f.moment+f.jets.torque;
+    };
     if (!f.sas) {
-        slew(f.pitchTarget,f.rudderTarget,f.bankTarget);
+        const double elevator=stick.x?25*stick.x:f.pitchTarget;
+        const double rudder=stick.z?25*stick.z:f.rudderTarget;
+        const double aileron=stick.y?20*stick.y:f.bankTarget;
+        slew(elevator,rudder,aileron);
+        wheels((f.jets.scale*Actuators::wheelLimit)*V{aileron/20,-rudder/25,elevator/25});
         return;
     }
     const auto& d=f.design;
     const auto& wing=wings[d.wing];
     const auto I=g.inertia;
     const double arm=std::max(.25,std::abs(g.c.mass.x-g.tail.x));
-    const double speed=std::max(8.,f.speed());
-    const double b=f.bank*rad,p=f.pitch*rad;
     // Feed-forward trim uses stock neutral surfaces at the present flap
     // setting. In guided mode compensate 60% of the layout-induced change.
     Aircraft stock;
@@ -480,45 +601,58 @@ void actuate(PlaneFlight& f,const Geometry& g,double q,V wind,double fill,double
     const double trim=Loads(stock,ref,q,wind,f.thrust*ref.c.power/g.c.power,neutral).torque.z;
     const double correction=f.automatic && d!=stock?
         std::lerp(trim,Loads(d,g,q,wind,f.thrust,neutral).torque.z,.6):trim;
-    const double pitchCmd=pitchGoal(d,(f.pitchTarget-f.pitch)*rad);
-    const double bankCmd=limit(4*(f.bankTarget-f.bank)*rad,35*rad);
-    const double turn=limit(f.lift*std::sin(b)/(f.mass()*speed),.8);
-    const V goal{bankCmd-turn*std::sin(p),
-                 pitchCmd*std::sin(b)-turn*std::cos(p)*std::cos(b),
-                 pitchCmd*std::cos(b)+turn*std::cos(p)*std::sin(b)};
-    const V w{f.rollRate,-f.yawRate,f.pitchRate};
+    // Held commands are independent rates about the current body axes.
+    // Releasing captures the pose. With no input, use the short rotation
+    // into the target frame. No heading or pitch derivatives are needed.
+    V goal,feedback=w;
+    if (stick!=V{}) {
+        goal=rad*V{100*stick.y,-30*stick.z,35*stick.x};
+        f.hold=f.orientation;
+        f.pitchTarget=f.pitch; f.bankTarget=f.bank;
+    } else {
+        if (f.automatic) f.hold=pose(f.pitchTarget,0,f.heading);
+        auto error=(f.orientation.conjugate()*f.hold).rotation();
+        if (!f.automatic) {
+            // Hold the pilot's tilt while leaving the turn about local
+            // vertical free. Actual lift and sideslip determine the track.
+            const auto up=f.orientation.conjugate().rotate({0,1,0});
+            const auto reference=f.hold.conjugate().rotate({0,1,0});
+            const auto axis=cross(reference,up);
+            const double n=norm(axis);
+            if (n>1.e-10) error=(std::atan2(n,dot(reference,up))/n)*axis;
+            else if (dot(reference,up)>0) error={};
+            feedback=w-dot(w,up)*up;
+        }
+        goal={limit(4*error.x,60*rad),limit(3*error.y,25*rad),pitchGoal(d,error.z)};
+    }
+    const V demand{7*I.x*(goal.x-feedback.x),5*I.y*(goal.y-feedback.y),10*I.z*(goal.z-feedback.z)};
+    wheels(demand);
     // Convert rate errors into desired deflections via the estimated
     // control derivatives at small incidence. Floor q in this inverse
     // only. Real authority still goes to zero with dynamic pressure.
     const double pressure=std::max(q,250.);
     const double tail=pressure*tailScale(d)*arm*rad;
-    const double elevator=elevatorRequest(I.z,goal.z-w.z,correction,tail);
-    const double rudder=f.rudderTarget-5*I.y*(goal.y-w.y)/(tail*rudderSlope);
-    const double aileron=7*I.x*(goal.x-w.x)/
+    const double elevator=elevatorRequest(I.z,goal.z-feedback.z,correction,tail);
+    const double rudder=f.rudderTarget-demand.y/(tail*rudderSlope);
+    const double aileron=demand.x/
         (pressure*wing.area*wing.span*aileronStation*aileronSlope*rad);
     slew(elevator,rudder,aileron);
 }
 
 void rotate(PlaneFlight& f,const Geometry& g,double q,double h) {
     const auto& wing=wings[f.design.wing];
-    const auto I=g.inertia;
     const double arm=std::abs(g.c.mass.x-g.tail.x),speed=std::max(8.,f.speed());
-    const double b=f.bank*rad,p=f.pitch*rad;
     const V w{f.rollRate,-f.yawRate,f.pitchRate};
-    // Diagonal Euler equations. Passive aerodynamic damping, proportional
-    // to the local rate-induced incidence, is integrated implicitly.
-    const auto torque=f.moment-cross(w,{I.x*w.x,I.y*w.y,I.z*w.z});
-    const double tailDamping=q*arm*arm/speed;
-    const double rollDamping=q*wing.slope*wing.area*wing.span*wing.span/(16*speed);
-    const V next{(I.x*w.x+h*torque.x)/(I.x+h*rollDamping),
-                 (I.y*w.y+h*torque.y)/(I.y+h*6.8*tailDamping),
-                 (I.z*w.z+h*torque.z)/(I.z+h*16*tailDamping)};
-    const V mean=.5*(w+next);
-    const double headingRate=(mean.z*std::sin(b)-mean.y*std::cos(b))/std::cos(p);
-    f.heading=std::remainder(f.heading+h*headingRate/rad,360.);
-    f.bank=std::remainder(f.bank+h*(mean.x+headingRate*std::sin(p))/rad,360.);
-    // This small-aircraft approximation excludes the Euler pole.
-    f.pitch=limit(f.pitch+h*(mean.z*std::cos(b)+mean.y*std::sin(b))/rad,80.);
+    const double tail=q*arm*arm/speed;
+    const V damp{q*wing.slope*wing.area*wing.span*wing.span/(16*speed),6.8*tail,16*tail};
+    // Euler rigid-body dynamics in the body frame. Midpoint prediction
+    // for the gyroscopic term, implicit midpoint for linear rate damping.
+    // Fuel drawn during this interval leaves with its local angular momentum.
+    const V rhs=f.moment-rotation::product(damp,w);
+    const V half=(.5*h)*damp;
+    const V mid=w+(.5*h)*g.solve(rhs-cross(w,g.momentum(w)),half);
+    const V next=w+h*g.solve(rhs-cross(mid,g.momentum(mid)),half);
+    f.setOrientation(f.orientation*Quaternion::fromRotation((.5*h)*(w+next)));
     f.rollRate=next.x; f.pitchRate=next.z; f.yawRate=-next.y;
 }
 } // namespace
@@ -571,9 +705,19 @@ Stability analyze(const Aircraft& d,double fill,double speed,double alphaDeg,Def
 }
 
 void PlaneFlight::step() {
+    // Support initial conditions authored with the former scalar API.
+    // After initialization all physical attitude updates are quaternion based.
+    if (!steps) {
+        if (orientation.w==1 && orientation.v==V{} && (pitch || bank || heading))
+            orientation=pose(pitch,bank,heading);
+        if (!automatic && sas && hold.w==1 && hold.v==V{})
+            hold=pose(pitchTarget,bankTarget,heading);
+        if (std::abs(contents(tanks)-fuel)>1e-8)
+            for (auto& t:tanks) t.kg=t.capacity*(fuel/design.capacity());
+    }
     if (automatic) guide();
     const auto& gear=landingGears[design.gear];
-    const auto& engine=jets[design.engine];
+    const auto& engine=solar::jets[design.engine];
     const auto extra=mounted(design);
     const double rated=engine.thrust+extra.thrust;
     const double rate=extra.thrust>0?
@@ -582,10 +726,10 @@ void PlaneFlight::step() {
     const double fill=(fuel-.5*spent)/(airTanks[design.tank].capacity+extra.fuel);
     const double m=mass()-.5*spent;
     thrust=spent/(dt*rate);
-    fuel-=spent;
-
+    auto halfFuel=tanks;
+    drain(halfFuel,.5*spent);
     const double v=speed(),q=atmosphere::pressure(y,v);
-    const Geometry geometry(design,fill);
+    const Geometry geometry(design,fill,&halfFuel);
     const Axes axes(*this);
     const V wind=v>0?axes.body((1/v)*V{vx,vy,vz}):V{1,0,0};
     // Sample the held deflections first. Servo motion over this interval
@@ -620,8 +764,9 @@ void PlaneFlight::step() {
             else hi=mid;
         }
         h=hi;
-        fuel+=(1-h/dt)*spent;
     }
+    drain(tanks,spent*(h/dt));
+    fuel=contents(tanks);
     actuate(*this,geometry,q,wind,fill,h);
     if (phase==Phase::flying) rotate(*this,geometry,q,h);
     else {
@@ -630,8 +775,9 @@ void PlaneFlight::step() {
         // A stopped airplane cannot rotate by commanding a stick angle.
         const double response=moment.z/(8*geometry.inertia.z*rad);
         const double rate=limit(response,tails[design.tail].pitchRate);
-        if (!sas) pitch=std::clamp(pitch+rate*h,0.,80.);
+        if (!sas || stick.x) pitch=std::max(0.,pitch+rate*h);
         else if ((pitchTarget-pitch)*rate>0) pitch=moveToward(pitch,pitchTarget,std::abs(rate)*h);
+        orientation=pose(pitch,0,0);
     }
     x+=h*(vx+.5*h*ax); y+=h*(vy+.5*h*ay); z+=h*(vz+.5*h*az);
     vx+=h*ax; vy+=h*ay; vz+=h*az;
@@ -662,7 +808,7 @@ void PlaneFlight::advance(std::chrono::nanoseconds elapsed) {
 
 namespace aircraftState {
 namespace {
-constexpr std::uint64_t designVersion=2,flightVersion=4;
+constexpr std::uint64_t designVersion=2,flightVersion=5;
 void require(bool ok) {
     if (!ok) throw std::invalid_argument("Invalid aircraft or flight record.");
 }
@@ -715,6 +861,12 @@ void write(StateWriter& w,const PlaneFlight& f) {
     w.number(f.rudderTarget); w.word(f.flapTarget);
     w.word(int(f.stress.member)); w.number(f.stress.ratio);
     w.word(f.stress.group+1); w.word(f.stress.copy);
+    // Key-down events are local to the window. Resume at neutral input.
+    w.number(f.orientation.w); w.vector(f.orientation.v);
+    w.number(f.hold.w); w.vector(f.hold.v);
+    w.flag(f.jets.wheels); w.vector(f.jets.momentum);
+    w.word(f.tanks.size());
+    for (const auto& t:f.tanks) w.number(t.kg);
 }
 
 PlaneFlight readFlight(StateReader& r) {
@@ -731,10 +883,11 @@ PlaneFlight readFlight(StateReader& r) {
     const auto p=r.vector(),v=r.vector();
     require(norm(p)<1e8 && p.y>=0 && p.y<2e5 && norm(v)<2000);
     f.x=p.x; f.y=p.y; f.z=p.z; f.vx=v.x; f.vy=v.y; f.vz=v.z;
-    f.pitch=bounded(r,version==1?-30:-80,version==1?35:80);
+    f.pitch=bounded(r,version==1?-30:version>=5?-90:-80,version==1?35:version>=5?90:80);
     f.bank=bounded(r,version==1?-70:-180,version==1?70:180);
     f.heading=bounded(r,-180,180);
-    f.pitchTarget=bounded(r,-30,35); f.bankTarget=bounded(r,-70,70);
+    f.pitchTarget=bounded(r,version>=5?-90:-30,version>=5?90:35);
+    f.bankTarget=bounded(r,version>=5?-180:-70,version>=5?180:70);
     if (!f.sas) require(std::abs(f.pitchTarget)<=25 && std::abs(f.bankTarget)<=20);
     f.throttle=bounded(r,0,1); f.fuel=bounded(r,0,f.design.capacity());
     f.thrust=bounded(r,0,f.design.thrust()+1e-6);
@@ -768,8 +921,31 @@ PlaneFlight readFlight(StateReader& r) {
         else require(s.copy==0 || s.member==Member::wing);
         if (s.failed()) require(f.phase==Phase::crashed);
     }
+    if (version>=5) {
+        auto quaternion=[&] {
+            const Quaternion q{r.number(),r.vector()};
+            require(std::abs(std::hypot(q.w,norm(q.v))-1)<1e-10);
+            return q;
+        };
+        f.orientation=quaternion();
+        f.hold=quaternion();
+        const auto expected=pose(f.pitch,f.bank,f.heading);
+        require(norm((expected.conjugate()*f.orientation).rotation())<1.e-8);
+        f.jets.wheels=r.flag();
+        f.jets.momentum=r.vector();
+        require(f.jets.valid());
+        require(r.word()==f.tanks.size());
+        for (auto& t:f.tanks) t.kg=bounded(r,0,t.capacity);
+        require(std::abs(contents(f.tanks)-f.fuel)<1.e-8);
+    } else {
+        f.orientation=pose(f.pitch,f.bank,f.heading);
+        f.hold=pose(f.pitchTarget,f.bankTarget,f.heading);
+        // Prior records distributed aggregate fuel uniformly by capacity.
+        for (auto& t:f.tanks) t.kg=t.capacity*(f.fuel/f.design.capacity());
+    }
     if (f.phase==Phase::ready) require(!f.steps && !f.fraction && f.thrust==0);
-    if (!f.steps) require(p==perihelion::Vec3{} && v==perihelion::Vec3{} && f.fuel==f.design.capacity());
+    if (!f.steps) require(p==perihelion::Vec3{} && v==perihelion::Vec3{} &&
+                          (version>=5 || f.fuel==f.design.capacity()));
     if (f.phase==Phase::roll)
         require(f.onRunway() && f.z==0 && f.vx>=0 && f.vy==0 && f.vz==0 && f.bank==0 && f.heading==0);
     if (version==1 && std::hypot(f.vx,f.vz)>1e-8)

@@ -129,7 +129,7 @@ void readout(const Atlas& a, NSSize size, const perihelion::Tracer& state, bool 
         double total=0;
         int count=0;
         for (const auto& event:flight.burns) {
-            if (event.step>a.time.run().state().steps()) break;
+            if (event.ticks()>a.time.currentTicks()) break;
             total+=norm(event.deltaV);
             ++count;
         }
@@ -137,9 +137,6 @@ void readout(const Atlas& a, NSSize size, const perihelion::Tracer& state, bool 
             !flying?@"Rewound before placement":flight.launched?@"Launch vehicle payload":@"Earth-relative  ·  10 sources";
         text(summary,45,h-391,11,count?amber:dim);
     }
-    if (h>594) text(@"Drag to rotate   ·   Scroll to zoom",30,h-461,11,dim);
-    if (h>620) text(@"T  Orbit guide    ·    R  Fit view",30,h-482,11,dim);
-    if (h>652) text(@"B  Plan burn   ·   D  Return capsule",30,h-508,11,mint);
 }
 
 // Project an illustrative satellite glyph. Its long axis follows screen velocity.
@@ -347,6 +344,7 @@ void edit(Atlas& a, Action action) {
             auto pose=a.camera;
             a.time.place(orbit);
             a.mapVehicle.reset();
+            a.mapPilot.reset();
             a.draft.reset();
             focus(a);
             a.camera=pose;

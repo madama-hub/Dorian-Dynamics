@@ -11,7 +11,7 @@ namespace solar::flightState {
 void write(StateWriter&,const Ascent&);
 void write(StateWriter&,const Ground&);
 void write(StateWriter&,const EntryFlight&);
-Ascent readAscent(StateReader&,const Rocket&,bool modern=true,bool flexible=true);
+Ascent readAscent(StateReader&,const Rocket&,bool modern=true,bool flexible=true,bool stack=true);
 Ground readGround(StateReader&);
 EntryFlight readEntry(StateReader&,bool flexible=true);
 } // namespace solar::flightState

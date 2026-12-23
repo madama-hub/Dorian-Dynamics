@@ -179,6 +179,68 @@ void plane() {
     std::cout << "Wing overload at 250 m, fraction " << f.stress.ratio << '\n';
 }
 
+void cockpit() {
+    Display d;
+    d.perform(A::atlas);
+    d.perform(A::spaceCenter);
+    d.perform(A::buildPlane);
+    d.perform(A::buildLaunch);
+    auto& a=*d.atlas;
+    const NSSize compact{800,540};
+    auto click=[&](NSPoint point,A action) {
+        check(d.pick(point,compact)==action,"Cockpit hit area");
+        d.perform(action);
+    };
+    click({84,45},A::fuelPanel);
+    click({610,340},A::tankLess);
+    const auto fuel=a.plane->fuel;
+    check(fuel<a.plane->design.capacity() && a.plane->centers().mass.z<0,"Partial right tank");
+    click({709,296},A::transferRight);
+    check(a.plane->fuel==fuel && a.plane->centers().mass.z>0,"Wing transfer changed mass or wrong direction");
+    capture(d,@"tank-selector.png",800,540);
+    d.perform(A::reset);
+    click({716,40},A::groundLaunch);
+    auto& f=*a.plane;
+    f.advance(60s);
+    saveFile([NSURL fileURLWithPath:@"Turn-practice.perihelion"],d);
+    auto turn=d;
+    turn.atlas->plane->setStick(0,1,0);
+    turn.atlas->plane->advance(1500ms);
+    turn.atlas->plane->setStick(0,0,0);
+    turn.atlas->plane->advance(9s);
+    capture(turn,@"banked.png");
+    d.perform(A::fullThrottle);
+    saveFile([NSURL fileURLWithPath:@"Ready-for-loop.perihelion"],d);
+    f.setStick(1,0,0);
+    for (int i=0;i<2000 && f.orientation.rotate({0,1,0}).y>-.98 && !f.done();++i)
+        f.advance(10ms);
+    check(!f.done() && f.orientation.rotate({0,1,0}).y<-.97,"Could not fly inverted");
+    capture(d,@"inverted.png");
+    f.setStick(0,0,0);
+    saveFile([NSURL fileURLWithPath:@"Inverted.perihelion"],d);
+    d.perform(A::exitGround);
+    d.perform(A::orbitMission);
+    check(a.ascent.has_value(),"Cockpit pad");
+    d.perform(A::groundLaunch);
+    missionView::advance(a,269s);
+    check(a.orbitalPilot(),"No orbital control");
+    a.orbital->rateIndex=0;
+    click({122,92},A::toggleRcs);
+    saveFile([NSURL fileURLWithPath:@"Orbit-RCS.perihelion"],d);
+    auto& p=a.orbital->pilot;
+    const double before=p.jets.propellant;
+    p.jets.translation={0,0,-1};
+    missionView::advance(a,1s);
+    check(p.jets.propellant<before && !a.orbital->time.run().flight()->burns.empty(),"RCS impulse");
+    capture(d,@"orbital-jets.png");
+    p.jets.translation={};
+    saveFile([NSURL fileURLWithPath:@"After-pulse.perihelion"],d);
+    Display replay;
+    openFile([NSURL fileURLWithPath:@"After-pulse.perihelion"],replay);
+    check(replay.atlas->orbital->pilot.jets.propellant==p.jets.propellant &&
+          replay.atlas->orbital->time.displayCraft()==a.orbital->time.displayCraft(),"Orbital RCS checkpoint");
+}
+
 void stages() {
     Display d;
     d.perform(A::atlas);
@@ -251,6 +313,7 @@ int main(int argc,char** argv) {
             rocket();
             plane();
             stages();
+            cockpit();
             for(int i=1;i<argc;++i) {
                 Display legacy;
                 openFile([NSURL fileURLWithPath:@(argv[i])],legacy);

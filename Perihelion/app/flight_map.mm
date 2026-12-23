@@ -278,10 +278,10 @@ std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
         {Action::save,NSMakeRect(w-410,y,75,34),@"Save"},
         {Action::open,NSMakeRect(w-327,y,75,34),@"Open"},
         {Action::fit,NSMakeRect(w-244,y,63,34),@"Fit"},
-        {Action::orbitalMap,NSMakeRect(w-173,y,147,34),@"Flight view    M"}
+        {Action::orbitalMap,NSMakeRect(w-173,y,147,34),@"Flight"}
     };
     if (a.ascent && !a.ascent->debris.pieces.empty())
-        items.push_back({Action::cycleDebris,NSMakeRect(w-211,39,170,34),@"Cycle bodies    ⇥"});
+        items.push_back({Action::cycleDebris,NSMakeRect(w-211,39,170,34),@"Cycle view"});
     if (!s.done) {
         items.push_back({Action::slower,NSMakeRect(40,39,35,34),@"−"});
         items.push_back({Action::faster,NSMakeRect(184,39,35,34),@"+"});
@@ -290,44 +290,32 @@ std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
                              s.ready?(a.entry?@"Deorbit":a.plane?@"Take off":@"Launch"):s.paused?@"Resume":@"Pause"});
     }
     if (a.orbital && !a.entry) {
-        if (!s.done) items.push_back({Action::planBurn,NSMakeRect(w-301,39,119,34),@"Plan burn   B"});
-        items.push_back({Action::keepOrbit,NSMakeRect(w-174,39,134,34),@"Keep orbit   K"});
+        if (!s.done) items.push_back({Action::planBurn,NSMakeRect(w-301,39,119,34),@"Plan burn"});
+        items.push_back({Action::keepOrbit,NSMakeRect(w-174,39,134,34),@"Keep orbit"});
     }
     return items;
 }
 
 void instruments(const Atlas& a,const Sample& s,const Guide& g,NSSize size,Action hovered) {
     const auto w=size.width,h=size.height;
-    text(@"P E R I H E L I O N",28,h-40,11,cyan,0,true,1,true);
-    text(@"Flight map",26,h-67,23,white,0,false,0,true);
+    text(@"Flight map",28,h-57,19,white,0,false,0,true);
     const int t=int(s.seconds);
-    text([NSString stringWithFormat:@"T+%02d:%02d:%02d",t/3600,t/60%60,t%60],187,h-66,15,white,0,true);
-    text(s.done?@"ENDED":s.ready?@"READY":s.paused?@"PAUSED":@"LIVE",187,h-40,10,
-         s.paused?gold:mint,0,true,1,true);
+    text([NSString stringWithFormat:@"%02d:%02d:%02d",t/3600,t/60%60,t%60],224,h-57,13,dim,0,true);
     telemetry(s,g,size);
-    box(NSMakeRect(26,21,w-52,103),14,panel,.96,.16);
-    line(43,99,66,99,gold,1,2);
-    NSString* model=s.local?@"Local projection   ·   No thrust, lift or drag":
-        @"Instantaneous coast   ·   Earth gravity only, no thrust or drag";
-    text(model,75,99,w<920?11:12,gold,0,false,0,true);
-    if (a.ascent && !s.ready && w>=980) {
-        line(448,99,470,99,cyan,1,2);
-        text(@"Flown path",478,99,12,cyan);
-    }
-    text(@"Drag to rotate   ·   Scroll to zoom",w-43,99,11,dim,1);
+    box(NSMakeRect(26,30,260,52),18,panel,.86,.19);
     if (!s.done) text([NSString stringWithFormat:@"%g×",s.rate],235,56,14,white,0,true,0,true);
     else text(@"Flight ended",43,56,13,white,0,false,0,true);
-    if (a.orbital && !a.entry) {
-        if (w>=940) text(a.orbital->provisional?@"Both actions commit this flight":@"Map actions",324,56,12,dim);
-    } else if (!a.ascent || a.ascent->debris.pieces.empty()) {
-        NSString* note=s.ready?(a.entry && !a.entry->valid?@"Deorbit unavailable":@"Return to start"):
-            s.done?@"M to return to the vehicle":g.impact?@"Guide ends at the spherical Earth surface":
-            @"Space to pause or resume";
-        text(note,w-44,56,12,g.impact?coral:dim,1);
+    line(43,99,66,99,gold,1,2);
+    text(s.local?@"Local projection":@"Ballistic path",75,99,12,gold,0,false,0,true);
+    if (a.ascent && !s.ready) {
+        line(198,99,220,99,cyan,1,2);
+        text(@"Flown path",228,99,12,cyan);
     }
+    if (a.orbital && !a.entry && a.orbital->provisional && w>=940)
+        text(@"Both actions keep this orbit",324,56,12,dim);
     for (auto& b:buttons(a,s,size)) {
         const bool hot=b.action==hovered,primary=b.action==Action::orbitalMap;
-        box(b.rect,8,primary?(hot?0x9affd9:mint):(hot?0x294562:0x17263b),1,.17);
+        box(b.rect,17,primary?(hot?0x9affd9:mint):(hot?0x294562:0x17263b),1,.17);
         text(b.label,NSMidX(b.rect),NSMidY(b.rect),12,primary?sky:white,.5,false,0,true);
     }
 }

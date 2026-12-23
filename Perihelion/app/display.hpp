@@ -5,6 +5,7 @@
 #include "solar_snapshot.hpp"
 #include "../simulation/ground.hpp"
 #include "ascent.hpp"
+#include "orbit_control.hpp"
 #include "entry.hpp"
 #include "aircraft.hpp"
 #include "controls.hpp"
@@ -42,7 +43,8 @@ enum class Action {
     testControls, testReset, testDetail, testSpeed, testAlpha, testFill, testElevator, testAileron,
     testRudder, testFlap, testGimbalY, testGimbalZ, testGraph,
     rudderLeft, rudderRight, rudderCenter, cycleFlaps, toggleGimbal,
-    testDynamics, cycleSas, cycleDebris, flightData, centerStick
+    testDynamics, cycleSas, cycleDebris, flightData, centerStick, toggleWheels, toggleRcs, fullThrottle, flightSettings,
+    fuelPanel, tankPrevious, tankNext, tankLess, tankMore, transferLeft, transferRight
 };
 
 constexpr Action follow(int number) {
@@ -89,10 +91,12 @@ struct Atlas : SolarSnapshot {
         NSPoint start{},grab{};
     };
     std::optional<LayoutEdit> layout;
-    bool showCenters=true;
+    bool showCenters=false;
     // Transient bench settings. Leave the parked flight and draft unchanged.
-    bool testingControls=false,testDetail=false,testDynamics=false,flightData=false;
+    bool testingControls=false,testDetail=false,testDynamics=false,flightData=false,flightSettings=false;
     double testTime=1;
+    bool showFuel=false;
+    int fuelTank=0;
     int debrisFocus=-1;
     bool debrisRunning() const {
         return ascent && ascent->done() && !ascent->success() && ascent->debris.moving();
@@ -103,7 +107,7 @@ struct Atlas : SolarSnapshot {
         const int index=debrisFocus<0?d.coreIndex():debrisFocus;
         return index>=0 && index<int(d.pieces.size())?&d.pieces[index]:nullptr;
     }
-    void resetInstruments() { debrisFocus=-1; flightData=false; }
+    void resetInstruments() { debrisFocus=-1; fuelTank=0; showFuel=flightData=flightSettings=false; }
     ChaseCamera pretestChase{};
     solar::Deflection testDeflection{};
     double testSpeed=75,testAlpha=0,testFill=1;
@@ -131,6 +135,7 @@ struct Atlas : SolarSnapshot {
     // player accepts the orbit or completes the recovery.
     struct OrbitalView {
         solar::Timeline time;
+        solar::OrbitControl pilot;
         std::optional<solar::Rocket> vehicle;
         int active=0, rateIndex=2;
         double startTime=0;
@@ -143,6 +148,8 @@ struct Atlas : SolarSnapshot {
     };
     std::optional<OrbitalView> orbital;
     std::optional<solar::Rocket> mapVehicle;
+    std::optional<solar::OrbitControl> mapPilot;
+    bool orbitalPilot() const { return orbital && orbital->vehicle && !entry && !assembling(); }
     int mapStage=0;
     bool mission() const { return ascent || entry || orbital; }
     bool surface() const { return mission() || ground || assembling() || plane || exploring; }

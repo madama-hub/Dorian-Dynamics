@@ -50,6 +50,14 @@ struct RocketLoads {
     Stress stress{};
 };
 
+// Indices refer to the original vehicle. For a side tank, tank is -1 and
+// group/copy identify the mount. Center is the centroid of settled liquid.
+struct TankState {
+    int stage, tank, group, copy;
+    double fuel, capacity;
+    perihelion::Vec3 center;
+};
+
 struct RocketBody {
     using Vec3=perihelion::Vec3;
     static constexpr double gimbalLimit=6, gimbalRate=24, pivot=1.5; // deg, deg/s, m
@@ -61,6 +69,7 @@ struct RocketBody {
         double kg=0,rated=0;
     };
     std::vector<Surface> surfaces;
+    std::vector<TankState> propellant;
     Vec3 center{},thrustPoint{},finCenter{};
     double mass=0,power=0,finArea=0,corePower=0;
     Vec3 diagonal{},offDiagonal{}; // inertia tensor, kg m². Off diagonal order xy, xz, yz
@@ -88,7 +97,7 @@ struct Rocket {
     double stageThrust(int index,double pressure=101325.) const;
     double stageExhaustSpeed(int index,double pressure=101325.) const;
     double dragArea(int active=0) const;
-    RocketBody body(int active=0,double activeFill=1.) const;
+    RocketBody body(int active=0,double activeFill=1.,double payloadUsed=0.) const;
     double height(int active=0) const;
     bool operator==(const Rocket&) const = default;
 };

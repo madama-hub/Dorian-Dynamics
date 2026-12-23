@@ -2,6 +2,13 @@
 
 **Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
 
+## Six degrees of freedom in 0.32
+
+- [main.mm](Perihelion/app/main.mm) tracks held keys. [atlas.mm](Perihelion/app/atlas.mm) dispatches button actions and tank transfers. [cockpit.mm](Perihelion/app/cockpit.mm) draws the shared navball and uses the same layout for clicks.
+- [aircraft.cpp](Perihelion/simulation/aircraft.cpp) and [ascent.cpp](Perihelion/simulation/ascent.cpp) integrate the vehicle state. [attitude.hpp](Perihelion/simulation/attitude.hpp) defines the body rotation. [actuators.hpp](Perihelion/simulation/actuators.hpp) allocates wheel torque and thruster effort.
+- [orbit_control.hpp](Perihelion/simulation/orbit_control.hpp) advances the upper stage. [orbital_flight.mm](Perihelion/app/orbital_flight.mm) passes its velocity changes to [flight.cpp](Perihelion/simulation/flight.cpp). [solar_snapshot.cpp](Perihelion/app/solar_snapshot.cpp) records fractional impulse times. [checkpoint.mm](Perihelion/app/checkpoint.mm) stores the rest of the vehicle.
+- [The flight exercises](Perihelion/experiments/01-solar-system/PILOT.md) link the controls to the measurements.
+
 ## Dynamic stability, atmosphere and debris in 0.31
 
 - [stability.cpp](Perihelion/simulation/stability.cpp) integrates paired pitch tests from the forces in [aircraft.cpp](Perihelion/simulation/aircraft.cpp) and [rocket.cpp](Perihelion/simulation/rocket.cpp). [lab.mm](Perihelion/app/lab.mm) caches the time histories and uses the selected time to pose the 3D preview.

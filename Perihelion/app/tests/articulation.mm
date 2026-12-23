@@ -83,6 +83,80 @@ void vectoring() {
         check(norm(joint.apply(jet.faces[k].a)-steered.faces[k].a)<1e-12,"Bell and plume disagree");
 }
 
+void invertedFlight() {
+    constexpr double pi=std::numbers::pi,pivot=1.25;
+    constexpr V foot{75,30,12},up{0,1,0};
+    auto inverted=aircraftPose(foot,solar::Quaternion::fromRotation({pi,0,0}),pivot);
+    auto vertical=aircraftPose(foot,solar::Quaternion::fromRotation({0,0,pi/2}),pivot);
+    check(norm(inverted.y+up)<1.e-12 && inverted.z.z<-.999,"Inverted axes");
+    check(norm(vertical.x-up)<1.e-12 && vertical.y.x<-.999,"Vertical axes");
+    for (auto pose:{inverted,vertical}) {
+        check(norm(pose.apply(pivot*up)-(foot+pivot*up))<1.e-12,"Pose displaced pivot");
+        check(norm(cross3(pose.x,pose.y)-pose.z)<1.e-12,"Aircraft axes lost handedness");
+    }
+}
+
+void flexion() {
+    solar::Rocket d;
+    d.stages.push_back({2,1,2,2});
+    d.stages.push_back({2,1,2,1});
+    const BendChain bends{{{.036,.025},{-.052,.021},{.028,-.017}}};
+    for (int active=0;active<4;++active) {
+        Mesh rest,moved;
+        rocket(rest,d,active,-1);
+        rocket(moved,d,active,-1,{},{},bends);
+        check(!rest.faces.empty() && rest.faces.size()==moved.faces.size(),"Bending changed topology");
+        std::size_t tip=0;
+        for (auto k=0u;k<rest.faces.size();++k)
+            if (rest.faces[k].a.y>rest.faces[tip].a.y) tip=k;
+        check(std::abs(rest.faces[tip].a.y-d.height(active))<1.e-10,"Missing nose");
+        // Independent forward kinematics in simulation axes, from the
+        // active engine through each interstage pivot to one nose vertex.
+        V base{};
+        solar::Quaternion q{};
+        for (int k=active;k<3;++k) {
+            base=base+q.rotate({d.stages[k].height(),0,0});
+            q=q*solar::Quaternion::fromRotation({0,-bends[k].yaw,bends[k].pitch});
+        }
+        const auto p=rest.faces[tip].a;
+        const V nose=base+q.rotate({d.height(3),p.x,-p.z});
+        check(norm(moved.faces[tip].a-V{nose.y,nose.x,-nose.z})<1.e-10,"Interstage rotation order");
+        check(rest.faces.front().a==moved.faces.front().a,"Lower bell displaced by upper joint");
+    }
+    solar::Fragment core,upper;
+    core.kind=solar::Fragment::Kind::core;
+    upper.kind=solar::Fragment::Kind::upper;
+    upper.stage=2;
+    Mesh lower;
+    fragmentMesh(lower,d,core,&upper);
+    double top=0;
+    for (const auto& face:lower.faces) top=std::max(top,face.a.y);
+    check(std::abs(top-(d.height()-d.height(2)))<.03,"Fracture lost or duplicated a stage");
+}
+
+void jets() {
+    check(reactionJets({},{},{},{}).empty(),"Idle RCS emitted a plume");
+    auto mesh=[](V b) -> V { return {b.y,b.x,-b.z}; };
+    for (auto stage:{solar::Stage{2,1,2,1},solar::Stage{0,3,0,3}}) {
+        const V center{.78*stage.height(),-.21,.57};
+        for (double sign:{-1.,1.}) {
+            const V force=sign*V{1700.,-600.,910.},torque=sign*V{3520.,7140.,-3900.};
+            const auto ports=reactionJets(stage,center,force,torque);
+            V net{},moment{};
+            for (const auto& p:ports) {
+                const V thrust=(-p.force)*p.exhaust;
+                net=net+thrust;
+                moment=moment+cross3(p.exit-mesh(center),thrust);
+            }
+            check(norm(net-mesh(force))<1.e-9,"RCS translation mismatch");
+            check(norm(moment-mesh(torque))<1.e-8,"RCS torque mismatch");
+            Mesh plume;
+            fireJets(plume,ports,.75);
+            check(!plume.faces.empty() && plume.colors.size()==plume.faces.size(),"RCS plume colors");
+        }
+    }
+}
+
 void failures() {
     const auto intact=aircraft();
     for (auto member:{Member::wing,Member::tail,Member::airframe}) {
@@ -105,8 +179,12 @@ int main() {
     try {
         surfaces();
         vectoring();
+        invertedFlight();
+        flexion();
+        jets();
         failures();
-        std::cout << "Control signs on three tails, bell and plume alignment, and fracture geometry passed\n";
+        std::cout << "Control signs, inverted and vertical pose, gimbal, multi-joint flexion, "
+                     "RCS force and torque, and fracture geometry passed\n";
     } catch (const std::exception& e) {
         std::cerr << "Articulation check failed: " << e.what() << '\n';
         return 1;

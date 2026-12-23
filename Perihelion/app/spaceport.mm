@@ -11,12 +11,12 @@ namespace {
 constexpr Color ice=0xe6edf2, steel=0x51627a, pale=0x9caec2, dark=0x18283a, blue=0x3297cf, amber=0xff9940;
 constexpr double tau=2*std::numbers::pi;
 struct Option {
-    Action action; NSString* icon; NSString* name; NSString* detail; NSString* key; Color accent;
+    Action action; NSString* icon; NSString* name; NSString* key; Color accent;
 };
 const Option options[]{
-    {Action::buildRocket,@"arrow.up.circle",@"Rocket hangar",@"Build and stage a launch vehicle",@"W",0xffbe73},
-    {Action::buildPlane,@"airplane",@"Aircraft hangar",@"Build a plane and take off",@"A",0x79dffb},
-    {Action::orbitalMap,@"globe.americas.fill",@"Tracking station",@"Explore the Solar System",@"M",0x75edc1}
+    {Action::buildRocket,@"arrow.up.circle",@"Rocket hangar",@"W",0xffbe73},
+    {Action::buildPlane,@"airplane",@"Aircraft hangar",@"A",0x79dffb},
+    {Action::orbitalMap,@"globe.americas.fill",@"Tracking station",@"M",0x75edc1}
 };
 struct Building { double x,z,width,height; Color trim; };
 constexpr Building facilities[]{{-62,-20,42,66,amber},{30,-16,75,22,blue},{92,-28,36,13,blue}};
@@ -39,7 +39,7 @@ NSRect bounds(NSSize s,int i) {
 NSRect card(NSSize s,int i) {
     double gap=std::clamp(s.width*.012,9.,20.),margin=gap*2;
     double width=(s.width-2*margin-2*gap)/3;
-    return NSMakeRect(margin+(width+gap)*i,margin,width,std::min(s.height*.18,133.));
+    return NSMakeRect(margin+(width+gap)*i,margin,width,std::clamp(s.height*.105,60.,75.));
 }
 bool resume() { return [NSUserDefaults.standardUserDefaults stringForKey:lastFlightKey].length>0; }
 NSRect topButton(NSSize s,int i) { return NSMakeRect(s.width-162-144*i,s.height-79,135,36); }
@@ -69,16 +69,15 @@ void draw(NSSize s,Action hover) {
     NSGradient* shade=[[NSGradient alloc] initWithStartingColor:ink(0x020a15,.94) endingColor:ink(0x020a15,0)];
     [shade drawInRect:NSMakeRect(0,0,s.width,NSMaxY(card(s,0))+75) angle:90];
     [shade drawInRect:NSMakeRect(0,s.height-144,s.width,144) angle:270];
-    text(@"PERIHELION    /    SPACE CENTER",m+2,s.height-40,11,cyan,0,true,2,true);
-    text(@"Sage Flats",m,s.height-78,wide?34:27,white,0,false,0,true);
+    text(@"Sage Flats",m,s.height-61,wide?29:23,white,0,false,0,true);
     for(int i=0;i<(resume()?2:1);++i) {
         auto r=topButton(s,i);
-        box(r,9,hover==(i?Action::resumeLast:Action::open)?0x355570:0x102336,.95,.25);
-        text(i?@"Resume last flight":@"Open file    ⌘O",NSMidX(r),NSMidY(r),12,i?0x75edc1:white,.5,false,0,true);
+        box(r,18,hover==(i?Action::resumeLast:Action::open)?0x355570:0x101822,.86,.20);
+        text(i?@"Resume":@"Open",NSMidX(r),NSMidY(r),12,i?0x75edc1:white,.5,false,0,true);
     }
     for(int i=0;i<3;i++) {
         const auto& o=options[i]; const auto r=card(s,i);
-        const auto left=NSMinX(r)+19,top=NSMaxY(r);
+        const auto left=NSMinX(r)+18,y=NSMidY(r);
         const bool hot=o.action==hover;
         if (hot) {
             const auto building=bounds(s,i);
@@ -86,12 +85,10 @@ void draw(NSSize s,Action hover) {
             box(NSMakeRect(x-76,y-15,152,30),8,0x0b192a,.94,.33);
             text(o.name,x,y,13,o.accent,.5,false,0,true);
         }
-        box(r,15,hot?0x19364b:0x0b192a,.965,hot?.5:.2);
-        symbol(o.icon,left+11,top-23,20,o.accent);
-        box(NSMakeRect(NSMaxX(r)-45,top-35,27,24),6,o.accent,hot?.32:.12,.12);
-        text(o.key,NSMaxX(r)-31,top-23,13,o.accent,.5,true,0,true);
-        text(o.name,left,NSMidY(r)-5,wide?22:18,white,0,false,0,true);
-        text(o.detail,left,NSMinY(r)+20,wide?13:11,0xb6cadd);
+        box(r,18,hot?0x25445c:0x101822,.87,hot?.5:.2);
+        symbol(o.icon,left+10,y,21,o.accent);
+        text(o.name,left+34,y,wide?18:15,white,0,false,0,true);
+        text(o.key,NSMaxX(r)-24,y,12,dim,.5,true,0,true);
     }
 }
 

@@ -4,12 +4,13 @@
 #include "attitude.hpp"
 #include "rocket.hpp"
 #include "debris.hpp"
+#include "actuators.hpp"
 #include <algorithm>
 #include <chrono>
 
 namespace solar {
 namespace flightState { struct Private; }
-// Dominant two-axis interstage mode. Angles in radians, rates in rad/s.
+// One two-axis mode at each interstage. Angles in radians, rates in rad/s.
 // Positive pitch bends the upper stack toward body +Y, yaw toward +Z.
 struct FlexJoint {
     static constexpr double stiffness=3.e8, damping=.16, limit=3.e7; // N m/rad, fraction critical, N m
@@ -55,7 +56,9 @@ struct Ascent {
     SAS sas=SAS::hold;
     double pitchRate=0,yawRate=0,rollRate=0; // commanded body rates in degrees/s
     perihelion::Vec3 stick{}; // direct input about body XYZ, normalized to [-1,1]
-    FlexJoint joint;
+    std::array<FlexJoint,3> joints{}; // indexed by original lower stage
+    FlexJoint joint; // highest loaded attached joint for the summary display
+    Actuators jets;
     DebrisField debris;
     double throttle=1, yaw=0, roll=0; // fraction, degrees, degrees
     double pitchTarget=0, yawTarget=0, rollTarget=0; // degrees in the local horizon
@@ -65,7 +68,11 @@ struct Ascent {
     bool success() const { return phase==Phase::orbit; }
     int stage() const { return active+1; }
     double stageFuel() const { return std::max(0.,fuel-reserve); }
-    double mass() const { return dry+fuel; }
+    double rcsUsed() const { return Actuators::capacity-jets.propellant; }
+    double mass() const { return dry+fuel-rcsUsed(); }
+    RocketBody body() const;
+    std::vector<TankState> tanks() const { return body().propellant; }
+    int criticalJoint() const;
     double seconds() const { return double(steps)/hz; }
     double altitude() const { return std::max(0.,norm(state.position)-earthRadius); }
     double speed() const { return norm(state.velocity); }
@@ -83,6 +90,7 @@ struct Ascent {
     void adjust(double power,double pitchDegrees,double yawDegrees=0,double rollDegrees=0);
     void setAutopilot(bool enabled);
     void setSAS(SAS mode);
+    void setStick(double pitchUp,double rollRight,double yawRight);
     void setGimbal(bool enabled);
     void abort();
     double angularRate() const; // degrees per second
@@ -103,7 +111,8 @@ private:
     void attach(int index);
     void fail(Failure code);
     double commandedThrust(bool legacy=false) const;
-    Attitude turn(const RocketBody& body,perihelion::Vec3 midV,double density,double dragFactor,Deflection& midDeflection);
+    Attitude turn(const RocketBody& body,perihelion::Vec3 midV,double density,double dragFactor,
+                  double pressureAtm,Deflection& midDeflection,perihelion::Vec3& jetImpulse);
     void refreshLoads();
     void readAngles();
     void step();

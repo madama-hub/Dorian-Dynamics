@@ -50,6 +50,7 @@ public:
     Prediction predict(Maneuver maneuver) const;
     std::optional<Maneuver> circularizeAtApsis(bool apogee) const;
     bool execute(Maneuver maneuver);
+    bool pulse(perihelion::Vec3 inertialDeltaV); // m/s, Earth-relative ICRF at the current tick
     perihelion::Tracer displayCraft() const;
     double flightSeconds() const {
         return double(now_)/ticksPerStep*run_.state().step_seconds();
@@ -82,6 +83,8 @@ private:
     Ticks now_ = 0, latest_ = 0;
     int speed_ = solarMinimum+6;
     bool paused_ = false, reverse_ = false;
+    void branchFlight();
+    Ticks planningFraction() const;
     void moveTo(Ticks target);
 };
 } // namespace solar

@@ -28,7 +28,7 @@ struct Frame {
     solar::Stress damage{};
     const solar::Fragment* follow=nullptr;
     V focusOffset{};
-    double jointPitch=0,jointYaw=0;
+    BendChain bends{};
     int active=0;
     bool hopper=false;
     double canopyOpen=0;
@@ -74,15 +74,9 @@ Frame frame(const Atlas& a) {
             if (s.stress.failed()) f.damage=s.stress;
             f.time=s.seconds();
             f.place.altitude=s.y;
-            const double yaw=s.heading*rad,p=s.pitch*rad,b=s.bank*rad;
-            const V forward{std::cos(yaw),0,std::sin(yaw)},right{-std::sin(yaw),0,std::cos(yaw)};
-            const V up{0,1,0};
-            const auto vertical=std::cos(p)*up-std::sin(p)*forward;
-            f.pose.x=std::cos(p)*forward+std::sin(p)*up;
-            f.pose.y=std::cos(b)*vertical+std::sin(b)*right;
-            f.pose.z=std::cos(b)*right-std::sin(b)*vertical;
             const double pivot=solar::landingGears[design.gear].height+.1;
-            f.pose.base=V{s.x,s.y,s.z}+pivot*(up-f.pose.y);
+            f.pose=aircraftPose({s.x,s.y,s.z},s.orientation,pivot);
+            f.focusOffset={s.x,s.y+pivot,s.z};
         }
         return f;
     }
@@ -104,8 +98,8 @@ Frame frame(const Atlas& a) {
         if (s.stress.failed()) f.damage=s.stress;
         f.time=s.seconds()+s.debris.elapsed;
         f.follow=a.followedPiece();
-        f.jointPitch=s.joint.pitch;
-        f.jointYaw=s.joint.yaw;
+        for (std::size_t k=0;k<f.bends.size();++k)
+            f.bends[k]={s.joints[k].pitch,s.joints[k].yaw};
         f.rocket=&s.design;
         f.active=s.stage()-1;
         f.power=s.thrust/s.design.stageThrust(f.active);
@@ -135,15 +129,20 @@ Frame frame(const Atlas& a) {
         f.pose.y={std::sin(angle), std::cos(angle),0};
     } else if (a.orbital) {
         const auto& o=*a.orbital;
-        f.locate(o.time.displayCraft());
+        const auto state=o.time.displayCraft();
+        f.locate(state);
         f.time=o.seconds();
         if (o.vehicle) {
             f.rocket=&*o.vehicle;
             f.active=o.active;
-        } else f.size=6;
-        // LVLH prograde attitude in coast. Orbital states have no torques.
-        f.pose.x={0,-1,0};
-        f.pose.y={1,0,0};
+            // The inclination rotation is already in the pilot quaternion.
+            f.pose=f.rigid(state.position,o.pilot.displayOrientation(),0);
+        } else {
+            // A directly placed tracer has no physical attitude state.
+            f.size=6;
+            f.pose.x={0,-1,0};
+            f.pose.y={1,0,0};
+        }
     } else {
         const auto& s=*a.ground;
         f.hopper=true;
@@ -169,16 +168,37 @@ Frame frame(const Atlas& a) {
     return f;
 }
 
+// A vertical nose has no azimuth. Hold the last chase direction at the
+// pole and slew toward the new heading after crossing it. Only the camera
+// uses this history, never aircraft attitude, game inputs or dynamics.
+double chaseHeading(const solar::PlaneFlight& plane,V nose) {
+    static thread_local const solar::PlaneFlight* previous=nullptr;
+    static thread_local double time=0,heading=0;
+    const double dt=plane.seconds()-time;
+    const double projected=std::hypot(nose.x,nose.z);
+    const double goal=projected<1.e-9?plane.heading*rad:std::atan2(nose.z,nose.x);
+    if (&plane!=previous || dt<0 || dt>1 || !plane.steps) heading=goal;
+    else {
+        const double limit=120*rad*dt*std::min(1.,projected/.15);
+        heading+=std::clamp(std::remainder(goal-heading,2*std::numbers::pi),-limit,limit);
+    }
+    previous=&plane;
+    time=plane.seconds();
+    return heading;
+}
+
 Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     const auto& chase=a.chase;
     if (a.atCenter()) return spaceport::camera(width,height);
     const bool aircraft=a.airframe || a.plane;
-    const bool centered=a.assembling() || aircraft || a.exploring || a.cinematic;
-    const double cx=width*.5+(centered?0:a.ascent?10*scale:105*scale);
-    const double cy=height*.5+(centered?0:15*scale);
+    const bool range=f.hopper && !a.cinematic;
+    const bool instruments=a.flyingView() && !a.cinematic && !range;
+    const double cx=width*.5+(range?105*scale:0.);
+    const double cy=height*.5+(range?15*scale:instruments?-std::min(height*.064,52.*scale):0.);
     const double focus=height*1.035;
     V target=f.follow?f.focusOffset+V{0,f.place.altitude+f.framing*chase.lift,0}:
         f.pose.base+(aircraft?1.5:f.size-.51*f.framing)*f.pose.y+V{0,f.size*chase.lift,0};
+    if (a.plane && !a.airframe) target=f.focusOffset+V{0,f.size*chase.lift,0};
     double framing=f.framing;
     if (a.ascent && !a.blueprint && !a.ascent->debris.pieces.empty()) {
         // Show both sides of a separation briefly, then ease back to the
@@ -204,15 +224,21 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
             framing=std::lerp(framing,std::max(framing,separation+.5*(last.length+length)),blend);
         }
     }
-    double span=std::max(80.,height-(a.blueprint?253:centered?215:322)*scale);
+    double span=std::max(80.,height-(a.blueprint?253:range?322:instruments?204:215)*scale);
     if (a.airframe) span=std::min(span,width-2*std::clamp(width*.248,198*scale,248*scale)-45*scale);
     if (a.layout) span=std::min(height-185*scale,a.airframe?width-400*scale:1.55*(width-420*scale));
     const double zoom=a.exploring?std::min(2.,chase.zoom):chase.zoom;
     double distance=zoom*framing*focus/(std::max(80.,span)*(a.airframe?.98:aircraft?.73:a.blueprint?.90:.85));
     if (a.assembling()) distance=std::min(distance,a.airframe?88.:std::max(115.,2.55*f.size));
-    const double yaw=chase.yaw-(a.plane && !a.airframe?a.plane->heading*rad:0.);
+    const double yaw=chase.yaw-(a.plane && !a.airframe?chaseHeading(*a.plane,f.pose.x):0.);
     // Keep the horizon in the upper half of the frame as the limb drops.
-    const double pitch=std::clamp(chase.elevation+.38*std::clamp(f.place.altitude/250000.,0.,1.),-1.49,1.52);
+    double pitch=std::clamp(chase.elevation+.38*std::clamp(f.place.altitude/250000.,0.,1.),-1.49,1.52);
+    // At low altitude constrain the orbit angle before placing the eye.
+    // Simply lifting an underground eye collapses the viewing distance,
+    // pulling the lens inside an aircraft as it rolls on the runway.
+    const double floor=aircraft || a.assembling()?.4:1.4;
+    const double minPitch=std::asin(std::clamp((floor-target.y)/distance,-1.,.998));
+    pitch=std::max(pitch,minPitch);
     const V back={std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch)};
     V eye=target+distance*back;
     if (a.assembling() || aircraft) {
@@ -264,15 +290,14 @@ struct Stack {
     std::optional<solar::Rocket> design;
     solar::Deflection controls{};
     solar::Stress damage{};
-    double pitch=0,yaw=0;
+    BendChain bends{};
     int index=-1,highlight=-1;
     const Mesh& get(const solar::Rocket& r,const Frame& f,int selected) {
         if (design!=r || index!=f.active || highlight!=selected || controls!=f.controls ||
-            damage!=f.damage || pitch!=f.jointPitch || yaw!=f.jointYaw) {
+            damage!=f.damage || bends!=f.bends) {
             mesh.clear();
-            pitch=f.jointPitch;
-            yaw=f.jointYaw;
-            rocket(mesh,r,f.active,selected,f.controls,f.damage,pitch,yaw);
+            bends=f.bends;
+            rocket(mesh,r,f.active,selected,f.controls,f.damage,bends);
             design=r;
             controls=f.controls;
             damage=f.damage;
@@ -292,19 +317,22 @@ struct Wreckage {
     std::optional<solar::Rocket> design;
     std::vector<Key> keys;
     std::vector<Mesh> meshes;
-    void update(const solar::Ascent& s) {
+    BendChain bends{};
+    void update(const solar::Ascent& s,BendChain chain) {
         const auto& pieces=s.debris.pieces;
+        if (!s.debris.broken()) chain={};
         std::vector<Key> current;
         for (const auto& p:pieces) current.push_back({p.kind,p.stage,p.group,p.copy});
-        if (design==s.design && current==keys) return;
+        if (design==s.design && current==keys && bends==chain) return;
         design=s.design;
+        bends=chain;
         keys=std::move(current);
         meshes.resize(pieces.size());
         const int core=s.debris.coreIndex();
         for (int i=0;i<int(pieces.size());++i) {
             meshes[i].clear();
             const auto* other=core<0?nullptr:i==core?&pieces.back():&pieces[core];
-            fragmentMesh(meshes[i],s.design,pieces[i],other);
+            fragmentMesh(meshes[i],s.design,pieces[i],other,bends);
         }
     }
 };
@@ -312,7 +340,7 @@ struct Wreckage {
 template<class Renderer>
 void fragments(Renderer& buffer,const solar::Ascent& s,const Frame& f) {
     static thread_local Wreckage cache;
-    cache.update(s);
+    cache.update(s,f.bends);
     const auto& pieces=s.debris.pieces;
     for (std::size_t i=0;i<pieces.size();++i) {
         const auto& p=pieces[i];
@@ -352,6 +380,15 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
         for (int i=0;i<stage.engines;++i)
             plume(exhaust,bell(stage,i),bellRadius(stage),f.time,f.power,pose.base.y,f.controls);
         if (f.power>0) attached::boosterPlumes(exhaust,*f.rocket,f.active,f.time,f.power,pose.base.y);
+        if (!a.blueprint && ((a.ascent && !a.ascent->done()) || a.orbitalPilot())) {
+            const auto& j=a.ascent?a.ascent->jets:a.orbital->pilot.jets;
+            const V torque=j.torque-j.wheelTorque;
+            if (j.rcs && norm(j.force)+norm(torque)>0.) {
+                const V center=a.ascent?a.ascent->body().center:
+                    a.orbital->pilot.body(*f.rocket,f.active).center;
+                fireJets(exhaust,reactionJets(stage,center,j.force,torque),f.time);
+            }
+        }
         if (!a.blueprint && a.ascent && f.active && a.ascent->lastSeparationTime>=0) {
             const double dt=f.time-a.ascent->lastSeparationTime;
             if (dt>=0 && dt<1.) separation(flash,dt);

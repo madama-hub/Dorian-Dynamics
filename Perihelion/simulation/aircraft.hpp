@@ -1,6 +1,7 @@
 #pragma once
 
 #include "attachments.hpp"
+#include "actuators.hpp"
 #include "centers.hpp"
 #include "controls.hpp"
 #include <array>
@@ -55,6 +56,12 @@ struct Aircraft {
 // Hull intersection used by both the visual mount and its physical load.
 double aircraftRadius(const Aircraft&,double station,double angle);
 
+struct PlaneTank {
+    int group=-1,copy=0; // -1 for the paired wing tanks, otherwise attachment index
+    double capacity=0,kg=0;
+    bool operator==(const PlaneTank&) const = default;
+};
+
 // Local, flat and windless. Forward is +X, up +Y and right +Z at launch.
 // Degrees: pitch nose up, bank right wing down, heading from +X toward +Z.
 struct PlaneFlight {
@@ -74,6 +81,12 @@ struct PlaneFlight {
     bool paused=false,automatic=true,sas=true,stalled=false;
     int rate=2;
     double x=0,y=0,z=0,vx=0,vy=0,vz=0;
+    // Active rotations from body xyz into the local world. Euler angles
+    // below are readouts only. They are ambiguous at a vertical heading.
+    Quaternion orientation{},hold{};
+    perihelion::Vec3 stick{}; // normalized pitch, roll, yaw in pilot order
+    Actuators jets=Actuators::aircraft();
+    std::vector<PlaneTank> tanks;
     double pitch=0,bank=0,heading=0,pitchTarget=0,bankTarget=0;
     // Body rates in rad/s, positive for right wing down, nose up, nose right.
     // Heading is the nose azimuth. The ground track follows atan2(vz,vx).
@@ -93,6 +106,12 @@ struct PlaneFlight {
     bool onRunway() const { return x>=runwayStart && x<=runwayEnd && std::abs(z)<=runwayHalfWidth; }
 
     void launch();
+    void setStick(double pitchUp,double rollRight,double yawRight);
+    void setWheels(bool enabled) { if (!done()) jets.wheels=enabled; }
+    void setTank(int index,double kg);
+    Centers centers() const;
+    perihelion::Vec3 angularMomentum() const; // world kg m²/s about CG, including wheels
+    void setOrientation(Quaternion value);
     void adjust(double power,double pitchDegrees,double bankDegrees=0);
     void setFlaps(int degrees);
     void rudder(double deltaDegrees);

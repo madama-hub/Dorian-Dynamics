@@ -1,5 +1,6 @@
 #include "solar_snapshot.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <numbers>
 #include <stdexcept>
@@ -64,7 +65,10 @@ std::string SolarSnapshot::encodeTimeline(const Timeline& time) const {
     Writer out;
     const auto count=1+time.latestTicks()/Timeline::ticksPerStep/Timeline::perDay;
     const auto& flight=time.run().flight();
-    if (flight) out.bytes=flight->launched?launchHeader:flight->burns.empty()?flightHeader:maneuverHeader;
+    const bool timed=flight && std::any_of(flight->burns.begin(),flight->burns.end(),
+                                         [](const auto& event){return event.fraction!=0;});
+    if (flight) out.bytes=timed?pulseHeader:flight->launched?launchHeader:
+                          flight->burns.empty()?flightHeader:maneuverHeader;
     out.bytes.reserve(1024+count*stateBytes+(flight ? 48*flight->checkpoints.size() : 0));
     out.number(solar::jdTDB);
     out.number(time.run().state().step_seconds());
@@ -93,16 +97,19 @@ std::string SolarSnapshot::encodeTimeline(const Timeline& time) const {
         out.word(flight->insertion);
         out.word(flight->orbit.altitudeKm);
         out.word(flight->orbit.inclinationTenths);
-        out.vector(flight->state.position);
-        out.vector(flight->state.velocity);
+        const auto craft=timed && time.run().inFlight()?time.displayCraft():flight->state;
+        out.vector(craft.position);
+        out.vector(craft.velocity);
         for (auto sample:flight->checkpoints) {
             out.vector(sample.position);
             out.vector(sample.velocity);
         }
         if (flight->launched || !flight->burns.empty()) {
+            if (timed) out.word(flight->launched);
             out.word(flight->burns.size());
             for (const auto& burn:flight->burns) {
                 out.word(burn.step);
+                if (timed) out.word(burn.fraction);
                 out.vector(burn.deltaV);
             }
         }
@@ -112,10 +119,12 @@ std::string SolarSnapshot::encodeTimeline(const Timeline& time) const {
 }
 
 SolarSnapshot SolarSnapshot::decode(std::string_view data) {
+    const bool timed=data.starts_with(pulseHeader);
     const bool launch=data.starts_with(launchHeader);
-    const bool impulses=launch || data.starts_with(maneuverHeader);
+    const bool impulses=timed || launch || data.starts_with(maneuverHeader);
     const bool hasFlight=impulses || data.starts_with(flightHeader);
-    const auto prefix=launch ? launchHeader : impulses ? maneuverHeader : hasFlight ? flightHeader : header;
+    const auto prefix=timed ? pulseHeader : launch ? launchHeader :
+                      impulses ? maneuverHeader : hasFlight ? flightHeader : header;
     check(data.starts_with(prefix) && data.size()>=prefix.size()+8 && data.size()<=Snapshot::maxBytes);
     const auto payload=data.substr(0,data.size()-8);
     check(Reader{data.substr(payload.size())}.word()==snapshotChecksum(payload));
@@ -178,15 +187,24 @@ SolarSnapshot SolarSnapshot::decode(std::string_view data) {
         f.checkpoints.reserve(steps);
         for (Word i=0;i<steps;++i) f.checkpoints.push_back({in.vector(),in.vector()});
         if (impulses) {
+            if (timed) f.launched=in.flag();
             const auto count=in.word();
-            check((launch || count) && count<=solar::maxBurns && in.bytes.size()==count*4*sizeof(Word));
+            check((launch || count) && count<=solar::maxBurns &&
+                  in.bytes.size()==count*(timed?5:4)*sizeof(Word));
             f.burns.reserve(count);
-            for (Word i=0;i<count;++i) f.burns.push_back({in.word(),in.vector()});
+            bool fractional=false;
+            for (Word i=0;i<count;++i) {
+                const auto step=in.word(),fraction=timed?in.word():Word{0};
+                f.burns.push_back({step,in.vector(),fraction});
+                fractional|=fraction!=0;
+            }
+            check(fractional==timed);
         }
     }
     check(in.bytes.empty());
     saved.time=Timeline::restore(now,latest,rate,std::move(history),std::move(flight));
-    if (hasFlight) check(saved.time.run().flight()->state==expectedCraft);
+    if (hasFlight) check((timed && saved.time.run().inFlight()?saved.time.displayCraft():
+                          saved.time.run().flight()->state)==expectedCraft);
     check(saved.time.run().state().bodies()==expected);
     return saved;
 }

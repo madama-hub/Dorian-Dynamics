@@ -132,6 +132,7 @@ void pilot() {
     check(!f.automatic && f.sas && f.pitchTarget==f.pitch && f.bankTarget==f.bank &&
           f.rudderTarget==0,"Attitude capture");
     bytes=save(f);
+    bytes.resize(bytes.size()-(13+f.tanks.size())*8); // V5 attitude, wheels and individual tanks
     bytes.front()=3;
     StateReader old{bytes};
     const auto legacy=aircraftState::readFlight(old);

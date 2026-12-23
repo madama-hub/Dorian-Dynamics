@@ -194,11 +194,21 @@ void write(StateWriter& w,const Ascent& a) {
     w.number(a.joint.pitch); w.number(a.joint.yaw);
     w.number(a.joint.pitchRate); w.number(a.joint.yawRate); w.number(a.joint.moment);
     a.debris.write(w);
+    // v13. The full tank distribution is a deterministic function of
+    // active stage and fuel, so there is no second mutable fuel ledger.
+    for (const auto& j:a.joints) {
+        w.number(j.pitch); w.number(j.yaw);
+        w.number(j.pitchRate); w.number(j.yawRate); w.number(j.moment);
+    }
+    const auto& jets=a.jets;
+    w.flag(jets.wheels); w.flag(jets.rcs); w.number(jets.propellant);
+    w.vector(jets.momentum); w.vector(jets.force); w.vector(jets.torque); w.vector(jets.wheelTorque);
 }
 
-Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible) {
+Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible,bool stack) {
     require(design.valid());
     flexible=flexible && modern;
+    stack=stack && flexible;
     Ascent a(design);
     readPhase(r,a,Ascent::Phase::failed,int(a.rates.size())-1);
     Private::readAscent(r,a);
@@ -227,8 +237,12 @@ Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible)
         lateral=std::max(lateral,.025*rated*design.height(i));
     }
     const auto torque=a.attitude.torque;
-    require(norm(a.attitude.omega)<100 && std::abs(torque.x)<=axial+1e-6 &&
-            std::abs(torque.y)<=lateral+1e-6 && std::abs(torque.z)<=lateral+1e-6);
+    require(norm(a.attitude.omega)<100);
+    if (!stack) {
+        require(std::abs(torque.x)<=axial+1e-6 && std::abs(torque.y)<=lateral+1e-6 &&
+                std::abs(torque.z)<=lateral+1e-6);
+        a.attitude.torque={}; // Legacy effort did not come from physical actuators.
+    }
     a.autopilot=r.flag(); a.throttle=bounded(r,0,1);
     a.tilt=bounded(r,-180,180); a.yaw=bounded(r,-90,90); a.roll=bounded(r,-180,180);
     a.pitchTarget=bounded(r,-180,180); a.yawTarget=bounded(r,-90,90);
@@ -262,12 +276,14 @@ Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible)
         a.pitchRate=bounded(r,-20,20); a.yawRate=bounded(r,-20,20); a.rollRate=bounded(r,-20,20);
         require(!a.autopilot || a.sas==Ascent::SAS::hold);
         if (a.sas!=Ascent::SAS::free) require(a.pitchRate==0 && a.yawRate==0 && a.rollRate==0);
-        auto& j=a.joint;
-        j.pitch=bounded(r,-2,2); j.yaw=bounded(r,-2,2);
-        j.pitchRate=bounded(r,-100,100); j.yawRate=bounded(r,-100,100);
-        j.moment=bounded(r,0,1e12);
-        if (a.stage()==int(a.design.stages.size())) require(j==FlexJoint{});
-        if (j.failed()) require(a.stress.member==Member::stage && a.stress.ratio==j.ratio());
+        auto readJoint=[&](FlexJoint& j) {
+            j.pitch=bounded(r,-2,2); j.yaw=bounded(r,-2,2);
+            j.pitchRate=bounded(r,-100,100); j.yawRate=bounded(r,-100,100);
+            j.moment=bounded(r,0,1e12);
+        };
+        readJoint(a.joint);
+        if (a.stage()==int(a.design.stages.size())) require(a.joint==FlexJoint{});
+        if (a.joint.failed()) require(a.stress.member==Member::stage && a.stress.ratio==a.joint.ratio());
         a.debris.read(r,design);
         if (a.debris.broken()) require(a.done() && a.stress.failed());
         if (a.debris.elapsed>0) require(a.done() && !a.success());
@@ -276,6 +292,24 @@ Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible)
             if (p.kind==Fragment::Kind::core) require(p.stage==a.stage()-1);
         }
         if (a.done() && !a.success() && a.debris.moving()) require(a.paused);
+        if (stack) {
+            for (int i=0;i<int(a.joints.size());++i) {
+                readJoint(a.joints[i]);
+                if (i<a.stage()-1 || i+1>=int(design.stages.size())) require(a.joints[i]==FlexJoint{});
+            }
+            const int k=a.criticalJoint();
+            if (k>=0) require(a.joints[k]==a.joint);
+            auto& jets=a.jets;
+            jets.wheels=r.flag(); jets.rcs=r.flag(); jets.propellant=r.number();
+            jets.momentum=r.vector(); jets.force=r.vector();
+            jets.torque=r.vector(); jets.wheelTorque=r.vector();
+            require(jets.valid() && jets.torque==a.attitude.torque &&
+                    norm(jets.torque-jets.wheelTorque)<=norm(Actuators::jetMoment)+1e-8);
+            if (!a.seconds()) require(a.rcsUsed()==0 && jets.momentum==Vec3{});
+        } else if (a.stage()<int(design.stages.size())) {
+            // v12 tracked only the first remaining joint.
+            a.joints[a.stage()-1]=a.joint;
+        }
     }
     Private::verifyAscent(a,flexible);
     return a;

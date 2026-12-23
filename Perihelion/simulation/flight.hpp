@@ -42,8 +42,10 @@ std::optional<perihelion::Tracer> burnNow(perihelion::Tracer before, Maneuver bu
 
 // Store the resolved impulse so replay doesn't have to reconstruct the frame.
 struct Burn {
-    std::uint64_t step{};     // absolute whole world step
+    std::uint64_t step{};     // absolute whole world step at or before the impulse
     perihelion::Vec3 deltaV{};
+    std::uint64_t fraction{}; // elapsed ticks in that step, zero at a boundary
+    std::uint64_t ticks() const;
     bool operator==(const Burn&) const = default;
 };
 
@@ -52,10 +54,14 @@ struct Flight {
     std::uint64_t insertion=0; // whole world step
     // Index zero is insertion. Daily checkpoints and insertion are PRE-burn.
     std::vector<perihelion::Tracer> checkpoints;
-    perihelion::Tracer state{}; // always post-burn once in flight
-    std::vector<Burn> burns{};  // ordered by step, then by execution order
+    perihelion::Tracer state{}; // whole-step sample, including burns at that boundary
+    std::vector<Burn> burns{};  // ordered by ticks, then by execution order
     bool launched=false; // checkpoint zero came from a powered ascent
     bool landed() const { return norm(state.position)<=earthRadius; }
     void applyBurns(std::uint64_t step);
+    // Sample within one world step. A proposed branch can ignore events
+    // after a cutoff while coasting all the way to the next boundary.
+    perihelion::Tracer sample(const perihelion::Simulation&,std::uint64_t through,
+                              std::uint64_t cutoff) const;
 };
 } // namespace solar

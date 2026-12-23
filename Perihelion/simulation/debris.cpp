@@ -100,12 +100,9 @@ Fragment basePiece(const Ascent& a,int stage,Kind kind,double mass,double length
     return p;
 }
 
-RocketBody currentBody(const Ascent& a,int k) {
-    return a.design.body(k,a.stageFuel()/a.design.stageCapacity(k));
-}
-
-V upperCenter(const Rocket& d,int k) {
-    return k==int(d.stages.size())?V{.5*modules[d.module].height,0,0}:d.body(k).center;
+V upperCenter(const Ascent& a,int k) {
+    const auto& d=a.design;
+    return k==int(d.stages.size())?V{.5*modules[d.module].height,0,0}:d.body(k,1,a.rcsUsed()).center;
 }
 } // namespace
 
@@ -121,9 +118,9 @@ bool DebrisField::moving() const {
 void DebrisField::detach(Ascent& a,int k) {
     const auto& d=a.design;
     require(k>=0 && k+1<int(d.stages.size()) && k==a.stage()-1 && !broken());
-    const double h=d.stages[k].height(),total=a.mass(),upper=d.mass(k+1),spent=total-upper;
-    const V upperOrigin=h*nose+upperCenter(d,k+1);
-    const V center=(1./spent)*(total*currentBody(a,k).center-upper*upperOrigin);
+    const double h=d.stages[k].height(),total=a.mass(),upper=d.mass(k+1)-a.rcsUsed(),spent=total-upper;
+    const V upperOrigin=h*nose+upperCenter(a,k+1);
+    const V center=(1./spent)*(total*a.body().center-upper*upperOrigin);
     Fragment p=basePiece(a,k,Kind::spent,spent,h,2.2,center);
     // Keep the tracked launch position continuous. The retained upper
     // stack's base is now the interface, so put the old stage beneath it.
@@ -142,7 +139,7 @@ void DebrisField::fracture(Ascent& a) {
     const int k=a.stage()-1;
     const auto& d=a.design;
     const auto& stage=d.stages[k];
-    const auto body=currentBody(a,k);
+    const auto body=a.body();
     const auto& stress=a.stress;
     Fragment loose;
     V partCenter,release;
@@ -168,15 +165,23 @@ void DebrisField::fracture(Ascent& a) {
         loose=basePiece(a,k,Kind::engines,stage.engines*engines[stage.engine].mass,2.,2.,partCenter);
         release={-3.,0,0};
     } else {
-        const double h=stage.height();
-        coreLength=h;
-        const V local=upperCenter(d,k+1);
-        partCenter=h*nose+local;
-        loose=basePiece(a,k+1,Kind::upper,d.mass(k+1),d.height(k+1),2.2,local);
-        const auto tilt=Quaternion::fromRotation({0,-a.joint.yaw,a.joint.pitch});
-        loose.orientation=(a.attitude.orientation*tilt).normalized();
-        loose.omega=loose.omega+V{0,-a.joint.yawRate,a.joint.pitchRate};
-        loose.state.position=a.state.position+a.attitude.orientation.rotate(h*nose)+loose.orientation.rotate(local);
+        const int split=a.joint.failed()?a.criticalJoint():k;
+        const V local=upperCenter(a,split+1);
+        loose=basePiece(a,split+1,Kind::upper,d.mass(split+1)-a.rcsUsed(),d.height(split+1),2.2,local);
+        V tip=a.state.position;
+        coreLength=0.;
+        for (int i=k;i<=split;++i) {
+            const double h=d.stages[i].height();
+            coreLength+=h;
+            tip=tip+loose.orientation.rotate(h*nose);
+            if (i+1==int(d.stages.size())) break;
+            const auto& j=a.joints[i];
+            const auto tilt=Quaternion::fromRotation({0,-j.yaw,j.pitch});
+            loose.orientation=(loose.orientation*tilt).normalized();
+            loose.omega=tilt.conjugate().rotate(loose.omega+V{0,-j.yawRate,j.pitchRate});
+        }
+        partCenter=coreLength*nose+local;
+        loose.state.position=tip+loose.orientation.rotate(local);
         release={2.6,.2,0};
     }
     const double total=a.mass(),remaining=total-loose.mass;
@@ -249,7 +254,7 @@ void DebrisField::read(StateReader& in,const Rocket& d) {
             core=p.stage;
         } else {
             require(i==count-1 && core>=0 && p.stage>=core);
-            if (p.kind==Kind::upper) require(p.stage==core+1);
+            if (p.kind==Kind::upper) require(p.stage>core);
             if (p.kind==Kind::engines) require(p.stage==core);
         }
         if (p.kind==Kind::attachment) {

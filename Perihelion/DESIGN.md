@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.31 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.32 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -34,6 +34,8 @@
 
 **Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
 
+**Implemented in 0.32.** [Six degrees of freedom](experiments/01-solar-system/PILOT.md) ties the camera, vehicle and navball to the same body frame. Tank loading moves the center of mass. Three flexible interfaces can respond together. Finite wheel momentum and propellant limit control. An upper stage takes its attitude, angular rate and hardware into the orbital timeline, which can record timed RCS pulses.
+
 **Implemented in 0.31.** [The dynamic experiment](experiments/01-solar-system/DYNAMICS.md) compares fixed and stabilized pitch response over eight seconds. Aircraft and rockets have selectable assistance. The atmosphere supplies temperature, pressure, density and sound speed. Rocket thrust varies with ambient pressure. A damped joint couples the upper stack to the active stage. Separated rocket bodies follow individual trajectories through terrain contact while the mission is local. The aircraft retains its first-failure stopping rule.
 
 **Implemented in 0.30.** [The Flight lab](experiments/01-solar-system/CONTROLS.md) measures fixed-control pitch response with the flight force model. Finite-rate aircraft surfaces and core engine gimbals provide control moments. At the first overload, the vehicle stops with the failed member identified. The model uses illustrative capacities and static load estimates. Flexible structures, fragment trajectories and dynamic stability analysis remain open.
@@ -66,7 +68,7 @@ Local inspection found an arm64 MacBook Pro with an M1 Pro, six performance and 
 
 The [solar session](simulation/solar.hpp) gives the mission-free world its own dated clock and explicit frame. The sandbox retains its original clock. The first probe has its own state alongside the massive sources. Future flight planning can use a copy and send timed commands to the live session. The [detailed design](engine/ARCHITECTURE.md) covers future resource routing, event ordering and replay.
 
-This diagram shows the target application. Version 0.31 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
+This diagram shows the target application. Version 0.32 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
 
 ```text
       Interactive map                  Batch runner
@@ -105,7 +107,7 @@ A 24 fps and a 60 fps replay should use the same trajectory file. Changing the c
 
 ### Folder map
 
-The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.31. The map below also includes future directories. The solar session handles time and checkpoints independently of the sandbox. A general mission layer is future work.
+The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.32. The map below also includes future directories. The solar session handles time and checkpoints independently of the sandbox. A general mission layer is future work.
 
 ```text
 Perihelion/
@@ -232,6 +234,7 @@ The stage 1 and 2 binary checks passed in 0.1. The stage 3 [Kepler and energy ch
 12. **Load individual parts · 0.29.** [Compare signed moments and trajectories](experiments/01-solar-system/FORCES.md#repeat-the-measurements), check hangar clearance and identify a tail strike.
 13. **Test flight controls · 0.30.** [Move the wing, lock the gimbal and replay a fin failure](experiments/01-solar-system/CONTROLS.md). Check the effect of the solver step on the same asymmetric vehicle with and without active steering.
 14. **Measure dynamic response · 0.31.** [Check oscillation, damping, pressure, recoil and impact](experiments/01-solar-system/DYNAMICS.md#reproduce-the-checks). Compare the same disturbance with fixed controls and SAS.
+15. **Pilot a rigid body · 0.32.** [Verify an inverted loop, a banked reversal and propellant use](experiments/01-solar-system/PILOT.md). Check the saved trajectory after a series of small orbital impulses.
 
 | Stage | What we learn | Proposed evidence for advancing |
 | --- | --- | --- |

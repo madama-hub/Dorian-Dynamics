@@ -15,7 +15,7 @@ using solar::PartKind;
 using Edit=Atlas::LayoutEdit;
 namespace {
 constexpr double pi=std::numbers::pi;
-constexpr Color mint=0x75edc1,amber=0xffc674,panel=0x0a1728,cell=0x172b42;
+constexpr Color mint=0x89f2ca,amber=0xffd183,panel=0x101822,muted=0xb6c4d1;
 constexpr std::array counts{1,2,3,4,6,8};
 constexpr std::array stations{&Aircraft::wingStation,&Aircraft::jetStation,&Aircraft::gearStation,
                                &Aircraft::tankStation,&Aircraft::tailStation};
@@ -436,15 +436,25 @@ struct UI {
     NSPoint location{};
     bool painting=false;
     Action hit=Action::none;
-    void button(Action act,NSRect r,NSString* title,bool chosen=false,bool enabled=true,Color accent=cyan) {
+    void button(Action act,NSRect r,NSString* title,bool chosen=false,bool enabled=true,Color accent=mint) {
         if(!painting) {
             if(enabled && NSPointInRect(location,r)) hit=act;
             return;
         }
         const bool hot=enabled && act==hovered;
-        box(r,7,chosen?0x174355:hot?0x2d4960:cell,enabled?.99:.45,chosen?.42:.15);
-        text(title,NSMidX(r),NSMidY(r),12,enabled?(chosen?accent:white):0x65768a,.5,false,0,true);
-        if (chosen) line(NSMinX(r)+7,r.origin.y+1,NSMaxX(r)-7,r.origin.y+1,accent,1,1.8);
+        const bool done=act==Action::placeParts && chosen;
+        const double radius=std::min(NSHeight(r)*.5,NSWidth(r)*.5);
+        const bool floating=act==Action::partTopView || act==Action::partSideView ||
+                            act==Action::partStage || act==Action::partFuel;
+        if (floating) box(r,radius,panel,.86,.16);
+        if (done) box(r,radius,hot?0xadffdf:mint,1);
+        else if (chosen || hot) box(r,title.length?radius:12,chosen?accent:white,chosen?.19:.13);
+        else if (!floating && act!=Action::partUndo && act!=Action::partRedo && act!=Action::save &&
+                 act!=Action::fit && act!=Action::testControls && act!=Action::placeParts)
+            box(r,title.length?radius:12,white,enabled?.065:.025);
+        const auto color=!enabled?0x687686:done?sky:chosen?accent:white;
+        text(title,NSMidX(r),NSMidY(r),NSHeight(r)>=30 && NSWidth(r)>88?13:12,
+             color,.5,false,0,true);
     }
 };
 
@@ -453,9 +463,10 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
     if (!a.layout) {
         const double y=a.airframe?92:80;
         const double cell=std::min(119.,.108*w);
-        ui.button(Action::testControls,NSMakeRect(w*.5-1.5*cell+2,y,cell-4,36),@"Flight lab  T",true,true,cyan);
-        ui.button(Action::placeParts,NSMakeRect(w*.5-.5*cell+2,y,cell-4,36),@"Place parts  P",true,true,mint);
-        ui.button(Action::partBalance,NSMakeRect(w*.5+.5*cell+2,y,cell-4,36),@"Centers  C",a.showCenters,true,amber);
+        if (ui.painting) box(NSMakeRect(w*.5-1.5*cell-2,y-4,3*cell+4,44),22,panel,.90,.16);
+        ui.button(Action::testControls,NSMakeRect(w*.5-1.5*cell+2,y,cell-4,36),@"Flight lab");
+        ui.button(Action::placeParts,NSMakeRect(w*.5-.5*cell+2,y,cell-4,36),@"Place parts");
+        ui.button(Action::partBalance,NSMakeRect(w*.5+.5*cell+2,y,cell-4,36),@"Centers",a.showCenters);
         return;
     }
     const Area area(ui.size);
@@ -468,28 +479,32 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
     const auto row=(t-b-182)/3;
     const auto count=plane?2:6;
     if (ui.painting) {
-        box(NSMakeRect(14,h-66,w-28,52),13,panel,.97,.17);
-        text(plane?@"Aircraft hangar":@"Rocket hangar",31,h-40,18,white,0,false,0,true);
-        text(@"PLACE PARTS",194,h-41,11,cyan,0,true,1,true);
-        if(w>=1100) text(@"Rotate by dragging empty space",436,h-41,12,dim);
-        box(NSMakeRect(left,b,p,t-b),14,panel,.96,.18);
-        box(NSMakeRect(right,b,p,t-b),14,panel,.96,.18);
-        text(@"ATTACHMENTS",x,t-22,11,cyan,0,true,1,true);
-        text([NSString stringWithFormat:@"%d / 32",n],x+span,t-22,10,dim,1,true);
-        text(@"Symmetry",x,b+119,13,white,0,false,0,true);
-        text(@"X",x+span,b+119,12,dim,1,true);
+        box(NSMakeRect(14,h-62,191,44),22,panel,.86,.16);
+        text(plane?@"Aircraft parts":@"Rocket parts",33,h-40,17,white,0,false,0,true);
+        box(NSMakeRect(279,h-62,std::min(w-718,132.),44),22,panel,.86,.16);
+        box(NSMakeRect(w-432,h-62,418,44),22,panel,.86,.16);
+        box(NSMakeRect(left,b,p,t-b),19,panel,.89,.16);
+        if (selected || e.ghost) box(NSMakeRect(right,b,p,t-b),19,panel,.89,.16);
+        else {
+            if (stock) box(NSMakeRect(right,t-142,p,142),19,panel,.89,.16);
+            else if (e.tool>=0) box(NSMakeRect(right,t-74,p,74),19,panel,.89,.16);
+            box(NSMakeRect(right,b,p,plane || n?126.:53.),19,panel,.89,.16);
+        }
+        text(@"Attachments",x+3,t-22,14,white,0,false,0,true);
+        if (n>=28) text([NSString stringWithFormat:@"%d / 32",n],x+span-3,t-22,11,amber,1);
+        text(@"Symmetry",x+3,b+119,13,white,0,false,0,true);
     }
-    ui.button(Action::testControls,NSMakeRect(282,h-56,std::min(w-716,126.),32),@"Flight lab  T",true);
+    ui.button(Action::testControls,NSMakeRect(282,h-56,std::min(w-716,126.),32),@"Flight lab");
     ui.button(Action::partUndo,NSMakeRect(w-428,h-56,60,32),@"Undo",false,!e.undo.empty());
     ui.button(Action::partRedo,NSMakeRect(w-362,h-56,60,32),@"Redo",false,!e.redo.empty());
     ui.button(Action::fit,NSMakeRect(w-296,h-56,51,32),@"Fit");
-    ui.button(Action::save,NSMakeRect(w-239,h-56,87,32),@"Save   ⌘S");
-    ui.button(Action::placeParts,NSMakeRect(w-146,h-56,118,32),@"Done   ↵",true,true,mint);
+    ui.button(Action::save,NSMakeRect(w-239,h-56,87,32),@"Save");
+    ui.button(Action::placeParts,NSMakeRect(w-146,h-56,118,32),@"Done",true,true,mint);
     const double sideWidth=(p-6)*.5;
     if (!plane) ui.button(Action::partStage,NSMakeRect(right,t+8,sideWidth,28),
-        [NSString stringWithFormat:@"Stage %d  S",e.previewStage+1],e.previewStage>0,a.blueprint->stages.size()>1);
-    NSString* fuel=plane?(e.emptyPreview?@"Fuel  ·  Empty    F":@"Fuel  ·  Full    F"):
-        (e.emptyPreview?@"Empty  F":@"Full  F");
+        [NSString stringWithFormat:@"Stage %d",e.previewStage+1],e.previewStage>0,a.blueprint->stages.size()>1);
+    NSString* fuel=plane?(e.emptyPreview?@"Empty tanks":@"Full tanks"):
+        (e.emptyPreview?@"Empty":@"Full");
     const double fuelWidth=plane?p:sideWidth;
     ui.button(Action::partFuel,NSMakeRect(right+p-fuelWidth,t+8,fuelWidth,28),fuel,e.emptyPreview,true,amber);
     ui.button(Action::partSideView,NSMakeRect(left,t+8,sideWidth,28),@"Side view");
@@ -523,60 +538,61 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
                 }
             }
             text(name(k),x+35,g+8,13,white,0,false,0,true);
-            text([NSString stringWithFormat:@"%d",i+1],x+span-10,g+8,11,dim,1,true);
-            NSString* spec=@[@"150 kg  ·  fixed",@"450 kN  ·  20 t",@"16 t fuel",@"+6 m²  ·  130 kg",@"6 kN  ·  240 kg",@"170 kg fuel"][int(k)];
-            text(spec,x+35,g-10,11,accent);
+            NSString* spec=@[@"150 kg",@"450 kN  ·  20 t",@"16 t fuel",@"+6 m²  ·  130 kg",@"6 kN  ·  240 kg",@"170 kg fuel"][int(k)];
+            text(spec,x+35,g-10,11,muted);
         }
     }
     const double pitch=(span+3)/count;
     for(int i=0;i<count;++i) ui.button(Action(int(Action::partSym1)+i),
         NSMakeRect(x+i*pitch,b+72,pitch-3,32),plane?(i?@"Mirror":@"Single"):[NSString stringWithFormat:@"%d",counts[i]],
         counts[i]==e.copies);
-    ui.button(Action::partSnap,NSMakeRect(x,b+31,span,31),e.snap?@"Snap  15°   ·   25 cm":@"Free placement   G",e.snap);
-    if (ui.painting) text(plane?@"Mirror across fuselage":@"Copies around each stage",x+span*.5,b+16,10,dim,.5);
+    ui.button(Action::partSnap,NSMakeRect(x,b+31,span,31),e.snap?@"Snap 15° · 25 cm":@"Free placement",e.snap);
     const auto* part=e.ghost?&*e.ghost:selected?&all[e.selected]:nullptr;
     const bool movable=selected || stock;
     const double lineStep=std::min(57.,(t-b-210)/3);
     const double first=t-106;
-    if (ui.painting) {
-        text(@"INSPECTOR",z,t-22,11,cyan,0,true,1,true);
-        NSString* title=part?name(part->kind):stock?fixedName(e.stock):e.tool>=0?name(PartKind(e.tool)):@"Select a part";
-        text(title,z,t-49,16,white,0,false,0,true);
-        NSString* sub=part?[NSString stringWithFormat:@"%d × %.0f kg",part->copies,solar::partMass(part->kind)]:
-            stock?@"Paired assembly":e.tool>=0?@"Click to mount":plane?@"Drag a blue handle":@"Drag from the tray";
-        text(sub,z,t-70,11,dim,0,true);
-        if (part && !plane) text([NSString stringWithFormat:@"S%d",part->stage+1],z+span,t-49,12,mint,1,true,0,true);
+    if (ui.painting && (part || stock || e.tool>=0)) {
+        NSString* title=part?name(part->kind):stock?fixedName(e.stock):name(PartKind(e.tool));
+        text(title,z+2,t-26,15,white,0,false,0,true);
+        if (part) {
+            text([NSString stringWithFormat:@"%d × %.0f kg",part->copies,solar::partMass(part->kind)],
+                 z+2,t-49,12,muted);
+            if (!plane) text([NSString stringWithFormat:@"S%d",part->stage+1],z+span-2,t-26,12,mint,1);
+        } else if (!stock) text(@"Click to attach",z+2,t-49,12,muted);
+        if (part || stock) line(z,t-69,z+span,t-69,white,.1);
     }
     const double station=part?part->station:stock?(*a.airframe).*stations[e.stock-1]:0;
     const double u=plane?length(*a.airframe):part?a.blueprint->stages[part->stage].height():1.;
     for(int i=0;i<3;++i) {
         const double y=first-i*lineStep;
         const bool applies=part || (stock && i==0);
+        if (!applies) continue;
         if(ui.painting) {
-            NSString* val=!applies?@"—":i==0?[NSString stringWithFormat:@"%.2f m",station*u]:
+            NSString* val=i==0?[NSString stringWithFormat:@"%.2f m",station*u]:
                 i==1?[NSString stringWithFormat:@"%.1f°",part->angle*180/pi]:
                 [NSString stringWithFormat:@"%.2f m",part->offset];
             text(i==0?(plane?@"From tail":@"From stage base"):i==1?@"Angle":@"Offset",z,y+12,11,dim);
-            text(val,z+span*.5,y-9,12,applies?white:dim,.5,true,0,true);
+            text(val,z+span*.5,y-9,12,white,.5,true,0,true);
         }
-        ui.button(i==0?Action::partBack:i==1?Action::partLeft:Action::partIn,NSMakeRect(z,y-22,29,25),@"−",false,movable && applies);
-        ui.button(i==0?Action::partForward:i==1?Action::partRight:Action::partOut,NSMakeRect(z+span-29,y-22,29,25),@"+",false,movable && applies);
+        ui.button(i==0?Action::partBack:i==1?Action::partLeft:Action::partIn,NSMakeRect(z,y-22,29,25),@"−",false,movable);
+        ui.button(i==0?Action::partForward:i==1?Action::partRight:Action::partOut,NSMakeRect(z+span-29,y-22,29,25),@"+",false,movable);
     }
 
-    const bool any=plane || n;
-    ui.button(Action::partPrev,NSMakeRect(z,b+86,31,28),@"‹",false,any);
-    ui.button(Action::partNext,NSMakeRect(z+span-31,b+86,31,28),@"›",false,any);
-    if(ui.painting) {
-        const int idx=stock?n+e.stock:e.selected+1;
-        text(movable?[NSString stringWithFormat:@"%d / %d",idx,n+(plane?5:0)]:@"Cycle   ⇥",
-             z+span*.5,b+100,11,dim,.5,true);
+    if (plane || n) {
+        ui.button(Action::partPrev,NSMakeRect(z,b+86,31,28),@"‹");
+        ui.button(Action::partNext,NSMakeRect(z+span-31,b+86,31,28),@"›");
+        if (ui.painting) {
+            const int idx=stock?n+e.stock:e.selected+1;
+            text(movable?[NSString stringWithFormat:@"%d / %d",idx,n+(plane?5:0)]:@"Browse",
+                 z+span*.5,b+100,11,muted,.5);
+        }
     }
     if(stock) ui.button(Action::partReset,NSMakeRect(z,b+49,span,29),@"Reset position");
-    else {
-        ui.button(Action::partDuplicate,NSMakeRect(z,b+49,span*.5-3,29),@"Copy  D",false,selected && n<solar::maxAttachments);
-        ui.button(Action::partDelete,NSMakeRect(z+span*.5+3,b+49,span*.5-3,29),@"Delete",false,selected);
+    else if (selected) {
+        ui.button(Action::partDuplicate,NSMakeRect(z,b+49,span*.5-3,29),@"Copy",false,n<solar::maxAttachments);
+        ui.button(Action::partDelete,NSMakeRect(z+span*.5+3,b+49,span*.5-3,29),@"Delete");
     }
-    ui.button(Action::partBalance,NSMakeRect(z,b+12,span,29),@"Centers   C",a.showCenters,true,amber);
+    ui.button(Action::partBalance,NSMakeRect(z,b+12,span,29),@"Centers",a.showCenters,true,mint);
     const NSRect reviewButton=NSMakeRect(w-167,25,137,31);
     if (!ui.painting) {
         if (NSPointInRect(ui.location,reviewButton) &&
@@ -585,8 +601,9 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
         return;
     }
     const auto& d=*data;
-    box(NSMakeRect(14,14,w-28,53),13,panel,.97,.16);
-    text([NSString stringWithFormat:@"%.0f kg",d.mass],29,41,14,mint,0,true,0,true);
+    const double footer=!d.hits.empty()?w-28:a.showCenters?(w>=1090?746:536):274;
+    box(NSMakeRect(14,14,footer,53),21,panel,.89,.16);
+    text([NSString stringWithFormat:@"%.0f kg",d.mass],33,41,14,white,0,false,0,true);
     if (!d.hits.empty()) {
         const int focus=e.ghost?n:e.stock?-e.stock:selected?e.selected:-99;
         const auto i=std::find_if(d.hits.begin(),d.hits.end(),[&](const auto& c) {
@@ -595,7 +612,7 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
         const auto& c=i==d.hits.end()?d.hits.front():*i;
         text([NSString stringWithFormat:@"%@   ×   %@",describe(a,c.first,c.firstCopy),describe(a,c.second,c.secondCopy)],
             147,50,13,danger,0,false,0,true);
-        text(@"Overlap  ·  Move apart or change symmetry before rollout",147,32,11,white);
+        text(@"Parts overlap",147,32,11,white);
         ui.button(Action::partConflict,reviewButton,[NSString stringWithFormat:@"Review  ·  %zu",d.hits.size()],
                   true,!e.ghost,danger);
         return;
@@ -618,13 +635,7 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
             text(label,547,32,11,white,0,true);
         }
     }
-    NSString* tip=e.tool>=0?@"Click to place   ·   Esc cancels":
-                  stock?@"Drag along fuselage   ·   ↑ ↓ adjust":
-                  selected?@"Drag to move   ·   ← → rotate   ·   [ ] offset":
-                  n>=solar::maxAttachments?@"32 groups reached   ·   Delete one to add more":
-                  @"Drag from tray   ·   X cycles symmetry";
-    if (a.showCenters && w<905) tip=selected?@"← → rotate   ·   [ ] offset":@"X cycles symmetry";
-    text(tip,w-29,41,12,white,1);
+
 }
 
 // Project the actual centers through the same lens as the hardware.

@@ -22,8 +22,7 @@ void Run::advanceTo(std::uint64_t step) {
     }
     while (current_.steps() < step) {
         if (inFlight() && !flight_->landed())
-            flight_->state=coast(flight_->state,current_.bodies(),earthIndex,
-                                 current_.step_seconds(),flightSubsteps,earthRadius);
+            flight_->state=flight_->sample(current_,Timeline::ticksPerStep,Timeline::ticksPerStep);
         current_.step();
         if (inFlight() && current_.steps()%perDay_==0 &&
             current_.steps()/perDay_-flight_->insertion/perDay_==flight_->checkpoints.size())
@@ -160,9 +159,7 @@ perihelion::Tracer Timeline::displayCraft() const {
     const auto& flight=*run_.flight_;
     const auto remainder=now_%ticksPerStep;
     if (!remainder || flight.landed()) return flight.state;
-    // A partial sample keeps slow playback smooth. Never feed it into the solver.
-    return coast(flight.state,run_.state().bodies(),earthIndex,
-                 run_.state().step_seconds()*double(remainder)/ticksPerStep,flightSubsteps,earthRadius);
+    return flight.sample(run_.state(),remainder,remainder);
 }
 
 void Timeline::restart() { *this = Timeline{}; }
@@ -200,13 +197,14 @@ Timeline Timeline::restore(Ticks now, Ticks latest, double rate,
             if (!(norm(sample.position)>1e6 && norm(sample.position)<1e16 && norm(sample.velocity)<1e6))
                 throw std::invalid_argument("Invalid spacecraft checkpoint");
         if (flight->burns.size()>maxBurns) throw std::invalid_argument("Too many spacecraft impulses");
-        auto previous=start;
+        auto previous=start*ticksPerStep;
         for (const auto& burn:flight->burns) {
             const auto dv=norm(burn.deltaV);
-            if (burn.step<previous || burn.step>latest/ticksPerStep ||
+            if (burn.step>latest/ticksPerStep || burn.fraction>=ticksPerStep ||
+                burn.ticks()<previous || burn.ticks()>latest ||
                 !(dv>0 && dv<=3000*std::sqrt(3.)+1e-8))
                 throw std::invalid_argument("Invalid spacecraft impulse or execution order");
-            previous=burn.step;
+            previous=burn.ticks();
         }
         flight->state=flight->checkpoints.front();
         if (start==0) flight->applyBurns(0);

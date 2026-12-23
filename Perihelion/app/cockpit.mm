@@ -1,0 +1,454 @@
+#include "cockpit.hpp"
+#include "drawing.hpp"
+#include "atmosphere.hpp"
+#include "lab.hpp"
+#include <numbers>
+
+namespace viewer::cockpit {
+namespace {
+using namespace drawing;
+using V=perihelion::Vec3;
+using solar::rotation::cross;
+using Plane=solar::PlaneFlight;
+using Rocket=solar::Ascent;
+using A=Action;
+constexpr double rad=std::numbers::pi/180.;
+constexpr Color panel=0x101822, muted=0xb6c4d1, mint=0x89f2ca, gold=0xffd183, danger=0xff947f;
+double scalar(V u,V v) { return u.x*v.x+u.y*v.y+u.z*v.z; }
+V unit(V v,V fallback={1,0,0}) { return norm(v)>1.e-9?(1./norm(v))*v:fallback; }
+NSString* value(NSString* format,double n) { return [NSString stringWithFormat:format,n]; }
+NSString* height(double h) { return h>=10000?value(@"%.1f km",h/1000):value(@"%.0f m",h); }
+
+// All instruments observe a single instant. Nose, top and right form a
+// right-handed basis in the same frame as the velocity and local vertical.
+struct Sample {
+    V nose{1,0,0},top{0,1,0},right{0,0,1},up{0,1,0},north{0,0,-1},v{};
+    double altitude=0,climb=0,time=0,rate=1,throttle=0,fuel=0;
+    bool ready=false,done=false,paused=false;
+    NSString* status=nil;
+    NSString* alert=nil;
+    void planet(V r,V velocity) {
+        up=unit(r);
+        north=unit(V{0,0,1}-up.z*up,{0,1,0});
+        v=velocity;
+        climb=scalar(up,v);
+        altitude=norm(r)-solar::earthRadius;
+    }
+    void level() {
+        right=unit(cross(v,up),unit(cross(north,up)));
+        nose=cross(up,right);
+        top=up;
+    }
+};
+Sample sample(const Atlas& a) {
+    Sample s;
+    if (a.plane) {
+        const auto& f=*a.plane;
+        s.nose=f.orientation.rotate({1,0,0}); s.top=f.orientation.rotate({0,1,0});
+        s.right=f.orientation.rotate({0,0,1});
+        s.v={f.vx,f.vy,f.vz}; s.altitude=f.y; s.climb=f.vy;
+        s.time=f.seconds(); s.rate=f.rates[f.rate]; s.ready=f.phase==Plane::Phase::ready;
+        s.done=f.done(); s.paused=f.paused; s.throttle=f.throttle; s.fuel=f.fuel/f.design.capacity();
+        s.status=s.ready?@"Runway":s.done?(f.success()?@"Landed":@"Impact"):f.automatic?@"Guided":f.sas?@"SAS":@"Manual";
+        if (f.stress.failed()) s.alert=[lab::member(f.stress) stringByAppendingString:@" failure"];
+        else if (f.strike!=Plane::Strike::none)
+            s.alert=@[@"",@"Wing strike",@"Jet strike",@"Tank strike",@"Tail strike"][int(f.strike)];
+        else if (f.stalled && !s.done) s.alert=@"Stall";
+    } else if (a.ascent) {
+        const auto& f=*a.ascent;
+        const auto* part=a.followedPiece();
+        const auto& state=part?part->state:f.state;
+        const auto q=part?part->orientation:f.attitude.orientation;
+        auto frame=[&](V v){ return solar::launchFrame(v,a.launchInclination); };
+        s.planet(frame(state.position),frame(state.velocity));
+        s.nose=frame(q.rotate({1,0,0})); s.top=frame(q.rotate({0,-1,0})); s.right=frame(q.rotate({0,0,-1}));
+        s.time=f.seconds()+f.debris.elapsed; s.rate=f.rates[f.rate]; s.ready=f.phase==Rocket::Phase::ready;
+        s.done=f.done() && !a.debrisRunning(); s.paused=f.paused;
+        s.throttle=f.throttle; s.fuel=f.stageFuel()/f.design.stageCapacity(f.stage()-1);
+        s.status=part?(part->landed?@"At rest":@"Debris"):s.ready?@"Launchpad":f.done()?@"Flight ended":
+                f.waiting?@"Stage empty":f.phase==Rocket::Phase::coast?@"Coasting":
+                [NSString stringWithFormat:@"Stage %d",f.stage()];
+        if (f.done() && !f.success()) s.alert=[NSString stringWithUTF8String:f.reason];
+        else if (f.stress.ratio>.85) s.alert=[lab::member(f.stress) stringByAppendingString:@" load"];
+        else if (f.jets.rcs && !f.jets.propellant) s.alert=@"RCS empty";
+        else if (f.jets.saturation()>.999) s.alert=@"Wheel saturated";
+    } else if (a.entry) {
+        const auto& f=*a.entry;
+        s.planet(f.state.position,f.state.velocity); s.level(); s.altitude=f.height();
+        s.ready=f.phase==solar::EntryFlight::Phase::ready; s.done=f.done(); s.paused=f.paused;
+        s.time=f.seconds(); s.rate=f.rate;
+        s.status=@[@"Return",@"Deorbit",@"Entry",@"Canopy",@"Landed",@"Impact"][int(f.phase)];
+        if (s.ready && !f.valid) s.alert=@"Return unavailable";
+    } else {
+        const auto& f=*a.orbital;
+        const auto [r,v]=f.time.displayCraft();
+        s.planet(r,v); s.level(); s.time=f.seconds(); s.rate=f.rate(); s.paused=f.paused;
+        s.status=f.time.run().flight()->landed()?@"Surface":@"Earth orbit";
+        if (f.vehicle) {
+            const auto q=f.pilot.displayOrientation();
+            s.nose=q.rotate({1,0,0}); s.top=q.rotate({0,-1,0}); s.right=q.rotate({0,0,-1});
+            if (f.pilot.jets.rcs && !f.pilot.jets.propellant) s.alert=@"RCS empty";
+            else if (f.pilot.jets.saturation()>.999) s.alert=@"Wheel saturated";
+        }
+    }
+    return s;
+}
+
+void navball(const Sample& s,double x,double y,double r) {
+    auto g=context();
+    dotAt(x,y,r+5,panel,.94);
+    dotAt(x,y,r+1,white,.6);
+    CGContextSaveGState(g);
+    CGContextTranslateCTM(g,x,y);
+    CGContextAddEllipseInRect(g,CGRectMake(-r,-r,2*r,2*r)); CGContextClip(g);
+    // Orthographic horizon. After rotating the screen to align projected
+    // local up with +Y, the near limb satisfies y = -sin(pitch) sqrt(1-x²).
+    const double pitch=std::clamp(scalar(s.nose,s.up),-1.,1.);
+    const double roll=std::atan2(scalar(s.up,s.right),scalar(s.up,s.top));
+    dotAt(0,0,r,0x966143,1);
+    CGContextSaveGState(g);
+    CGContextRotateCTM(g,-roll);
+    CGContextBeginPath(g); CGContextMoveToPoint(g,-r,r);
+    for (int i=-48;i<=48;i++) {
+        const double a=i*(std::numbers::pi/96);
+        CGContextAddLineToPoint(g,r*std::sin(a),-r*pitch*std::cos(a));
+    }
+    CGContextAddLineToPoint(g,r,r);
+    CGContextSetFillColorWithColor(g,ink(0x287cc1).CGColor); CGContextFillPath(g);
+    CGContextRestoreGState(g);
+    const V east=cross(s.north,s.up);
+    auto point=[&](double lat,double lon) {
+        return std::sin(lat)*s.up+std::cos(lat)*(std::cos(lon)*s.north+std::sin(lon)*east);
+    };
+    auto project=[&](V v) { return V{r*scalar(v,s.right),r*scalar(v,s.top),scalar(v,s.nose)}; };
+    auto arc=[&](int count,auto curve,double alpha,double width) {
+        CGContextBeginPath(g);
+        bool visible=false;
+        for (int j=0;j<=count;++j) {
+            const V p=project(curve(j));
+            if (p.z>=-1.e-9) {
+                if (visible) CGContextAddLineToPoint(g,p.x,p.y);
+                else CGContextMoveToPoint(g,p.x,p.y);
+            }
+            visible=p.z>=-1.e-9;
+        }
+        CGContextSetStrokeColorWithColor(g,ink(white,alpha).CGColor);
+        CGContextSetLineWidth(g,width); CGContextStrokePath(g);
+    };
+    for (int lon=0;lon<360;lon+=30)
+        arc(60,[&](int j){return point((3*j-90)*rad,lon*rad);},lon%90?.18:.38,.75);
+    for (int lat=-75;lat<=75;lat+=15)
+        arc(120,[&](int j){return point(lat*rad,3*j*rad);},lat==0?1:lat%30?.24:.5,lat==0?1.8:.75);
+    for (int i=0;i<4;i++) {
+        const auto p=project(point(11*rad,i*90*rad));
+        if (p.z>.55 && std::hypot(p.x,p.y)>12)
+            text(@[@"N",@"E",@"S",@"W"][i],p.x,p.y,10,white,.5,false,0,true);
+    }
+    NSGradient* shade=[[NSGradient alloc] initWithStartingColor:ink(0x051321,0) endingColor:ink(0x051321,.53)];
+    [shade drawFromCenter:{0,0} radius:r*.54 toCenter:{0,0} radius:r options:0];
+    if (norm(s.v)>.2) {
+        auto p=project(unit(s.v));
+        const bool retro=p.z<0;
+        if (retro) p=(-1.)*p;
+        const Color color=retro?gold:0x96ff9b;
+        const double k=(r-9)/r, a=k*p.x,b=k*p.y;
+        CGContextSetStrokeColorWithColor(g,ink(color).CGColor); CGContextSetLineWidth(g,1.8);
+        CGContextStrokeEllipseInRect(g,NSMakeRect(a-5,b-5,10,10));
+        if (retro) {
+            line(a-4,b-4,a+4,b+4,color,1,1.4); line(a-4,b+4,a+4,b-4,color,1,1.4);
+        }
+        for (int i=0;i<3;i++) {
+            double c=std::cos(i*120*rad),d=std::sin(i*120*rad);
+            line(a+5*d,b+5*c,a+10*d,b+10*c,color,1,1.6);
+        }
+    }
+    for (int i:{-1,1}) {
+        line(i*9,0,i*22,0,panel,.8,4); line(i*9,0,i*22,0,gold,1,2.4);
+        line(i*9,0,i*6,-4,gold,1,2.4);
+    }
+    dotAt(0,0,2.3,gold,1);
+    CGContextRestoreGState(g);
+    const double h=std::atan2(scalar(s.nose,east),scalar(s.nose,s.north))/rad;
+    NSString* heading=std::abs(pitch)>.999999?@"—":[NSString stringWithFormat:@"%03d°",(int(std::round(h))+360)%360];
+    box(NSMakeRect(x-24,y+r-9,48,20),9,panel,.99,.24);
+    text(heading,x,y+r+1,11,white,.5,true,0,true);
+    box(NSMakeRect(x-24,y-r-8,48,19),9,panel,.99,.24);
+    text(value(@"%+.0f°",std::asin(pitch)/rad),x,y-r+1,11,white,.5,true,0,true);
+}
+
+struct HUD {
+    NSSize size;
+    Action hover;
+    bool paint;
+    NSPoint location{};
+    Action hit=A::none;
+    void card(NSRect r,double corner=16) {
+        if (paint) box(r,corner,panel,.86,.20);
+    }
+    void button(A action,NSRect rect,NSString* title,bool chosen=false,bool primary=false,NSString* icon=nil) {
+        if (!paint) { if (NSPointInRect(location,rect)) hit=action; return; }
+        const double x=NSMidX(rect),y=NSMidY(rect);
+        if (primary || hover==action || chosen)
+            box(rect,rect.size.height/2,primary?mint:chosen?0x395d5f:0x515e6b,primary?1:.86);
+        const auto color=primary?panel:chosen?mint:white;
+        if (icon) symbol(icon,x,y,18,color);
+        else text(title,x,y,primary?14:12,color,.5,false,0,true);
+    }
+    void menu(const Atlas& a,const Sample& s) {
+        const double w=size.width,h=size.height;
+        const double x=w-242,y=h-78;
+        const bool craft=a.ascent || a.plane;
+        if (a.showFuel && craft) {
+            const bool edit=a.plane && s.ready;
+            const double bottom=y-(edit?192:a.plane?154:112);
+            card(NSMakeRect(x,bottom,224,y-bottom));
+            const auto levels=a.ascent?a.ascent->tanks():std::vector<solar::TankState>{};
+            const int count=int(a.plane?a.plane->tanks.size():levels.size());
+            if (!count) return;
+            const int i=a.fuelTank%count;
+            const double kg=a.plane?a.plane->tanks[i].kg:levels[i].fuel;
+            const double capacity=a.plane?a.plane->tanks[i].capacity:levels[i].capacity;
+            button(A::tankPrevious,NSMakeRect(x+8,y-42,34,32),nil,false,false,@"chevron.left");
+            button(A::tankNext,NSMakeRect(x+182,y-42,34,32),nil,false,false,@"chevron.right");
+            if (paint) {
+                NSString* name=a.plane?(i==0?@"Right wing":i==1?@"Left wing":@"External"):
+                    [NSString stringWithFormat:@"Stage %d",levels[i].stage+1];
+                text([NSString stringWithFormat:@"%@   %d/%d",name,i+1,count],x+112,y-26,13,white,.5,false,0,true);
+                text([NSString stringWithFormat:@"%.1f / %.0f kg",kg,capacity],x+112,y-59,14,white,.5,true);
+                box(NSMakeRect(x+19,y-87,186,6),3,muted,.25);
+                if (kg>0.) box(NSMakeRect(x+19,y-87,186*kg/capacity,6),3,mint,1);
+            }
+            if (edit) {
+                button(A::tankLess,NSMakeRect(x+9,y-134,102,31),@"−10%",true);
+                button(A::tankMore,NSMakeRect(x+113,y-134,102,31),@"+10%",true);
+            }
+            if (a.plane && !s.done) {
+                button(A::transferLeft,NSMakeRect(x+9,bottom+11,102,31),@"Pump left",true);
+                button(A::transferRight,NSMakeRect(x+113,bottom+11,102,31),@"Pump right",true);
+            }
+            return;
+        }
+        if (a.flightSettings) {
+            double top=y-26;
+            auto item=[&](A action,NSString* name,NSString* shortcut,bool selected=false) {
+                button(action,NSMakeRect(x+7,top-16,210,32),@"",selected);
+                if (paint) {
+                    text(name,x+20,top,13,white,0,false,0,true);
+                    text(shortcut,x+202,top,12,selected?mint:muted,1);
+                }
+                top-=35;
+            };
+            const int count=craft?(a.ascent?9:8):a.orbitalPilot()?6:3;
+            card(NSMakeRect(x,y-count*35-18,224,count*35.+18));
+            if (craft) {
+                const bool plane=bool(a.plane);
+                const auto& jets=plane?a.plane->jets:a.ascent->jets;
+                item(A::groundAuto,@"Guidance",@"G",plane?a.plane->automatic:a.ascent->autopilot);
+                if (plane) item(A::cycleSas,@"Stabilization",@"T",a.plane->sas);
+                else {
+                    auto& f=*a.ascent;
+                    item(A::cycleSas,@[@"Hold",@"Rate control",@"Prograde",@"Direct"][int(f.sas)],@"T",!f.autopilot);
+                    item(A::toggleGimbal,@"Gimbal",@"V",f.gimbalEnabled);
+                }
+                item(A::toggleWheels,@"Reaction wheels",@"Y",jets.wheels);
+                if (plane) item(A::cycleFlaps,[NSString stringWithFormat:@"Flaps   %d°",a.plane->flapTarget],@"F");
+                else if (s.ready) {
+                    button(A::bankLeft,NSMakeRect(x+8,top-15,37,30),@"−");
+                    button(A::bankRight,NSMakeRect(x+179,top-15,37,30),@"+");
+                    if (paint) text(value(@"Inclination   %.0f°",a.launchInclination),x+112,top,12,white,.5);
+                    top-=35;
+                } else item(A::toggleRcs,@"RCS",@"R",jets.rcs);
+                item(A::reset,@"Restart",@"");
+            } else if (a.orbitalPilot()) {
+                auto& p=a.orbital->pilot;
+                item(A::cycleSas,@"Stabilization",@"T",p.sas);
+                item(A::toggleWheels,@"Reaction wheels",@"Y",p.jets.wheels);
+                item(A::toggleRcs,@"RCS",@"R",p.jets.rcs);
+            }
+            item(A::resetView,@"Center camera",@"C");
+            item(A::hide,@"Hide instruments",@"`");
+            item(A::save,@"Save flight",@"⌘S");
+        }
+        if (!a.flightData || !paint) return;
+        // The entire instrument panel is optional, including its hit area.
+        const double ht=std::min(h-192.,craft?342.:a.orbitalPilot() || a.entry?200.:110.);
+        card(NSMakeRect(x,y-ht,224,ht));
+        double rowY=y-22;
+        auto row=[&](NSString* key,NSString* val, Color c=white) {
+            if (rowY<y-ht+12) return;
+            text(key,x+15,rowY,12,muted);
+            text(val,x+209,rowY,12,c,1,true,0,true);
+            rowY-=22;
+        };
+        auto number=[&](NSString* name,NSString* fmt,double n) { row(name,value(fmt,n)); };
+        if (a.orbital && !a.entry) {
+            const double r=s.altitude+solar::earthRadius,v=norm(s.v),mu=solar::initial[solar::earthIndex].state.mu;
+            const double inv=2/r-v*v/mu,p=r*r*(v*v-s.climb*s.climb)/mu;
+            const double e=std::sqrt(std::max(0.,1-p*inv));
+            row(@"Perigee",height(p/(1+e)-solar::earthRadius));
+            row(@"Apogee",inv>0?height((1+e)/inv-solar::earthRadius):@"Escape");
+            if (inv>0) number(@"Period",@"%.1f min",2*std::numbers::pi/(60*std::sqrt(mu*inv*inv*inv)));
+            number(@"Eccentricity",@"%.5f",e);
+            if (a.orbitalPilot()) {
+                const auto& p=a.orbital->pilot;
+                number(@"Body rate",@"%.1f°/s",norm(p.attitude.omega)/rad);
+                number(@"Fuel",@"%.0f kg",p.fuel);
+                number(@"RCS",@"%.2f kg",p.jets.propellant);
+                row(@"Wheels",p.jets.wheels?value(@"%.0f%%",p.jets.saturation()*100):@"Off");
+            }
+        } else {
+            auto air=solar::atmosphere::sample(s.altitude);
+            number(@"Mach",@"%.2f",norm(s.v)/air.soundSpeed);
+            number(@"Pressure",@"%.2f kPa",air.pressure/1000);
+            number(@"Dynamic q",@"%.2f kPa",.0005*air.density*scalar(s.v,s.v));
+            number(@"Air temp.",@"%.1f K",air.temperature);
+        }
+        if (a.entry) {
+            auto& f=*a.entry;
+            number(@"Load",@"%.1f g",f.load);
+            number(@"Heating",@"%.1f kW/m²",f.heatRate*.001);
+            number(@"Peak q",@"%.1f kPa",f.peakQ*.001);
+            number(@"Heat load",@"%.2f MJ/m²",f.heatLoad*1.e-6);
+        }
+        if (!craft) return;
+        const auto& jets=a.plane?a.plane->jets:a.ascent->jets;
+        if (a.plane) {
+            auto& f=*a.plane;
+            number(@"Attack",@"%+.1f°",f.alpha); number(@"Bank",@"%+.1f°",f.bank);
+            number(@"Thrust",@"%.1f kN",f.thrust/1000);
+            number(@"Lift",@"%.1f kN",f.lift/1000); number(@"Drag",@"%.1f kN",f.drag/1000);
+            number(@"Structure",@"%.0f%%",100*f.stress.ratio);
+            number(@"Fuel",@"%.1f kg",f.fuel);
+            number(@"Lateral CG",@"%+.3f m",f.centers().mass.z);
+        } else {
+            auto& f=*a.ascent;
+            number(@"Load",@"%.1f g",f.load);
+            number(@"Heating",@"%.1f kW/m²",f.heatRate*.001);
+            number(@"Thrust",@"%.1f kN",f.thrust*.001);
+            number(@"Isp",@"%.0f s",f.isp()); number(@"Structure",@"%.0f%%",100*f.stress.ratio);
+            NSMutableString* angles=[NSMutableString string];
+            for (int i=f.stage()-1;i+1<int(f.design.stages.size());++i) [angles appendFormat:@" %.2f°",f.joints[i].angle()/rad];
+            if (angles.length) row(@"Flex",angles);
+            number(@"RCS",@"%.2f kg",jets.propellant);
+            number(@"Fuel",@"%.0f kg",f.fuel);
+        }
+        row(@"Wheels",jets.wheels?value(@"%.0f%%",jets.saturation()*100):@"Off",jets.saturation()>.9?gold:mint);
+        const double bottom=y-ht+12;
+        std::vector<double> levels;
+        if (a.plane) {
+            for (auto& t:a.plane->tanks) levels.push_back(t.capacity>0?t.kg/t.capacity:0.);
+        } else {
+            for (auto& t:a.ascent->tanks()) levels.push_back(t.capacity>0?t.fuel/t.capacity:0.);
+        }
+        if (levels.empty()) return;
+        const double step=194./levels.size(),gap=std::min(3.,step*.14);
+        if (rowY>bottom+14) text(@"Tank levels",x+15,rowY,12,muted);
+        for (size_t i=0;i<levels.size();++i) {
+            const double length=step-gap,fill=length*std::clamp(levels[i],0.,1.);
+            box(NSMakeRect(x+15+i*step,bottom,length,6),2,muted,.25);
+            if (fill>0.) box(NSMakeRect(x+15+i*step,bottom,fill,6),2,mint,1);
+        }
+    }
+
+    void layout(const Atlas& a) {
+        const auto s=sample(a);
+        const double w=size.width,h=size.height,c=w*.5,bar=h-39;
+        const bool craft=a.ascent || a.plane;
+        const bool orbit=a.orbital && !a.entry;
+        const bool landed=s.done && craft;
+        const auto r=std::clamp(h*.094,50.,79.);
+        const auto y=r+20;
+        // Three small tool groups leave the horizon and the vehicle clear.
+        card(NSMakeRect(18,bar-20,210,40),20);
+        button(A::exitGround,NSMakeRect(22,bar-16,32,32),nil,false,false,@"chevron.left");
+        if (paint) {
+            text(s.status,61,bar,13,white,0,false,0,true);
+            NSString* clock=s.ready && a.ascent?value(@"%.0f°",a.launchInclination):
+                [NSString stringWithFormat:@"%02lld:%02lld",static_cast<long long>(s.time)/60,static_cast<long long>(s.time)%60];
+            text(clock,212,bar,12,muted,1,true);
+        }
+        card(NSMakeRect(c-76,bar-20,152,40),20);
+        button(A::slower,NSMakeRect(c-72,bar-16,32,32),nil,false,false,@"minus");
+        button(A::faster,NSMakeRect(c+40,bar-16,32,32),nil,false,false,@"plus");
+        if (paint) text(value(@"%g×",s.rate),c,bar,14,white,.5,true,0,true);
+        card(NSMakeRect(w-159,bar-20,141,40),20);
+        button(A::orbitalMap,NSMakeRect(w-153,bar-17,41,34),nil,false,false,@"map");
+        button(A::flightData,NSMakeRect(w-109,bar-17,41,34),nil,a.flightData,false,@"chart.xyaxis.line");
+        button(A::flightSettings,NSMakeRect(w-65,bar-17,41,34),nil,a.flightSettings,false,@"ellipsis");
+        if (paint) {
+            if (s.alert.length) {
+                box(NSMakeRect(c-142,bar-65,284,32),16,panel,.9);
+                text(s.alert,c,bar-49,13,danger,.5,false,0,true);
+            } else if (orbit && a.orbital->provisional && (a.time.run().flight() || a.time.latestTicks()>a.time.currentTicks())) {
+                box(NSMakeRect(c-170,bar-65,340,32),16,panel,.9);
+                text(@"Keeping this orbit replaces the previous flight history",c,bar-49,12,gold,.5);
+            }
+            const double span=r+110;
+            card(NSMakeRect(c-span,y-31,span*2,62),20);
+            const auto speed=norm(s.v);
+            text(value(speed>=1000?@"%.0f m/s":@"%.1f m/s",speed),c-r-56,y+8,16,white,.5,false,0,true);
+            text(a.plane?@"Airspeed":@"Speed",c-r-56,y-12,11,muted,.5);
+            text(height(s.altitude),c+r+56,y+8,16,white,.5,false,0,true);
+            text(value(@"%+.1f m/s",s.climb),c+r+56,y-12,11,s.climb< -10?gold:muted,.5,true);
+            navball(s,c,y,r);
+        }
+        if (craft) {
+            if (paint) {
+                card(NSMakeRect(18,20,155,68));
+                auto meter=[&](NSString* name,double k,double y,Color color) {
+                    k=std::clamp(k,0.,1.);
+                    text(name,32,y,11,white,0,false,0,true);
+                    text(value(@"%.0f%%",k*100),159,y,11,muted,1,true);
+                    box(NSMakeRect(32,y-12,127,4),2,white,.21);
+                    if (k>0.) box(NSMakeRect(32,y-12,127*k,4),2,color,1.);
+                };
+                meter(@"Throttle",s.throttle,72,cyan);
+                meter(@"Fuel   ›",s.fuel,45,s.fuel<.1?gold:mint);
+            }
+            if (!paint && NSPointInRect(location,NSMakeRect(18,20,155,68))) hit=A::fuelPanel;
+            if (!landed && !a.followedPiece()) {
+                card(NSMakeRect(18,96,155,32));
+                NSString* mode;
+                if (a.plane) mode=a.plane->sas?@"SAS":@"Direct";
+                else mode=a.ascent->autopilot?@"Guided":@[@"Hold",@"Rate",@"Prograde",@"Direct"][int(a.ascent->sas)];
+                button(A::cycleSas,NSMakeRect(21,99,74,26),mode,a.plane?a.plane->sas:a.ascent->sas!=Rocket::SAS::direct);
+                if (a.plane) button(A::cycleFlaps,NSMakeRect(95,99,75,26),[NSString stringWithFormat:@"Flaps %d°",a.plane->flapTarget],a.plane->flapTarget);
+                else button(A::toggleRcs,NSMakeRect(95,99,75,26),@"RCS",a.ascent->jets.rcs);
+            }
+        } else if (orbit) {
+            if (a.orbitalPilot()) {
+                const auto& pilot=a.orbital->pilot;
+                card(NSMakeRect(18,68,180,36),18);
+                button(A::cycleSas,NSMakeRect(21,71,82,30),pilot.sas?@"SAS":@"Direct",pilot.sas);
+                button(A::toggleRcs,NSMakeRect(106,71,89,30),@"RCS",pilot.jets.rcs);
+            }
+            card(NSMakeRect(18,20,180,40),20);
+            button(A::planBurn,NSMakeRect(22,24,90,32),@"Maneuver");
+            button(A::returnMission,NSMakeRect(113,24,81,32),@"Deorbit");
+        }
+        auto right=[&](A action,NSString* title,double y,bool primary=false) {
+            card(NSMakeRect(w-150,y,132,40),20);
+            button(action,NSMakeRect(w-147,y+3,126,34),title,false,primary);
+        };
+        if (s.ready) {
+            if (!a.entry || a.entry->valid) right(A::groundLaunch,a.plane?@"Take off":a.ascent?@"Launch":@"Deorbit",20,true);
+        } else if (s.done) right(craft?A::reset:A::groundLaunch,craft?@"Fly again":@"Finish",20,true);
+        else right(A::play,s.paused?@"Resume":@"Pause",20,s.paused);
+        if (craft && (s.ready || s.done))
+            right(a.plane?A::buildPlane:A::buildRocket,@"Hangar",68);
+        else if (orbit) right(A::keepOrbit,@"Keep orbit",68);
+        else if (a.ascent && !a.ascent->done() && a.ascent->stage()<int(a.ascent->design.stages.size()))
+            right(A::separate,@"Separate",68,a.ascent->waiting);
+        if (a.ascent && !a.ascent->debris.pieces.empty() && (!a.flightData && !a.flightSettings)) right(A::cycleDebris,@"Cycle view",116);
+        menu(a,s);
+    }
+};
+}
+void draw(const Atlas& a,NSSize size,Action hover) { HUD{size,hover,true}.layout(a); }
+Action pick(const Atlas& a,NSPoint p,NSSize size) {
+    HUD hud{size,A::none,false,p};
+    hud.layout(a);
+    return hud.hit;
+}
+}
+

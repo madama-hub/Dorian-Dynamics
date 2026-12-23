@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.32 · Six degrees of freedom
+
+[Fly a loop, reverse course and use RCS in orbit](PILOT.md). Includes the current controls, the force and torque equations, fuel distribution and test results. Older walkthroughs describe the keys and calibration of their original release.
+
 ## Perihelion 0.31 · Dynamic flight
 
 [Compare fixed controls and SAS, inspect air data and follow debris](DYNAMICS.md). **T** opens the lab in either hangar. Press **D** to see a pitch disturbance and scrub the response. The walkthrough includes replay files, a film export command and measured errors.

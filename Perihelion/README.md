@@ -1,6 +1,8 @@
 # Perihelion
 
-**0.31 · Dynamic stability, atmospheric flight and stage separation on macOS**
+**0.32 · Six degrees of freedom on macOS**
+
+[Fly a loop, turn around and pulse the orbital thrusters](experiments/01-solar-system/PILOT.md). Use **↑ / ↓** to raise or lower the nose, **← / →** to roll and **A / D** to yaw. Releasing a key centers that axis. Click **Fuel** for individual tanks. Open the chart for flight data or the ellipsis for systems.
 
 Double-click **Perihelion.app** or run `open -n Perihelion/Perihelion.app` from the repository root. Perihelion runs offline. Click a building or choose a destination.
 
@@ -9,9 +11,9 @@ Double-click **Perihelion.app** or run `open -n Perihelion/Perihelion.app` from 
 - **M** opens the tracking station. Double-click a planet to follow it. The planetary epoch is noon TDB on 1 January 2000. **Esc** returns to the center.
 - During a flight **M** switches between the 3D vehicle and its live Earth map. The gold curve predicts unpowered motion under Earth's gravity alone. Flight continues until you pause.
 
-[Compare a 3° pitch disturbance with and without SAS](experiments/01-solar-system/DYNAMICS.md). From the repository root run `open -n Perihelion/Perihelion.app --args --dynamics` or press **T** then **D** in either hangar. In flight **T** changes stabilization mode. On a rocket **I** shows local air and engine readings and **Tab** follows the separated hardware.
+[Compare a 3° pitch disturbance with and without SAS](experiments/01-solar-system/DYNAMICS.md). From the repository root run `open -n Perihelion/Perihelion.app --args --dynamics` or press **T** then **D** in either hangar. In flight **T** changes stabilization mode. On a rocket **/** shows local air and engine readings and **Tab** follows the separated hardware.
 
-**T** opens the [Flight lab](experiments/01-solar-system/CONTROLS.md) in both hangars. Move the surfaces or gimbal and press **V** for a close-up. The curve shows pitch moment with controls held fixed. The load gauge names the most stressed part. Start here with `open -n Perihelion/Perihelion.app --args --flight-lab`. During flight **F** cycles aircraft flaps, **Q/E** bias the rudder and **V** centers it. In a rocket **G** locks or releases the gimbal.
+**T** opens the [Flight lab](experiments/01-solar-system/CONTROLS.md) in both hangars. Move the surfaces or gimbal and press **V** for a close-up. The curve shows pitch moment with controls held fixed. The load gauge names the most stressed part. Start here with `open -n Perihelion/Perihelion.app --args --flight-lab`. During flight **F** cycles aircraft flaps, **A/D** control the rudder. On a rocket **V** locks or releases the gimbal.
 
 **P** inside either hangar opens **Place parts**. Drag hardware into the scene, change symmetry with **X**, and press **Return** to return to the main hangar. [Build a four-booster launcher or a mirrored aircraft](experiments/01-solar-system/WORKSHOP.md).
 
@@ -27,7 +29,7 @@ Open `Perihelion.app` and press **O** for the pad, **Return** to fly, and **H** 
 
 1. Press **W**, choose a design and press **⌘S**. Name the `.perirocket` file. Open it later with **⌘O** to edit or fly it again.
 2. With the default rocket, press **Return** to reach the pad and again to launch. During ascent, **⌘S** saves a named `.perihelion` flight. Let the vehicle climb further and quit with **⌘Q**.
-3. Reopen the app and click **Resume last flight** or choose **File → Resume Last Flight**. Check the stage, altitude and fuel. **Space** resumes. **⌘O** can still open the earlier named save.
+3. Reopen the app and click **Resume** or choose **File → Resume Last Flight**. Check the stage, altitude and fuel. **Space** resumes. **⌘O** can still open the earlier named save.
 
 The automatic recovery slot is for a normal quit or window close during an active flight. Name any designs, alternate branches and flights you want to keep. [What the files contain and how to verify them](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026)
 
@@ -36,10 +38,10 @@ The automatic recovery slot is for a normal quit or window close during an activ
 [Fly the continuous mission](experiments/01-solar-system/CONTINUOUS-FLIGHT.md). To open the pad directly from this folder, run `open -n Perihelion.app --args --flight`.
 
 - **W** opens vehicle assembly. Choose parts, counts, payload and stages. **A** changes staging mode. **Return** takes the design to the pad.
-- **O** opens the configured launch directly. **Return** ignites the engines. **J** separates stages in flight. **A** controls guidance. **H** hides the instruments. **U** on a planet or the Moon inspects its solid surface.
+- **O** opens the configured launch directly. **Return** ignites the engines. **B** separates stages during ascent. **G** controls guidance. The backtick hides the instruments. **U** on a planet or the Moon inspects its solid surface.
 - **V** opens the landing range. Try a guided hop with **Return**. Use **A** to toggle guidance, arrows to change throttle and tilt, and **R** to reset.
-- The 3D view continues into orbital coast automatically. **D** then **Return** deorbits from the current position. **K** or **Return** in orbital coast commits the launch to the solar timeline. **M** or **Z** there opens the 3D view.
-- In flight, **B** previews an impulse. Choose a delay and velocity change. **Return** executes and pauses. Try **B**, **A** to circularize at apogee or **B**, **P** at perigee. **D** opens the capsule return exercise from a suitable low orbit.
+- The 3D view continues into orbital coast automatically. **P** then **Return** deorbits a launched vehicle from the current position. **Return** in orbital coast commits the launch to the solar timeline. **M** or **Z** there opens the 3D view.
+- In orbit, **B** previews an impulse. Choose a delay and velocity change. **Return** executes and pauses. Try **B**, **A** to circularize at apogee or **B**, **P** at perigee. On the spacecraft map **D** opens the capsule return exercise from a suitable low orbit.
 - **Esc** backs out of an uncommitted exercise. Finishing a return removes the flight. Save before replacing a flight or changing recorded history.
 
 [Follow the complete flight and inspect the physics](experiments/01-solar-system/FLIGHT.md). The launch, hop and atmospheric descent have separate local clocks. Each supports checkpoints. For rewind and branching, use the solar timeline.

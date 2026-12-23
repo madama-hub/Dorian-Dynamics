@@ -66,10 +66,14 @@ void steering() {
     a.adjust(0,15,15);
     auto locked=a;
     locked.setGimbal(false);
+    auto wheels=locked;
+    locked.jets.wheels=false;
     locked.advance(1s);
-    // Independent roll jets remain available with the gimbal locked.
+    wheels.advance(1s);
     check(std::hypot(locked.attitude.omega.y,locked.attitude.omega.z)<1e-14 &&
           std::abs(locked.tilt)+std::abs(locked.yaw)<1e-12,"Powered steering bypassed the gimbal lock");
+    check(wheels.angularRate()>0 && norm(wheels.jets.momentum)>0,
+          "Locking the gimbal disabled independent reaction wheels");
     a.advance(125ms);
     auto angle=[](const Ascent& f){return std::hypot(f.deflection.gimbalY,f.deflection.gimbalZ);};
     std::cout << "First tick cone " << angle(a) << " degrees\n";

@@ -103,6 +103,30 @@ void engine(Mesh& m,V origin,double radius,int sides,Color trim,solar::Deflectio
     }
 }
 
+// Two sets of radial and axial nozzles, plus tangential nozzles on the
+// north/south pods. The glow and the hardware share these dimensions.
+constexpr double podRadius=2.43,portLength=.35,lowBank=2.42;
+double highBank(const solar::Stage& s) { return s.height()-.47; }
+void reactionPorts(Mesh& m,V base,const solar::Stage& stage) {
+    for (double y:{lowBank,highBank(stage)}) for (V side:{V{1,0,0},V{-1,0,0},V{0,0,1},V{0,0,-1}}) {
+        const auto center=base+V{0,y,0}+podRadius*side;
+        m.box(center-.11*side,{.56,.52,.56},steel);
+        m.box(center,{.47,.43,.47},basalt);
+        m.box(center+V{0,.137,0},{.484,.052,.484},amber);
+        auto nozzle=[&](V axis) {
+            const V end=center+portLength*axis;
+            m.cylinder(center+.21*axis,end,.077,.124,alloy,7);
+            m.cylinder(end,end+.008*axis,.099,.099,0x101c27,7);
+        };
+        nozzle(side);
+        nozzle({0,y==lowBank?-1.:1.,0});
+        if (side.z!=0) {
+            nozzle({1,0,0});
+            nozzle({-1,0,0});
+        }
+    }
+}
+
 void stageMesh(Mesh& m,const solar::Stage& stage,double y,bool topMounted,bool selected,int number=0,
                solar::Deflection def={},solar::Stress stress={},bool missingBells=false) {
     constexpr Color tankTrim[]{ocean,amber,0x7f94e2,0x17a89b};
@@ -162,6 +186,7 @@ void stageMesh(Mesh& m,const solar::Stage& stage,double y,bool topMounted,bool s
         {0,2.2},{.46,2.2,basalt},{.66,2.2,selected?mint:frost},
         {.77,2.2,steel},{.80,2.2,nickel},{.80,0,carbon}
     });
+    reactionPorts(m,base,stage);
 }
 
 // Sloped glazing sits in a dark, continuous pressure band.
@@ -204,6 +229,74 @@ void fin(Mesh& m,double angle,double low,double high,double tip,double sweep) {
 
 } // namespace
 
+Transform aircraftPose(V groundPoint,solar::Quaternion q,double pivot) {
+    const V up=q.rotate({0,1,0});
+    return {groundPoint+pivot*(V{0,1,0}-up),q.rotate({1,0,0}),up,q.rotate({0,0,1})};
+}
+
+std::vector<RcsJet> reactionJets(const solar::Stage& stage,V center,V force,V torque) {
+    // Allocate the delivered force and torque to visible ports. This is a
+    // display equivalent, not a second propellant or saturation model.
+    auto mesh=[](V b) -> V { return {b.y,b.x,-b.z}; };
+    const V f=mesh(force),moment=mesh(torque)+cross3(mesh(center),f);
+    const double hi=highBank(stage),lo=lowBank;
+    // For radial jets, Mx = y Fz and Mz = -y Fx about the stage base.
+    const double upperX=(-moment.z-lo*f.x)/(hi-lo);
+    const double upperZ=(moment.x-lo*f.z)/(hi-lo);
+    std::vector<RcsJet> jets;
+    auto emit=[&](double y,V side,V exhaust,double amount) {
+        if (std::abs(amount)<1.e-9) return;
+        const V p=V{0,y,0}+podRadius*side+(portLength+.008)*exhaust;
+        jets.push_back({p,exhaust,std::abs(amount)});
+    };
+    for (double y:{lo,hi}) {
+        const double fx=y==hi?upperX:f.x-upperX, fz=y==hi?upperZ:f.z-upperZ;
+        V x{-std::copysign(1.,fx),0,0},z{0,0,-std::copysign(1.,fz)};
+        emit(y,x,x,fx);
+        emit(y,z,z,fz);
+        for (double s:{-1.,1.}) {
+            // Pure roll. The two tangential jets at each level cancel
+            // each other's translation and transverse moment.
+            const double spin=s*moment.y/(4*podRadius);
+            emit(y,{0,0,s},{-std::copysign(1.,spin),0,0},spin);
+            if ((f.y>0)==(y==lo)) {
+                const V axis{0,y==lo?-1.:1.,0};
+                emit(y,{0,0,s},axis,f.y/4);
+                emit(y,{s,0,0},axis,f.y/4);
+            }
+        }
+    }
+    return jets;
+}
+
+void fireJets(Mesh& m,const std::vector<RcsJet>& jets,double seconds) {
+    for (const auto& jet:jets) {
+        const V u=jet.exhaust.y!=0?V{1,0,0}:V{0,1,0},v=cross3(jet.exhaust,u);
+        const double power=std::min(1.,std::sqrt(jet.force/800.));
+        const double pulse=1+.06*std::sin(51*seconds+jet.exit.y);
+        for (int layer=0;layer<2;++layer) {
+            const double length=(.5+3.4*power)*pulse*(layer?.56:1.);
+            auto ring=[&](int side,double t) {
+                const double a=tau*side/8;
+                const double r=(layer?.082:.105)+t*(layer?.073:.39)*power;
+                return jet.exit+(t*length)*jet.exhaust+r*(std::cos(a)*u+std::sin(a)*v);
+            };
+            auto tint=[&](double t) {
+                return (layer?0xd9fcffu:0x7bbaffu)|(unsigned((layer?204:115)*power*(1-t)*(1-t))<<24);
+            };
+            for (int k=0;k<4;++k) for (int i=0;i<8;++i) {
+                const double lo=.25*k,hi=.25*(k+1);
+                const auto a=ring(i,lo),b=ring(i+1,lo),c=ring(i+1,hi),d=ring(i,hi);
+                const auto start=tint(lo),end=tint(hi);
+                m.faces.push_back({a,b,c,tint(.5*(lo+hi))});
+                m.colors.push_back({start,start,end});
+                m.faces.push_back({a,c,d,tint(.5*(lo+hi))});
+                m.colors.push_back({start,end,end});
+            }
+        }
+    }
+}
+
 V bell(const solar::Stage& s,int i) {
     if (s.engines==1 || (s.engines==5 && i==4)) return {};
     constexpr double spacing[]{0,0,1.02,1.09,1.22,1.4};
@@ -223,24 +316,30 @@ void spentStage(Mesh& m,const solar::Stage& stage) {
 }
 
 static void assemble(Mesh& m,const solar::Rocket& design,int active,int selected,
-                     solar::Deflection def,solar::Stress stress,double pitch,double yaw,
+                     solar::Deflection def,solar::Stress stress,BendChain bends,
                      const solar::Fragment* lost) {
     if (!design.valid() || active<0 || active>int(design.stages.size())) return;
     double y=0;
-    std::size_t above=m.faces.size();
-    for (int i=active;i<int(design.stages.size());++i) {
+    const bool split=lost && lost->kind==solar::Fragment::Kind::upper;
+    const int limit=split?lost->stage:int(design.stages.size());
+    if (limit<active || limit>int(design.stages.size())) return;
+    std::array<std::size_t,4> above{};
+    std::array<double,4> height{};
+    for (int i=active;i<limit;++i) {
         const auto& stage=design.stages[i];
         const auto first=m.faces.size();
         stageMesh(m,stage,y,i>active,i==selected,i+1,i==active?def:solar::Deflection{},
                   i==active?stress:solar::Stress{},
                   i==active && lost && lost->kind==solar::Fragment::Kind::engines);
         attached::stage(m,design,i,y,stress,lost?lost->group:-1,lost?lost->copy:0);
-        if (i==active) above=m.faces.size();
         if (stress.failed() && stress.member==solar::Member::stage && i==active)
             fracture(m,first,{{0,y+stage.height(),0},{1,0,1},10.},{.3,-1.7,1.1},2.);
         y+=stage.height();
+        above[i]=m.faces.size();
+        height[i]=y;
     }
-    if (design.module==0) capsule(m,{0,y,0});
+    if (split) m.cylinder({0,y-.09,0},{0,y+.016,0},2.23,2.18,0x563e33,24);
+    else if (design.module==0) capsule(m,{0,y,0});
     else if (design.module==1) {
         turn(m,{0,y,0},32,{{0,0},{0,2.2,carbon},{.36,2.2,steel},{.52,2.2,mint},
             {2.6,2.2,frost},{2.74,2.18,alloy},{3.92,1.81,glass},{4.12,1.7,steel},
@@ -257,40 +356,47 @@ static void assemble(Mesh& m,const solar::Rocket& design,int active,int selected
         for (double a:{0.,tau*.5})
             panel(m,{0,y+1.5,0},a,2.67,2.95,.12,basalt);
     }
-    if ((pitch==0 && yaw==0) || active>=int(design.stages.size())) return;
-    const V pivot{0,design.stages[active].height(),0};
-    // Body (0,-yaw,pitch) maps to mesh (-yaw,0,-pitch).
-    const Hinge joint{pivot,{-yaw,0,-pitch},std::hypot(pitch,yaw)*360/tau};
-    for (std::size_t i=above;i<m.faces.size();++i) {
-        auto& f=m.faces[i];
-        f.a=joint.apply(f.a);
-        f.b=joint.apply(f.b);
-        f.c=joint.apply(f.c);
-        if (i<m.normals.size()) for (auto& n:m.normals[i]) if (n) {
-            const V v{double(n&1023)-512,double((n>>10)&1023)-512,double(n>>20)-512};
-            n=packNormal(joint.rotate(v));
+    // Work nose to tail: each lower hinge carries all higher displacements
+    // and their local frames. Body (0,-yaw,pitch) maps to (-yaw,0,-pitch).
+    for (int k=limit-2;k>=active;--k) {
+        const auto [pitch,yaw]=bends[k];
+        const V pivot{0,height[k],0};
+        const Hinge joint{pivot,{-yaw,0,-pitch},std::hypot(pitch,yaw)*360/tau};
+        if (pitch!=0 || yaw!=0) for (std::size_t i=above[k];i<m.faces.size();++i) {
+            auto& f=m.faces[i];
+            f.a=joint.apply(f.a);
+            f.b=joint.apply(f.b);
+            f.c=joint.apply(f.c);
+            if (i<m.normals.size()) for (auto& n:m.normals[i]) if (n) {
+                const V v{double(n&1023)-512,double((n>>10)&1023)-512,double(n>>20)-512};
+                n=packNormal(joint.rotate(v));
+            }
         }
-    }
-    for (int i=0;i<24;++i) {
-        const double a=tau*i/24,b=tau*(i+1)/24;
-        m.quad(pivot+radial(2.22,-.20,a),pivot+radial(2.22,-.20,b),
-               joint.apply(pivot+radial(2.21,.17,b)),joint.apply(pivot+radial(2.21,.17,a)),
-               i%4?steel:amber);
+        auto fold=[&](int side,int row) {
+            const double a=tau*side/24,t=.25*row;
+            const V bottom=pivot+radial(2.22,-.20,a);
+            const V top=joint.apply(pivot+radial(2.21,.17,a));
+            return (1-t)*bottom+t*top+radial(row%2?.052:0.,0,a);
+        };
+        for (int i=0;i<24;++i) for (int j=0;j<4;++j) {
+            m.quad(fold(i,j),fold(i+1,j),fold(i+1,j+1),fold(i,j+1),
+                   i%6==0?amber:j%2?steel:alloy);
+        }
     }
 }
 
 void rocket(Mesh& m,const solar::Rocket& d,int active,int selected,
-            solar::Deflection def,solar::Stress stress,double pitch,double yaw) {
-    assemble(m,d,active,selected,def,stress,pitch,yaw,nullptr);
+            solar::Deflection def,solar::Stress stress,BendChain bends) {
+    assemble(m,d,active,selected,def,stress,bends,nullptr);
 }
 
 void fragmentMesh(Mesh& m,const solar::Rocket& d,const solar::Fragment& piece,
-                  const solar::Fragment* companion) {
+                  const solar::Fragment* companion,BendChain bends) {
     using Kind=solar::Fragment::Kind;
     const auto k=piece.stage;
-    if (piece.kind==Kind::upper) return rocket(m,d,k,-1);
-    if (piece.kind==Kind::core && companion && companion->kind!=Kind::upper) {
-        assemble(m,d,k,-1,{},{},0,0,companion);
+    if (piece.kind==Kind::upper) return rocket(m,d,k,-1,{},{},bends);
+    if (piece.kind==Kind::core && companion) {
+        assemble(m,d,k,-1,{},{},bends,companion);
         if (companion->kind==Kind::engines)
             m.cylinder({0,1.87,0},{0,1.91,0},2.12,2.12,0x543b32,16);
         return;

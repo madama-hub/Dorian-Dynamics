@@ -1,4 +1,4 @@
-# Perihelion 0.31 · From orbital mechanics to a Mac window
+# Perihelion 0.32 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
@@ -8,19 +8,32 @@ Open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. Click 
 
 Press **D** in the Flight lab. Drag the time plot to compare the assisted and fixed-control responses. [Try the experiments and replay a joint failure](../experiments/01-solar-system/DYNAMICS.md).
 
-In flight **T** switches aircraft SAS or cycles rocket attitude hold, prograde, rate control and direct steering. **0** centers direct rocket commands or requests zero angular rates in rate mode. **A** restores the rocket pitch program. **I** switches to atmospheric readings. After separation use **Tab** in 3D or on the live map to follow a released body. **Space** pauses or resumes moving debris.
+[Try the 0.32 flight exercises](../experiments/01-solar-system/PILOT.md). The chart or **/** opens flight data. The ellipsis opens settings. Click **Fuel** or press **U** to inspect tanks. **Tab** follows a released stage or fragment.
+
+| Aircraft and launched rockets | Control |
+| --- | --- |
+| Nose up / down | **↑ / ↓** or **S / W** |
+| Roll left / right | **← / →** or **Q / E** in flight |
+| Yaw left / right | **A / D** |
+| Throttle up / down | Hold **Shift / Control**, or use **] / [** for 5% steps. **Z** full, **X** cut |
+| Guidance | **G** before orbital insertion |
+| Stability assistance | **T** toggles aircraft or orbital SAS. On ascent it cycles hold, prograde, rate and direct control |
+| Wheels | **Y** toggles wheel motors |
+| Rocket RCS | **R** arms. Use **H / N** forward / back, **I / K** down / up, **J / L** left / right |
+| Pause and time rate | **Space**, **− / +** |
+| Camera | **C** centers. Backtick toggles the HUD. Right-drag raises or lowers the camera |
 
 ## Flight lab and controls
 
 Press **T** inside either hangar. Drag the sliders and the pitch curve. **V** switches to a close-up. **S** selects a rocket stage. **R** resets the conditions. **T** returns to the editor. [Read the curve and replay a fin failure](../experiments/01-solar-system/CONTROLS.md). The gauge names the member closest to its limit. At 100% in flight the aircraft stops at the failure. Rocket sections separate and follow independent trajectories.
 
-On aircraft **F** cycles the flap target. **Q/E** change the rudder bias in 5° steps and **V** resets it. **G** toggles aircraft guidance. On a rocket **G** toggles gimbal lock and **A** toggles guidance. A locked gimbal travels back to center at its usual rate.
+On aircraft **F** cycles flaps. On a rocket **V** toggles gimbal lock. A locked gimbal travels back to center at its usual rate.
 
 ## Balance and clearance
 
 Press **C** in either hangar to toggle the markers. **R** fits the camera. Inside **P** placement, use **F** for empty or full tanks and **S** to cycle rocket stages. Watch the projected thrust line and read its distance from the mass center in the footer. The violet diamond marks the reference for lift on the wings or fins. Red marks identify overlaps. **Review** selects affected groups. You can save a draft with overlaps and correct it before rollout.
 
-[Compare a right-side jet with a mirrored pair](../experiments/01-solar-system/FORCES.md). In flight the aircraft displays roll, yaw and pitch moments. A rocket with mounted hardware displays separate thrust and aerodynamic moments. The controller commands actual surface and nozzle angles. The gauges track their motion.
+[Compare a right-side jet with a mirrored pair](../experiments/01-solar-system/FORCES.md). The model computes roll, pitch and yaw moments about the current mass center. The hangar lab shows detailed surface and nozzle motion.
 
 ## Space center and aircraft
 
@@ -31,7 +44,7 @@ Press **C** in either hangar to toggle the markers. **R** fits the camera. Insid
 | **M** | Tracking station. Explore the planets or follow a spacecraft. **Esc** brings you home. |
 | Aircraft hangar | **Return** rolls out. Drag to rotate and scroll to zoom. **Esc** cancels the draft. |
 | Runway | **Return** takes off. Guidance climbs toward 250 m. **G** switches guidance. |
-| Airborne | **W/S** adjust pitch, **A/D** bank, **↑/↓** adjust throttle, **X** cuts power. A manual adjustment takes over from guidance. **−/+** change time rate. **Space** pauses. **R** resets. |
+| Airborne | Take over by steering. Release to hold bank and pitch with SAS on. **G** restores guidance. The ellipsis menu includes Restart. |
 | During a flight | **M** switches between the live Earth map and the vehicle. Use **C** to fit the camera. **Esc** closes the live map first. Save before exiting the flight itself. |
 
 [First flight and the physics of the parts](../experiments/01-solar-system/SPACE-CENTER.md)
@@ -42,7 +55,7 @@ Press **P**. Drag from the tray or choose a part, preview it and click to mount.
 
 ## Viewing the 0.26 graphics update
 
-Start from the project root with `open -n Perihelion/Perihelion.app --args --flight`. Press **Return** to launch, **H** to toggle the instruments and **F** to accelerate. The [render checks](../experiments/01-solar-system/CONTINUOUS-FLIGHT.md#026-graphics-pass) also create `Low-Earth-orbit.perihelion`. Open that sample with **⌘O** to inspect the clouds at the saved altitude without flying the ascent. Press **Space** to continue.
+Start from the project root with `open -n Perihelion/Perihelion.app --args --flight`. Press **Return** to launch, backtick to toggle the instruments and **+** to accelerate. The [render checks](../experiments/01-solar-system/CONTINUOUS-FLIGHT.md#026-graphics-pass) also create `Low-Earth-orbit.perihelion`. Open that sample with **⌘O** to inspect the clouds at the saved altitude without flying the ascent. Press **Space** to continue.
 
 ## Saving a rocket or flight
 
@@ -61,11 +74,11 @@ Keep a named copy before replacing a flight. Recovery has one slot and runs on a
 | --- | --- |
 | Solar System | **W** builds a rocket. **U** visits the selected planet or Moon. **V** opens the hop range, **O** opens orbital launch, **C** opens spacecraft placement or tracking. |
 | Assembly | **1–4** select the stage. Pick engines and tanks, adjust counts and payload, and move stages up or down. **A** switches staging mode. **Return** rolls out. |
-| 3D scenes | Drag to orbit. Scroll or pinch to zoom. Right-drag or Shift-drag to lift. **C** recenters during flight. **H** toggles the flight instruments. |
-| Sage Flats | **Return** launches. **A** toggles guidance. **↑ ↓** change throttle, **← →** tilt, **Q/E** bank, **X** cuts power and **R** resets. |
-| Launch pad | **Q/E** change the plane by 5°. **W** returns to the editor. **Return** launches. |
-| Ascent | **Space** pauses. **S/F** change speed. **J** separates. **A** switches guidance. **↑/↓** throttle, **←/→** pitch, **Q/E** yaw, **Z/X** roll. **Delete** aborts. **R** resets the vehicle. |
-| 3D orbital coast | **D** previews deorbit. **M** toggles the live flight map. **K** or **Return** keeps the flight on the solar timeline. **B** keeps it and opens the planner. **Esc** discards the provisional launch. |
+| 3D scenes | Drag to orbit. Scroll or pinch to zoom. Right-drag to lift. **C** recenters. |
+| Hop range | **Return** launches. **A** toggles guidance. **↑ ↓** change throttle, **← →** tilt, **Q/E** bank, **X** cuts power and **R** resets. |
+| Launch pad | **Q/E** change the orbital plane by 5°. Click Hangar to edit. **Return** launches. |
+| Ascent | **B** separates, **G** switches guidance, **Delete** aborts. |
+| 3D orbital coast | **P** previews deorbit for a launched rocket, **D** for a placed probe. **M** toggles the live flight map. **Return** keeps the flight. **B** keeps it and opens the planner. **Esc** discards the provisional launch. |
 | Orbital map | **M** or **Z** resumes external flight when the spacecraft is in orbit. **J** rewinds on the map. |
 | Spacecraft | **B** opens the maneuver planner. **D** opens return. **N** replaces the orbit. |
 | Planner | **1 / 2 / 3** raise, lower or tilt. **← →** move ignition. **↑ ↓** change transverse speed. **A / P** plan circularization at apogee or perigee. **Return** commits and pauses. |

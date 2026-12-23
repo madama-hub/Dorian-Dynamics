@@ -38,11 +38,8 @@ struct Button { Action action; NSRect rect; NSString* title; };
 // Keep the hit targets identical to the controls that fit beside telemetry.
 std::vector<Button> flightFiles(const Atlas& a, NSSize size) {
     const double w=size.width, y=size.height-65;
-    const bool range=!a.mission();
-    const bool guidance=a.ascent && w>=980 && !a.ascent->done() &&
-        a.ascent->phase!=solar::Ascent::Phase::ready;
-    const double left=range?333:222;
-    const double right=w-(range?447:a.orbital && !a.entry?317:guidance?562:423);
+    if (a.mission()) return {};
+    const double left=333, right=w-447;
     std::vector<Button> result;
     if (left+90<=right) result.push_back({Action::save,NSMakeRect(left,y,82,36),@"Save   ⌘S"});
     if (left+180<=right) result.push_back({Action::open,NSMakeRect(left+90,y,82,36),@"Open   ⌘O"});
@@ -157,8 +154,6 @@ void transport(const solar::Timeline& time, NSSize size, Action hovered) {
     NSString* speed=time.rate()<.125 ? [NSString stringWithFormat:@"%.2f×",time.rate()*solar::day]
         : [NSString stringWithFormat:@"%g  d/s",time.rate()];
     text(speed,c.center+112,65,17,white,.5,true,0,true);
-    text(@"S  slower     F  faster",c.center+112,38,10,dim,.5);
-    text(@"J  rewind      Space  play / pause",c.center-137,33,10,dim,.5);
 }
 
 NSRect rowRect(int i, NSSize size) {
@@ -304,6 +299,58 @@ View Atlas::projection(NSSize size) const {
 void Atlas::perform(Action action) {
     // A pre-0.29 save can reopen directly on the pad or runway. Preserve
     // airborne checkpoints and offer edits before a fresh launch.
+    if (flyingView() && (plane || mission())) {
+        if (action==Action::flightData) { flightData=!flightData; flightSettings=showFuel=false; return; }
+        if (action==Action::flightSettings) { flightSettings=!flightSettings; flightData=showFuel=false; return; }
+        if (action==Action::fuelPanel) { showFuel=!showFuel; flightData=flightSettings=false; return; }
+        if (showFuel && (action==Action::tankPrevious || action==Action::tankNext)) {
+            const int count=plane?int(plane->tanks.size()):ascent?int(ascent->tanks().size()):0;
+            if (count) fuelTank=(fuelTank+count+(action==Action::tankNext?1:-1))%count;
+            return;
+        }
+        if (showFuel && plane && !plane->done()) {
+            auto& tanks=plane->tanks;
+            if (plane->phase==solar::PlaneFlight::Phase::ready && fuelTank<int(tanks.size()) &&
+                (action==Action::tankLess || action==Action::tankMore)) {
+                const auto& t=tanks[fuelTank];
+                plane->setTank(fuelTank,t.kg+(action==Action::tankMore?.1:-.1)*t.capacity);
+                return;
+            }
+            if (tanks.size()>=2 && (action==Action::transferLeft || action==Action::transferRight)) {
+                // Instant transfer between the two built-in wing tanks.
+                // The first tank is on the right wing (+Z).
+                const int from=action==Action::transferLeft?0:1, to=1-from;
+                const double amount=std::min({tanks[from].kg,tanks[to].capacity-tanks[to].kg,
+                                              .1*tanks[from].capacity});
+                plane->setTank(from,tanks[from].kg-amount);
+                plane->setTank(to,tanks[to].kg+amount);
+                return;
+            }
+        }
+        if (action==Action::cycleSas && orbitalPilot()) {
+            orbital->pilot.sas=!orbital->pilot.sas;
+            return;
+        }
+        if (action==Action::toggleWheels) {
+            if (orbitalPilot()) orbital->pilot.jets.wheels=!orbital->pilot.jets.wheels;
+            if (plane && !plane->done()) plane->setWheels(!plane->jets.wheels);
+            if (ascent && !ascent->done()) ascent->jets.wheels=!ascent->jets.wheels;
+            return;
+        }
+        if (action==Action::toggleRcs && (orbitalPilot() || (ascent && !ascent->done()))) {
+            auto& jets=orbitalPilot()?orbital->pilot.jets:ascent->jets;
+            jets.rcs=!jets.rcs;
+            if (!jets.rcs) jets.translation={};
+            return;
+        }
+        if (action==Action::groundCut || action==Action::fullThrottle) {
+            const double power=action==Action::groundCut?-1.:1.;
+            if (plane) plane->adjust(power,0);
+            if (ascent) ascent->adjust(power,0);
+            return;
+        }
+        if (action==Action::reset || action==Action::exitGround) resetInstruments();
+    }
     if (action==Action::groundLaunch && !assembling()) {
         if (ascent && ascent->phase==solar::Ascent::Phase::ready && !clearance::check(ascent->design).empty())
             return perform(Action::buildRocket);
@@ -448,6 +495,7 @@ void Atlas::perform(Action action) {
         if (action==Action::removeCraft) {
             time.removeFlight();
             mapVehicle.reset();
+            mapPilot.reset();
             mapStage=0;
             perform(Action::lunar);
             return;
@@ -525,6 +573,7 @@ void Atlas::perform(Action action) {
         case Action::reset:
             time.restart();
             mapVehicle.reset();
+            mapPilot.reset();
             mapStage=0;
             if (lunar) time.changeSpeed(-2); // 2 d/s on the local scale
             break;
@@ -628,7 +677,6 @@ void Atlas::draw(NSSize size, Action hovered) const {
         viewer::tracking::draw(*this,view,size);
     }
     const double w=size.width,h=size.height;
-    text(@"P E R I H E L I O N",31,h-52,11,cyan,0,false,.6,true);
     text(plan?@"Maneuver":local()?@"Earth orbit":@"Tracking station",29,h-82,25,white,0,false,0,true);
     NSString* status=plan?@"BURN PREVIEW":draft?@"ORBIT PREVIEW":time.finished()?@"LIMIT · RETURN TO RESTART":time.paused()?@"PAUSED":
                      time.reversing()?@"REWINDING":@"RUNNING";
@@ -636,7 +684,7 @@ void Atlas::draw(NSSize size, Action hovered) const {
     const double seconds=craftView && !editing() ? time.flightSeconds() : time.run().state().time_seconds();
     const auto days=seconds/solar::day;
     text(calendar(seconds),w-30,h-62,w<850?13:16,white,1,true,0,true);
-    text([NSString stringWithFormat:@"JD %.5f   ·   +%.2f d",solar::jdTDB+days,days],
+    if (details) text([NSString stringWithFormat:@"JD %.5f   ·   +%.2f d",solar::jdTDB+days,days],
          w-30,h-84,10,dim,1,true);
     if (!local()) {
         const auto bottom=details?std::max(145.,h-427.):NSMinY(rowRect(9,size))-7;
@@ -671,12 +719,6 @@ void Atlas::draw(NSSize size, Action hovered) const {
         for (auto x:{start,end}) line(x,h-117,x,h-109,dim,.95,1.25);
         text(range>=1e7?[NSString stringWithFormat:@"%.2g AU",range*1000/au]:
                         [NSString stringWithFormat:@"%.0f km",range],start-10,h-113,11,dim,1,true);
-        text(@"Double-click a body to follow",30,bottom-18,11,dim);
-        if (bottom>(h<705?182:204)) text(@"Drag to rotate  ·  Scroll to zoom",30,bottom-40,11,dim);
-        if (bottom>(h<705?208:228)) text(@"AU from Sun   ·   Moon km from Earth",30,bottom-60,11,dim);
-        if (bottom>(h<705?236:253)) text([NSString stringWithFormat:@"N-body  ·  ICRF  ·  Δt %g s",
-                              time.run().state().step_seconds()],30,bottom-83,11,cyan);
-        if (bottom>(h<705?258:277)) text(@"Body markers enlarged for visibility",30,bottom-104,11,dim);
     }
     if (!editing()) transport(time,size,hovered);
     for (auto b : buttons(*this,size)) {

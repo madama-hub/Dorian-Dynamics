@@ -1,6 +1,12 @@
-# Rewinding a simulation · Perihelion 0.3 through 0.31
+# Rewinding a simulation · Perihelion 0.3 through 0.32
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+## Piloted flight in 0.32
+
+Mission 13 stores all live joints, rocket wheel momentum, RCS fuel and the orbital pilot on both sides of the Keep orbit action. Aircraft record 5 stores current and target quaternions, wing and pod fuel masses and wheel state. Keyboard holds and camera smoothing are transient. Earlier missions 8–12 and aircraft records 1–4 remain readable. An old orbital assembly with no fuel or attitude record starts with full remaining tanks and a local prograde reference.
+
+Solar format 8 stores fractional impulse times whenever the flight includes a substep burn. The header includes the word solar to distinguish it from mission 8. The orbital timeline integrates gravity up to each impulse, applies the velocity increment and finishes the interval. Rewinding replays the trajectory. The mass, wheels and attitude resume from the last accepted pilot checkpoint. Use a named save to restore the complete hardware state at a particular instant. [Timing checks and controls](../experiments/01-solar-system/PILOT.md).
 
 ## Stability and fragments in 0.31
 

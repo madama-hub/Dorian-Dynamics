@@ -43,7 +43,8 @@ void same(const Atlas& a,const Atlas& b) {
                 x.waiting==y.waiting && x.mass()==y.mass() && x.stageFuel()==y.stageFuel() &&
                 x.lastSeparationTime==y.lastSeparationTime && x.planeDegrees==y.planeDegrees &&
                 x.autopilot==y.autopilot && x.throttle==y.throttle && x.heatLoad==y.heatLoad &&
-                x.joint==y.joint && x.sas==y.sas && x.stick==y.stick && x.pitchRate==y.pitchRate &&
+                x.joint==y.joint && x.joints==y.joints && x.jets.momentum==y.jets.momentum &&
+                x.jets.propellant==y.jets.propellant && x.sas==y.sas && x.stick==y.stick && x.pitchRate==y.pitchRate &&
                 x.yawRate==y.yawRate && x.rollRate==y.rollRate &&
                 a.debrisFocus==b.debrisFocus && a.flightData==b.flightData &&
                 x.localBasis()==y.localBasis() && x.attitude.omega==y.attitude.omega &&
@@ -58,6 +59,11 @@ void same(const Atlas& a,const Atlas& b) {
         require(x.vehicle==y.vehicle && x.active==y.active && x.provisional==y.provisional &&
                 x.startTime==y.startTime && x.rate()==y.rate() && x.fraction==y.fraction &&
                 x.time.currentTicks()==y.time.currentTicks() && x.time.latestTicks()==y.time.latestTicks() &&
+                x.pilot.attitude.orientation.w==y.pilot.attitude.orientation.w &&
+                x.pilot.attitude.orientation.v==y.pilot.attitude.orientation.v &&
+                x.pilot.attitude.omega==y.pilot.attitude.omega && x.pilot.fuel==y.pilot.fuel &&
+                x.pilot.remainder==y.pilot.remainder && x.pilot.jets.momentum==y.pilot.jets.momentum &&
+                x.pilot.jets.propellant==y.pilot.jets.propellant &&
                 x.time.displayCraft()==y.time.displayCraft(),"Orbital coast diverged");
     }
     if (a.entry) {
@@ -207,8 +213,11 @@ void recovery(const Fixtures& f) {
     d.perform(Action::buildLaunch);
     require(d.atlas->ascent && d.atlas->design==rocket && !activeFlight(d),"Rollout or pad recovery");
     d.perform(Action::groundLaunch);
-    require(d.atlas->pick({262,753},{1280,800})==Action::save &&
-            d.atlas->pick({353,753},{1280,800})==Action::open,"Missing flight file controls");
+    require(d.atlas->pick({1236,761},{1280,800})==Action::flightSettings &&
+            d.atlas->pick({1147,761},{1280,800})==Action::orbitalMap,"Compact flight controls");
+    d.perform(Action::flightSettings);
+    require(d.atlas->pick({1160,416},{1280,800})==Action::save,"Missing flight save");
+    d.perform(Action::flightSettings);
     missionView::advance(*d.atlas,3221ms);
     auto first=*d.atlas;
     if (f.writing) {

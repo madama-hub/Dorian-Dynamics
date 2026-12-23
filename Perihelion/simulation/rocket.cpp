@@ -142,25 +142,39 @@ double Rocket::height(int active) const {
     return meters;
 }
 
-RocketBody Rocket::body(int active,double activeFill) const {
+RocketBody Rocket::body(int active,double activeFill,double payloadUsed) const {
     RocketBody b;
-    if (!valid() || active<0 || active>=int(stages.size()) || !std::isfinite(activeFill)) return b;
+    if (!valid() || active<0 || active>=int(stages.size()) || !std::isfinite(activeFill) ||
+        !(payloadUsed>=0 && payloadUsed<payload)) return b;
     activeFill=std::clamp(activeFill,0.,1.);
     std::array<double,4> base{};
     double top=0;
-    // The core engine cluster, each tank and the payload are uniform solid
-    // cylinders. Fuel drains uniformly within each tank of the active stage.
+    // The feed manifold draws from core and radial banks in proportion to
+    // installed capacity. Within the core the forward tanks drain first.
+    // Each tank retains its shell. Liquid settles aft, including in coast
+    // (a baffled tank model without slosh). Its own length sets its inertia.
+    auto liquid=[&](int i,int j,int group,int copy,double capacity,double fill,
+                    Vec3 shell,double radius,double height) {
+        const auto center=shell-Vec3{.5*(1-fill)*height,0,0};
+        const double fuel=fill*capacity;
+        b.propellant.push_back({i,j,group,copy,fuel,capacity,center});
+        cylinder(b,fuel,center,radius,fill*height);
+        return center;
+    };
     for (int i=active;i<int(stages.size());++i) {
         base[i]=top;
         const auto& s=stages[i];
         const auto& tank=tanks[s.tank];
-        const double kg=tank.dryMass+(i==active?activeFill:1.)*tank.capacity;
         cylinder(b,s.engines*engines[s.engine].mass,{top+1.5,0,0},2.2,3);
-        for (int j=0;j<s.tanks;++j)
-            cylinder(b,kg,{top+3+(j+.5)*tank.height,0,0},2.2,tank.height);
+        for (int j=0;j<s.tanks;++j) {
+            const Vec3 shell{top+3+(j+.5)*tank.height,0,0};
+            const double fill=i==active?std::clamp(s.tanks*activeFill-j,0.,1.):1.;
+            cylinder(b,tank.dryMass,shell,2.2,tank.height);
+            liquid(i,j,-1,0,tank.capacity,fill,shell,2.2,tank.height);
+        }
         top+=s.height();
     }
-    cylinder(b,payload+modules[module].addedMass,{top+.5*modules[module].height,0,0},
+    cylinder(b,payload+modules[module].addedMass-payloadUsed,{top+.5*modules[module].height,0,0},
              2.2,modules[module].height);
     b.surfaces.push_back({(1/b.mass)*b.center,9.});
     // The symmetric engine cluster acts through the origin at the base.
@@ -192,8 +206,12 @@ RocketBody Rocket::body(int active,double activeFill) const {
                 b.finArea+=panelArea;
             } else {
                 const Vec3 point=root+1.17*out;
-                cylinder(b,massPerCopy,point,booster?.98:1.,length);
-                b.surfaces.push_back({point,profileArea(a.kind),{},{},point});
+                const double capacity=partFuel(a.kind),radius=booster?.98:1.;
+                const double fill=a.stage==active?activeFill:1.;
+                const auto fluid=liquid(a.stage,-1,group,j,capacity,fill,point,radius,length);
+                cylinder(b,partMass(a.kind)-capacity,point,radius,length);
+                const auto centroid=point+(fill*capacity/massPerCopy)*(fluid-point);
+                b.surfaces.push_back({point,profileArea(a.kind),{},{},centroid});
                 if (booster && a.stage==active) {
                     const double force=partThrust(a.kind);
                     b.surfaces.back().rated=force;

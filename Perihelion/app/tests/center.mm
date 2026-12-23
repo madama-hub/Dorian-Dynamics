@@ -167,6 +167,9 @@ void layouts() {
     d.perform(Action::buildRocket);
     check(d.pick({640,100},size)==Action::placeParts,"Rocket placement button");
     d.perform(Action::placeParts);
+    check(!a.showCenters,"Clean hangar default");
+    d.perform(Action::partBalance);
+    check(a.showCenters,"Show centers");
     auto& r=*a.blueprint;
     const double baseline=r.mass();
     d.perform(Action::partSnap);

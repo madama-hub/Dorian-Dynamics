@@ -21,6 +21,46 @@ constexpr int width=1280,height=800,fps=24,frames=29*fps;
 constexpr double ignition=2.5;
 constexpr int dynamicsFrames=15*fps;
 
+// Two live flights at 2x. The loop is flown by holding the same pitch
+// command as the arrow key. The orbital shot starts after a guided launch.
+void pilotFrame(Display& d,int frame) {
+    auto& a=*d.atlas;
+    const int cut=10*fps;
+    const auto clock=[](int i) { return nanoseconds(std::llround(i*1.e9/fps)); };
+    if (!frame) {
+        d.perform(Action::spaceCenter);
+        d.perform(Action::buildPlane);
+        d.perform(Action::buildLaunch);
+        d.perform(Action::groundLaunch);
+        a.plane->advance(60s);
+        d.perform(Action::fullThrottle);
+        d.perform(Action::faster);
+        a.chase={-.61,.16,.92,0};
+    }
+    if (frame<cut) {
+        auto& f=*a.plane;
+        if (frame) f.advance(clock(frame)-clock(frame-1));
+        if (frame==5) f.setStick(1,0,0);
+        if (frame==229) f.setStick(0,0,0);
+        if (f.done()) throw std::runtime_error("Aircraft loop interrupted");
+        return;
+    }
+    const int i=frame-cut;
+    if (!i) {
+        d.perform(Action::exitGround);
+        d.perform(Action::orbitMission);
+        d.perform(Action::groundLaunch);
+        missionView::advance(a,825s);
+        if (!a.orbitalPilot()) throw std::runtime_error("Orbital controls unavailable");
+        a.orbital->rateIndex=1;
+        d.perform(Action::toggleRcs);
+        a.chase={.41,.16,.93,0};
+    } else missionView::advance(a,clock(i)-clock(i-1));
+    auto& p=a.orbital->pilot;
+    p.jets.translation=i<72?perihelion::Vec3{0,0,1}:perihelion::Vec3{};
+    p.setStick(i<48?.5:0,i<72?.8:0,0);
+}
+
 // Two seconds of the pitch experiment per screen second, followed by
 // one complete 1/8 s launch step per frame. Never interpolate a fracture.
 void dynamicsFrame(Display& d,int frame) {
@@ -52,7 +92,7 @@ void dynamicsFrame(Display& d,int frame) {
         if (!flex) missionView::advance(a,milliseconds(139500));
     } else missionView::advance(a,milliseconds(125));
     if (flex && local==5*solar::Ascent::hz) a.ascent->adjust(0,45);
-    if ((flex && local>=12*solar::Ascent::hz && !a.ascent->debris.broken()) ||
+    if ((flex && local>=13*solar::Ascent::hz && !a.ascent->debris.broken()) ||
         (!flex && local>=84 && a.ascent->stage()!=2))
         throw std::runtime_error("Separation event was missed");
     const double t=double(local)/(fps*(flex?6:5));
@@ -68,7 +108,7 @@ void instruments(const solar::Ascent& a) {
     const double t=a.seconds()+a.debris.elapsed;
     const auto color=a.joint.failed()?coral:mint;
     box(NSMakeRect(32,678,350,90),13,base,.94,.18);
-    text(@"P E R I H E L I O N     /     0.31",53,745,11,cyan,0,true,.8,true);
+    text(@"P E R I H E L I O N     /     0.32",53,745,11,cyan,0,true,.8,true);
     text(test?@"Interstage bending":@"Stage separation",52,709,23,white,0,false,0,true);
     box(NSMakeRect(958,704,290,64),12,base,.94,.18);
     text([NSString stringWithFormat:@"T+ %07.3f s     ·     3×",t],1103,736,16,white,.5,true,0,true);
@@ -151,8 +191,8 @@ void draw(const Display& display,CVPixelBufferRef buffer,bool dynamics) {
     CVPixelBufferUnlockBaseAddress(buffer,0);
 }
 
-void record(NSURL* output,bool dynamics) {
-    const int frameCount=dynamics?dynamicsFrames:frames;
+void record(NSURL* output,bool dynamics,bool pilot) {
+    const int frameCount=(dynamics || pilot)?dynamicsFrames:frames;
     if ([NSFileManager.defaultManager fileExistsAtPath:output.path])
         throw std::runtime_error("Refusing to overwrite an existing movie");
     NSError* error=nil;
@@ -181,17 +221,18 @@ void record(NSURL* output,bool dynamics) {
     [writer startSessionAtSourceTime:kCMTimeZero];
     Display display;
     display.perform(Action::atlas);
-    if (!dynamics) {
+    if (!dynamics && !pilot) {
         display.perform(Action::orbitMission);
         display.perform(Action::hide);
     }
     auto& a=*display.atlas;
-    const int speed=dynamics?1:a.ascent->rates[a.ascent->rate]; // inherited by the orbital timeline
+    const int speed=(dynamics || pilot)?1:a.ascent->rates[a.ascent->rate];
     nanoseconds previous{};
     try {
         for (int i=0;i<frameCount;++i) @autoreleasepool {
             const double screen=double(i)/fps;
-            if (dynamics) dynamicsFrame(display,i);
+            if (pilot) pilotFrame(display,i);
+            else if (dynamics) dynamicsFrame(display,i);
             else {
                 if (i==int(ignition*fps)) display.perform(Action::groundLaunch);
                 if (!a.cinematic) display.perform(Action::hide);
@@ -234,16 +275,17 @@ void record(NSURL* output,bool dynamics) {
 int main(int argc,char** argv) {
     @autoreleasepool {
         const bool dynamics=argc==3 && std::string_view(argv[2])=="--dynamics";
-        if (argc!=2 && !dynamics) {
-            std::cerr << "Usage: flight_film destination.mp4 [--dynamics]\n";
+        const bool pilot=argc==3 && std::string_view(argv[2])=="--pilot";
+        if (argc!=2 && !dynamics && !pilot) {
+            std::cerr << "Usage: flight_film destination.mp4 [--dynamics|--pilot]\n";
             return 2;
         }
         auto url=[NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]]];
         try {
             if (![url.pathExtension.lowercaseString isEqualToString:@"mp4"])
                 throw std::runtime_error("Please specify an .mp4 destination");
-            record(url,dynamics);
-            std::cout << "Saved " << url.path.UTF8String << " (" << (dynamics?dynamicsFrames:frames) << " frames at " << fps << " fps)\n";
+            record(url,dynamics,pilot);
+            std::cout << "Saved " << url.path.UTF8String << " (" << ((dynamics || pilot)?dynamicsFrames:frames) << " frames at " << fps << " fps)\n";
         } catch (const std::exception& e) {
             std::cerr << e.what() << '\n';
             return 1;

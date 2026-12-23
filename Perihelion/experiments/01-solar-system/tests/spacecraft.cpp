@@ -71,12 +71,15 @@ static void launchAndHop() {
           "Control should change thrust without teleporting attitude");
     steer.advance(3s);
     const auto axes=steer.localBasis();
-    check(steer.state.position.z>2 && steer.tilt>3 && steer.yaw>4 && steer.roll>9 &&
+    // At launch Ixx is about 10^6 kg m². Even full 15 kN m wheel
+    // torque cannot turn this stack through 10 degrees in three seconds.
+    check(steer.state.position.z>2 && steer.tilt>3 && steer.yaw>4 &&
+          steer.roll>3 && steer.roll<4 && steer.jets.saturation()>.99 &&
           axes[1].z<0 && norm(rotation::cross(axes[0],axes[1])-axes[2])<1e-12,
           "Manual attitude and lateral acceleration");
     steer.setAutopilot(true);
-    steer.advance(8s);
-    check(steer.throttle==1 && std::abs(steer.yaw)+std::abs(steer.roll)<1e-4,
+    steer.advance(12s);
+    check(steer.throttle==1 && std::abs(steer.yaw)+std::abs(steer.roll)<1e-3,
           "Return to guided flight");
     steer.abort();
     check(steer.done() && !steer.success() && steer.thrust==0,"Ascent abort");
@@ -92,7 +95,7 @@ static void launchAndHop() {
     guided.advance(1050s);
     manual.advance(1050s);
     check(guided.success() && manual.success() && manual.state==guided.state &&
-          guided.seconds()==1068.75 && std::abs(guided.altitude()-327498)<2,
+          guided.seconds()==1068.75 && std::abs(guided.altitude()-327496)<2,
           "Pressure-dependent reference ascent changed");
     check(guided.heatLoad>0 && guided.peakHeatRate>guided.heatRate,"Ascent heating");
 
