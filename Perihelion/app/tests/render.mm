@@ -1,5 +1,8 @@
 #include "display.hpp"
 #include "lunar.hpp"
+#include "landscape.hpp"
+#include "mission.hpp"
+#include "world.hpp"
 #include "catalogue.hpp"
 #include "snapshot_file.hpp"
 
@@ -599,12 +602,103 @@ static void spacecraftMap() {
 }
 
 // One connected flight. Keep disk snapshot verification separate.
+// One uninterrupted default flight, including an insertion that falls
+// inside a display frame. The sampler measures offscreen frames, not FPS.
+static void continuousFlight() {
+    using namespace std::chrono;
+    Display d;
+    d.perform(Action::orbitMission);
+    auto& a=*d.atlas;
+    if (!a.ascent) throw std::runtime_error("No pad");
+    d.perform(Action::groundLaunch);
+    auto bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:1280
+        pixelsHigh:800 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+        colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+    std::vector<double> cost;
+    for (int i=0;i<34;++i) {
+        @autoreleasepool {
+            const auto start=steady_clock::now();
+            missionView::advance(a,milliseconds(250));
+            d.draw({1280,800});
+            if (i>=2) cost.push_back(duration<double,std::milli>(steady_clock::now()-start).count());
+        }
+    }
+    [NSGraphicsContext restoreGraphicsState];
+    std::sort(cost.begin(),cost.end());
+    std::cout << (landscape::accelerated()?"Metal":"CPU") << " 1280x800, 32 moving ascent frames, median "
+              << (cost[15]+cost[16])*.5 << " ms, p95 " << cost[30] << " ms\n";
+    d.perform(Action::hide);
+    missionView::advance(a,seconds(15));
+    capture(d,@"flight-clean.png",1280,800);
+    d.perform(Action::hide);
+    missionView::advance(a,seconds(216)); // 34 + 60 + 864 = 958 s
+    if (!a.orbital || a.ascent || std::abs(a.orbital->seconds()-958)>1e-6)
+        throw std::runtime_error("Lost time at the coast boundary");
+    const auto inserted=a.orbital->time.displayCraft();
+    std::cout << "T+" << a.orbital->seconds() << " s, " << (norm(inserted.position)-solar::earthRadius)/1000 << " km\n";
+    d.perform(Action::faster);
+    missionView::advance(a,seconds(350));
+    capture(d,@"coast.png",1280,800);
+    d.perform(Action::returnMission);
+    if (!a.entry || !a.entry->valid) throw std::runtime_error("Default return unavailable");
+    d.perform(Action::groundLaunch);
+    bool opening=false,hot=false;
+    for (int i=0;i<400 && !a.entry->done();++i) {
+        missionView::advance(a,seconds(1));
+        if (a.entry->heatRate>350000 && !hot) {
+            hot=true;
+            capture(d,@"heating.png",1280,800);
+        }
+        if (a.entry->canopyFraction()>.96) opening=true;
+    }
+    const auto& e=*a.entry;
+    const auto normal=(1/norm(e.state.position))*e.state.position;
+    const double surface=world::height(3,normal);
+    if (!hot || !opening || !e.success() || std::abs(e.altitude()-surface)>.01)
+        throw std::runtime_error("Heat / canopy / terrain contact");
+    std::cout << "No map switch, touchdown terrain " << surface << " m, speed "
+              << e.speed() << " m/s, peak flux " << e.peakHeatRate*.001 << " kW/m^2\n";
+    d.perform(Action::groundLaunch);
+    if (a.mission() || a.time.run().flight()) throw std::runtime_error("Live flight cleanup");
+}
+
 static void flightControls() {
     using namespace std::chrono;
     Display d;
     d.perform(Action::atlas);
     auto& a=*d.atlas;
     auto click=[&](double x,double y) { d.perform(d.pick({x,y},{1280,800})); };
+    click(331,165);
+    if (!a.blueprint) throw std::runtime_error("Missing builder");
+    capture(d,@"builder.png",1280,800);
+    std::cout << "Renderer " << (landscape::accelerated()?"Metal":"CPU") << '\n';
+    d.perform(Action::autoStage);
+    d.perform(Action::addStage);
+    d.perform(Action::engine3);
+    d.perform(Action::tank3);
+    d.perform(Action::moveStageUp);
+    a.chase.rotate(-151,36);
+    capture(d,@"builder-compact.png",800,520);
+    click(1170,45);
+    if (!a.ascent || a.ascent->design.stages.size()!=3 || a.ascent->design.automatic ||
+        a.ascent->design.stages.back()!=solar::Stage{2,1,2,1})
+        throw std::runtime_error("Editor to pad");
+    d.perform(Action::groundLaunch);
+    a.ascent->advance(milliseconds(1050));
+    capture(d,@"liftoff.png",1280,800);
+    d.perform(Action::separate);
+    if (a.ascent->stage()!=2) throw std::runtime_error("Manual separation");
+    d.perform(Action::reset);
+    d.perform(Action::buildRocket);
+    d.perform(Action::defaultRocket);
+    d.perform(Action::buildLaunch);
+    d.perform(Action::exitGround);
+    d.perform(Action::surfaceView);
+    if (!a.exploring) throw std::runtime_error("Missing surface");
+    capture(d,@"solid.png",1000,660);
+    d.perform(Action::exitGround);
     click(198,45);
     if (!a.ground) throw std::runtime_error("Missing launch site");
     capture(d,@"range.png",1280,800);
@@ -616,14 +710,45 @@ static void flightControls() {
     click(1020,753);
     if (!a.ascent) throw std::runtime_error("Missing orbit option");
     capture(d,@"ascent.png",1280,800);
+    for (int i=0;i<18;++i) d.perform(Action::bankRight);
     d.perform(Action::groundLaunch);
-    a.ascent->advance(seconds(300));
-    if (!a.ascent->success()) throw std::runtime_error("Orbital ascent");
-    const auto handoff=a.ascent->state;
-    std::cout << "Insertion " << a.ascent->altitude()/1000 << " km, " << a.ascent->speed()
-              << " m/s after " << a.ascent->seconds() << " s\n";
+    // Reach orbit through the same automatic transition that the native
+    // display clock uses. Inspect both sides of the launch-plane rotation.
+    auto reference=*a.ascent;
+    reference.advance(seconds(300));
+    missionView::advance(a,seconds(15));
+    capture(d,@"climb.png",1280,800);
+    missionView::advance(a,seconds(23));
+    capture(d,@"separation.png",1280,800);
+    missionView::advance(a,microseconds(201062500)); // T+956.25 s at 4x
+    if (!reference.success() || !a.orbital || a.ascent || a.time.run().flight())
+        throw std::runtime_error("Automatic insertion or parked timeline");
+    const auto handoff=a.orbital->time.displayCraft();
+    if (a.orbital->time.run().flight()->orbit.inclinationTenths!=900 ||
+        norm(handoff.position-Vec3{reference.state.position.x,-reference.state.position.z,reference.state.position.y})>1e-6 ||
+        norm(handoff.velocity-Vec3{reference.state.velocity.x,-reference.state.velocity.z,reference.state.velocity.y})>1e-9)
+        throw std::runtime_error("Polar launch handoff");
+    std::cout << "Insertion " << reference.altitude()/1000 << " km, " << reference.speed()
+              << " m/s after " << reference.seconds() << " s\n";
+    capture(d,@"insertion.png",1280,800);
+    const auto t=a.orbital->time.flightSeconds();
+    missionView::advance(a,milliseconds(550));
+    auto moving=a.orbital->time.displayCraft();
+    if (std::abs(a.orbital->time.flightSeconds()-t-2.2)>1e-7 || norm(moving.position-handoff.position)<16000)
+        throw std::runtime_error("Continuous fractional coast");
+    d.perform(Action::returnMission);
+    if (!a.entry || a.entry->state!=moving) throw std::runtime_error("Deorbit jumped to another sample");
     d.perform(Action::groundLaunch);
-    if (!a.craftView || a.time.displayCraft()!=handoff) throw std::runtime_error("Launch handoff");
+    if (a.entry->phase!=solar::EntryFlight::Phase::coast || a.entry->state.position!=moving.position)
+        throw std::runtime_error("Instantaneous entry burn at the current position");
+    d.perform(Action::exitGround);
+    if (!a.orbital || a.orbital->time.displayCraft()!=moving) throw std::runtime_error("Cancel descent");
+    d.perform(Action::insertionTime);
+    d.perform(Action::orbitalMap);
+    if (!a.craftView || a.orbital || a.time.displayCraft()!=handoff) throw std::runtime_error("Map handoff");
+    d.perform(Action::followFlight);
+    if (!a.orbital || !a.orbital->vehicle) throw std::runtime_error("Return to 3D flight");
+    d.perform(Action::exitGround);
     click(198,90);
     if (!a.plan) throw std::runtime_error("Missing planner");
     d.perform(Action::burnLater);
@@ -648,7 +773,14 @@ static void flightControls() {
     d.perform(Action::returnMission);
     if (!a.entry || !a.entry->valid) throw std::runtime_error("Return unavailable");
     d.perform(Action::groundLaunch);
-    a.entry->advance(seconds(600));
+    for (int i=0;i<420 && !a.entry->done();++i) {
+        const auto phase=a.entry->phase;
+        a.entry->advance(seconds(1));
+        if (phase==solar::EntryFlight::Phase::entry && a.entry->phase==solar::EntryFlight::Phase::chute)
+            capture(d,@"descent.png",1280,800);
+    }
+    if (std::abs(a.entry->height())>.01) throw std::runtime_error("Contact above terrain");
+    capture(d,@"touchdown.png",1280,800);
     if (!a.entry->success()) throw std::runtime_error("Recovery");
     std::cout << "Recovery " << a.entry->speed() << " m/s after " << a.entry->seconds()
               << " s, peak load " << a.entry->peakLoad << " g\n";
@@ -669,6 +801,7 @@ int main(int argc, char** argv) {
             else if (std::string_view(argv[1])=="solar-files") solarFiles();
             else if (std::string_view(argv[1])=="craft") spacecraftMap();
             else if (std::string_view(argv[1])=="flight") flightControls();
+            else if (std::string_view(argv[1])=="continuous") continuousFlight();
             else fileTest();
             return 0;
         }

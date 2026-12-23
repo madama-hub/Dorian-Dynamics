@@ -1,4 +1,6 @@
 #include "spheres.hpp"
+#include "world.hpp"
+#include <numbers>
 
 #include <cmath>
 
@@ -23,22 +25,33 @@ double noise(Vec3 p) {
     return mix(slice(z),slice(z+1),w);
 }
 
-// Procedural colors for orientation only. No map, spin or terrain data.
+// Cache the same body-fixed colors used by the near-field terrain. A
+// latitude/longitude lookup here avoids evaluating noise per display pixel.
 Vec3 planetary(Vec3 n, Surface surface, double facing, Vec3 sun) {
-    const double light = std::sqrt(std::max(0.,dot(n,sun)));
-    const double edge = (1-facing)*(1-facing);
-    const double relief = .55*noise(4*n)+.30*noise(9*n)+.15*noise(23*n);
-    if (surface==Surface::moon) {
-        const double rock = 106+124*relief+36*noise(56*n);
-        return (rock*(.38+.88*light)+21*edge)*Vec3{1.,.98,.93};
+    constexpr int width=768,height=384;
+    constexpr double pi=std::numbers::pi;
+    const bool moon=surface==Surface::moon;
+    static thread_local std::array<std::vector<unsigned>,2> maps;
+    auto& image=maps[moon];
+    if (image.empty()) {
+        image.reserve(width*height);
+        for (int j=0;j<height;++j) {
+            const double lat=pi*((j+.5)/height-.5);
+            for (int i=0;i<width;++i) {
+                const double lon=pi*(2*(i+.5)/width-1);
+                image.push_back(world::mapColor(moon?9:3,
+                    {std::cos(lat)*std::cos(lon),std::cos(lat)*std::sin(lon),std::sin(lat)}));
+            }
+        }
     }
-    const double land = smooth(std::clamp((relief-.48)*24.,0.,1.));
-    const Vec3 ocean = {10,72,162}, coast = {68,145,120};
-    const double cloud = .66*noise({6*n.x,6*n.y,12*n.z+3*relief})+.34*noise(25*n);
-    const double cover = smooth(std::clamp(4.5*(cloud-.48),0.,1.));
-    const Vec3 base = ocean+land*(coast-ocean);
-    return (.26+.95*light)*(base+cover*(Vec3{246,251,255}-base))
-           + edge*(.55+.58*light)*Vec3{60,161,242};
+    const int x=std::clamp(int(width*(.5+std::atan2(n.y,n.x)/(2*pi))),0,width-1);
+    const int y=std::clamp(int(height*(.5+std::asin(std::clamp(n.z,-1.,1.))/pi)),0,height-1);
+    const auto c=image[y*width+x];
+    const Vec3 base{double(c>>16),double((c>>8)&255),double(c&255)};
+    const double light=std::sqrt(std::max(0.,dot(n,sun)));
+    const double edge=(1-facing)*(1-facing);
+    if (moon) return (.32+.85*light)*base;
+    return (.21+.92*light)*base+edge*(.4+.68*light)*Vec3{60,161,242};
 }
 
 Vec3 material(Vec3 n, int index, double facing, Vec3 sun) {

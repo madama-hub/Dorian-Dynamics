@@ -55,6 +55,17 @@ void Timeline::advance(std::chrono::nanoseconds elapsed) {
     moveTo(reverse_ ? now_-amount : now_+amount);
 }
 
+void Timeline::advanceFlight(std::chrono::nanoseconds time, Ticks& remainder) {
+    if (!run_.inFlight() || time.count()<=0 || finished()) return;
+    // 28.125 s per step, 10^9 ticks per step. Carry the fractional ticks
+    // between display frames, even at 1x. The map stays paused on return.
+    static_assert(day*8==225*perDay);
+    const Ticks nanos=std::min(Ticks(time.count()),day*ticksPerStep);
+    const Ticks units=8*nanos+remainder;
+    moveTo(now_+std::min(units/225,limit-now_));
+    remainder=units%225;
+}
+
 void Timeline::changeSpeed(int direction) {
     speed_ = std::clamp(speed_+direction, run_.flight_ ? 0 : solarMinimum, int(rates.size())-1);
 }
@@ -102,14 +113,16 @@ void Timeline::removeFlight() {
     speed_=std::max(speed_,solarMinimum);
 }
 
-bool Timeline::insertLaunch(perihelion::Tracer state, Ticks steps) {
+bool Timeline::insertLaunch(perihelion::Tracer state, Ticks steps, int inclination) {
     const auto at=run_.current_.steps();
     const auto altitude=(norm(state.position)-earthRadius)/1000;
     if (!(altitude>=100 && altitude<=36000 && norm(state.velocity)<12000) ||
         steps>limit/ticksPerStep-at) return false;
-    // The local launch uses a fixed equatorial pad. Preserve its actual
-    // Cartesian state. The rounded altitude only seeds the next orbit editor.
-    const Orbit settings{std::max(200,int(std::lround(altitude))),0};
+    // Central gravity and still-air drag are rotation invariant. Rotate both
+    // vectors of the planar ascent about the pad radius into the chosen plane.
+    if (inclination<0 || inclination>180) return false;
+    state={launchFrame(state.position,inclination),launchFrame(state.velocity,inclination)};
+    const Orbit settings{std::max(200,int(std::lround(altitude))),inclination*10};
     run_.flight_.reset();
     run_.daily_.resize(1+at/perDay);
     run_.advanceTo(at+steps);
@@ -124,7 +137,7 @@ bool Timeline::insertLaunch(perihelion::Tracer state, Ticks steps) {
 bool Timeline::finishReturn(double elapsedSeconds) {
     if (!run_.inFlight() || !(elapsedSeconds>0 && elapsedSeconds<=day)) return false;
     const auto at=run_.current_.steps();
-    const auto duration=Ticks(std::ceil(elapsedSeconds/run_.current_.step_seconds()));
+    const auto duration=Ticks(std::ceil(elapsedSeconds/run_.current_.step_seconds()+double(now_%ticksPerStep)/ticksPerStep));
     if (at+duration>limit/ticksPerStep) return false;
     removeFlight();
     run_.daily_.resize(1+at/perDay);

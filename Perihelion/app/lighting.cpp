@@ -1,0 +1,47 @@
+#include "lighting.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace viewer::three {
+namespace {
+struct Air { Color sky,horizon; double opacity; };
+constexpr Air presets[]{
+    {0,0,0},{0x030615,0x101324,0},{0xab5930,0xffd692,1.},
+    {0x1053a2,0xc0e4fc,1.},{0x915043,0xf5b382,.68},
+    {0x8c5344,0xfbd3ae,1},{0x977154,0xf4dfb8,1},
+    {0x397d91,0xaddeea,1},{0x1d437f,0x6ab4e4,1},{0x030615,0x101324,0}
+};
+
+double smooth(double t) { t=std::clamp(t,0.,1.); return t*t*(3-2*t); }
+
+// Small vertical optical-depth table for the artistic sky. A second,
+// shallower extinction falloff keeps haze visible along the limb.
+double transmission(double h) {
+    static const auto table=[] {
+        std::array<double,129> t{};
+        for (int i=0;i<int(t.size());++i)
+            t[i]=std::exp(-.65*std::exp(-i/16.)-.35*std::exp(-i/8.));
+        return t;
+    }();
+    const double k=std::clamp(h/1000.,0.,127.);
+    return std::lerp(table[int(k)],table[int(k)+1],k-int(k));
+}
+}
+
+Sky atmosphere(const world::Location& loc,V sun) {
+    const auto& p=presets[loc.body];
+    const double h=std::max(0.,loc.altitude),r=world::radius(loc.body);
+    const double horizon=std::sqrt(1-std::pow(r/(r+h),2));
+    const auto solar=sun.y+horizon;
+    const auto daylight=smooth((solar+.14)/.28);
+    const auto dusk=smooth(1-std::abs(solar)/.24);
+    const auto vacuum=1-p.opacity*(1-smooth((transmission(h)-.37)/.625));
+    const auto twilight=fade(0x14182f,p.sky,daylight);
+    const auto rim=fade(fade(0x101832,p.horizon,daylight),0xff9766,.83*dusk);
+    return {fade(twilight,0x020616,vacuum),fade(rim,0x030717,vacuum),
+            fade(rim,0x759cce,vacuum),std::max(vacuum,1-daylight),
+            3100+std::max(0.,h)*3.,sun,h,r,p.opacity,daylight};
+}
+} // namespace viewer::three

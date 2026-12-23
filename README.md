@@ -2,7 +2,7 @@
 
 Perihelion is growing into a [scientific spaceflight game](Perihelion/DESIGN.md#how-missions-should-play) set in our Solar System. The goal is to design spacecraft, plan and fly missions, then replay a flight to understand how each decision changed the outcome.
 
-[Perihelion 0.15](Perihelion/README.md) lets you [fly from a launchpad to orbit, plan burns and return a capsule](Perihelion/experiments/01-solar-system/FLIGHT.md). You can also explore the ten mutually gravitating bodies with no spacecraft present. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/LUNAR.md).
+[Perihelion 0.25](Perihelion/README.md) lets you [assemble a rocket and fly from the ground to orbit and back in 3D](Perihelion/experiments/01-solar-system/CONTINUOUS-FLIGHT.md). You can also explore the ten mutually gravitating bodies with no spacecraft present. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/LUNAR.md).
 
 ## Getting started on your Mac
 
@@ -14,7 +14,7 @@ The repository contains source code. On a fresh checkout, follow the [environmen
 | [Vector](Vector/README.md) | Booster flight and tower catches |
 | [Aether](Aether/README.md) | Computational fluid dynamics and wind tunnel experiments |
 
-### Open Perihelion 0.15
+### Open Perihelion 0.25
 
 After building, open **Perihelion** and double-click **Perihelion.app**. You can also launch it from this folder in Terminal.
 
@@ -24,7 +24,7 @@ open Perihelion/Perihelion.app
 
 The Solar System starts on 1 January 2000 at 12:00 TDB. Press `M` for the Earth–Moon view, `0` for the full system, `I` for the inner planets and `1`–`9` to select. Use `F` and `S` for speed, `J` to rewind, Space to pause or resume and `G` for position and velocity. Drag to rotate and scroll to zoom.
 
-Press **V** for the Sage Flats landing range. **O** opens the staged launch. Press **Return** to fly and again at orbit insertion to accept the result. In flight, **B** opens the maneuver planner. Preview the amber path, execute with **Return**, then use **B** and **A** to prepare a second burn at apogee. **D** opens capsule return from a suitable low orbit.
+Press **W** to build a rocket or **O** to start with the reference vehicle. **Return** launches. The camera follows the rocket into orbit. **D**, then **Return** starts the capsule recovery. **M** in orbital flight commits the launch to the solar map. **V** opens the separate landing range. In flight, **B** opens the maneuver planner. Preview the amber path, execute with **Return**, then use **B** and **A** to prepare a second burn at apogee. **D** opens capsule return from a suitable low orbit.
 
 Press **C** to choose an Earth orbit. Adjust altitude and inclination or pick Low, Polar or High. Press **Return** to place a coasting spacecraft. Use **M** to zoom out to Earth and the Moon, **C** to go back to your spacecraft, and **N** to replace it. Save first to keep the previous flight.
 

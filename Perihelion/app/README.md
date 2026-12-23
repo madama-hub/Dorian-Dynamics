@@ -1,4 +1,4 @@
-# Perihelion 0.15 · From orbital mechanics to a Mac window
+# Perihelion 0.25 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
@@ -8,14 +8,19 @@ In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.ap
 
 | Where | Try this |
 | --- | --- |
-| Solar System | **V** opens Sage Flats, **O** opens orbital launch, **C** opens spacecraft placement or tracking. |
-| Sage Flats | **Return** launches. **A** toggles guidance. **↑ ↓** change throttle, **← →** tilt, **X** cuts power and **R** resets. |
-| Orbital launch | **Return** launches, **Space** pauses, **S / F** change speed. At orbit **Return** transfers the achieved state to the solar map and replaces any earlier flight. |
+| Solar System | **W** builds a rocket. **U** visits the selected planet or Moon. **V** opens the hop range, **O** opens orbital launch, **C** opens spacecraft placement or tracking. |
+| Assembly | **1–4** select the stage. Pick engines and tanks, adjust counts and payload, and move stages up or down. **A** switches staging mode. **Return** rolls out. |
+| 3D scenes | Drag to orbit. Scroll or pinch to zoom. Right-drag or Shift-drag to lift. **C** recenters. **H** toggles the flight instruments. |
+| Sage Flats | **Return** launches. **A** toggles guidance. **↑ ↓** change throttle, **← →** tilt, **Q/E** bank, **X** cuts power and **R** resets. |
+| Launch pad | **Q/E** change the plane by 5°. **W** returns to the editor. **Return** launches. |
+| Ascent | **Space** pauses. **S/F** change speed. **J** separates. **A** switches guidance. **↑/↓** throttle, **←/→** pitch, **Q/E** yaw, **Z/X** roll. **Delete** aborts. **R** resets the vehicle. |
+| 3D orbital coast | **D** previews deorbit. **M** or **Return** keeps the flight and opens the map. **B** keeps it and opens the planner. **Esc** discards the provisional launch. |
+| Orbital map | **Z** resumes external flight when the spacecraft is in orbit. **J** rewinds on the map. |
 | Spacecraft | **B** opens the maneuver planner. **D** opens return. **N** replaces the orbit. |
 | Planner | **1 / 2 / 3** raise, lower or tilt. **← →** move ignition. **↑ ↓** change transverse speed. **A / P** plan circularization at apogee or perigee. **Return** commits and pauses. |
 | Return | **Return** starts deorbit. At touchdown **Return** retires the spacecraft. **Esc** restores the pre-return orbit. |
 
-[The flight lesson](../experiments/01-solar-system/FLIGHT.md) explains the two burns and the simplified vehicle models. Save on the orbital map before a new mission or a change to earlier history. File controls are unavailable in the editors and local surface exercises.
+[Continuous flight](../experiments/01-solar-system/CONTINUOUS-FLIGHT.md) covers assembly, telemetry, controls and terrain. [The flight lesson](../experiments/01-solar-system/FLIGHT.md) explains the two burns and the simplified vehicle models. Save on the orbital map before a new mission or a change to earlier history. File controls are unavailable in the editors and local surface exercises.
 
 ## Fly the first spacecraft
 

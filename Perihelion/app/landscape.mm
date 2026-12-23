@@ -1,0 +1,333 @@
+#include "landscape.hpp"
+#include "models.hpp"
+#include "gpu.hpp"
+#include "effects.hpp"
+#include "lighting.hpp"
+#include "drawing.hpp"
+
+#include <cstdlib>
+#include <numbers>
+
+namespace viewer::landscape {
+using namespace three;
+namespace {
+constexpr double rad=std::numbers::pi/180.;
+thread_local bool usedGPU=false;
+
+struct Frame {
+    world::Location place;
+    Transform pose{};
+    double time=0,power=0,size=32,framing=32,heat=0;
+    const solar::Rocket* rocket=nullptr;
+    int active=0;
+    bool hopper=false;
+    double canopyOpen=0;
+
+    V local(V v) const { return {dot3(place.east,v),dot3(place.up,v),dot3(place.south,v)}; }
+    Transform site() const {
+        // Transform the launch site from the body frame into the same local
+        // frame as the rocket. Subtract the origin before any float conversion.
+        const V axis{1,0,0};
+        return {local(solar::earthRadius*(axis-place.up)),local({0,1,0}),local(axis),local({0,0,-1})};
+    }
+
+    void locate(perihelion::Tracer t) {
+        place.up=normalized(t.position);
+        place.altitude=norm(t.position)-solar::earthRadius;
+        place.south=normalized(cross3(t.velocity,place.up));
+        if (dot3(place.south,place.south)<.5) place.south={0,0,-1};
+        place.east=normalized(cross3(place.up,place.south));
+        pose.base={0,place.altitude,0};
+    }
+};
+
+Frame frame(const Atlas& a) {
+    Frame f;
+    if (a.blueprint) {
+        f.rocket=&*a.blueprint;
+    } else if (a.exploring) {
+        f.place.body=a.selected;
+        // The explorer looks down over a patch. Its zoom can carry the
+        // observer out past the limb without moving the simulation.
+        const double h=world::height(a.selected,f.place.up);
+        f.place.altitude=h+std::max(0.,a.chase.zoom-2.)*80.;
+        f.pose.base.y=f.place.altitude;
+        f.size=62;
+    } else if (a.ascent) {
+        const auto& s=*a.ascent;
+        f.time=s.seconds();
+        f.rocket=&s.design;
+        f.active=s.stage()-1;
+        f.power=s.thrust/s.design.stages[f.active].thrust();
+        auto rotate=[&](V v) { return solar::launchFrame(v,a.launchInclination); };
+        // Transport the local axes with the launch plane. A polar crossing
+        // then has no discontinuous east/west swap.
+        const V up=normalized(s.state.position);
+        const V east=normalized(cross3({0,0,1},up));
+        f.place.up=rotate(up);
+        f.place.east=rotate(east);
+        f.place.south=rotate(cross3(east,up));
+        f.place.altitude=s.altitude();
+        const auto axes=s.localBasis();
+        f.pose={{0,s.altitude(),0},axes[0],axes[1],axes[2]};
+    } else if (a.entry && !(a.orbital && a.entry->phase==solar::EntryFlight::Phase::ready)) {
+        const auto& e=*a.entry;
+        f.locate(e.state);
+        f.time=e.seconds();
+        f.canopyOpen=e.phase==solar::EntryFlight::Phase::chute?e.canopyFraction():0;
+        f.size=6+15*std::min(1.,f.canopyOpen*3.);
+        f.heat=e.heatRate;
+        // Heat shield faces the incoming stream. Near touchdown, transition
+        // to an upright capsule hanging beneath its parachute.
+        const double angle=std::atan2(-std::sqrt(std::max(0.,e.speed()*e.speed()-e.radialSpeed()*e.radialSpeed())),
+                                        -e.radialSpeed())*std::clamp(e.height()/6000.,0.,1.);
+        f.pose.x={std::cos(angle),-std::sin(angle),0};
+        f.pose.y={std::sin(angle), std::cos(angle),0};
+    } else if (a.orbital) {
+        const auto& o=*a.orbital;
+        f.locate(o.time.displayCraft());
+        f.time=o.seconds();
+        if (o.vehicle) {
+            f.rocket=&*o.vehicle;
+            f.active=o.active;
+        } else f.size=6;
+        // LVLH prograde attitude in coast. Orbital states have no torques.
+        f.pose.x={0,-1,0};
+        f.pose.y={1,0,0};
+    } else {
+        const auto& s=*a.ground;
+        f.hopper=true;
+        f.place.altitude=s.y;
+        f.time=s.seconds();
+        f.power=s.thrust()/s.maxThrust;
+        const double x=std::sin(s.tilt*rad), y=std::cos(s.tilt*rad);
+        const double u=std::sin(s.bank*rad), v=std::cos(s.bank*rad);
+        f.pose={{s.x,s.y,s.z},{y,-x*v,-x*u},{x,y*v,y*u},{0,-u,v}};
+    }
+    if (f.rocket) f.size=f.rocket->height(f.active);
+    f.framing=f.size;
+    if (a.ascent && !a.blueprint && f.active) {
+        const double dt=f.time-a.ascent->lastSeparationTime;
+        f.framing+=f.rocket->stages[f.active-1].height()*std::exp(-.65*dt);
+    }
+    return f;
+}
+
+Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
+    const auto& chase=a.chase;
+    const bool centered=a.blueprint || a.exploring || a.cinematic;
+    const double cx=width*.5+(centered?0:105*scale);
+    const double cy=height*.5+(centered?0:15*scale);
+    const double focus=height*1.11;
+    const V target=f.pose.base+(f.size-.51*f.framing)*f.pose.y+V{0,f.size*chase.lift,0};
+    const double span=std::max(80.,height-(centered?215:322)*scale);
+    const double zoom=a.exploring?std::min(2.,chase.zoom):chase.zoom;
+    const double distance=zoom*f.framing*focus/(span*(a.blueprint?.90:.85));
+    const double yaw=chase.yaw;
+    // Keep the horizon in the upper half of the frame as the limb drops.
+    const double pitch=std::clamp(chase.elevation+.26*std::clamp(f.place.altitude/250000.,0.,1.),-1.49,1.52);
+    const V back={std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch)};
+    V eye=target+distance*back;
+    if (f.place.altitude<8000) {
+        const auto& p=f.place;
+        const V foot=normalized(world::radius(p.body)*p.up+eye.x*p.east+eye.z*p.south);
+        eye.y=std::max(eye.y,1.4+world::height(p.body,foot));
+    }
+    const V right={std::cos(yaw),0,-std::sin(yaw)};
+    const V forward=normalized(target-eye);
+    return {eye,right,cross3(right,forward),forward,focus,cx,cy};
+}
+
+void canopy(Mesh& mesh) {
+    auto point=[](double i,double radius,double height) -> V {
+        return {radius*std::cos(i*15*rad),height,radius*std::sin(i*15*rad)};
+    };
+    for (int i=0;i<24;++i) {
+        const auto color=i%2?0xfaf5e9:0xff622b;
+        V a=point(i,7,16), b=point(i+1,7,16);
+        V c=point(i,4,19.5), d=point(i+1,4,19.5);
+        mesh.quad(a,b,d,c,color);
+        mesh.tri(c,d,{0,20.5,0},color);
+        if (i%2) mesh.beam(point(i,.4,4.7),a,.031,0xe9edf0);
+    }
+}
+
+struct Site {
+    Mesh launch,landing,buildings;
+    double height=-1;
+    bool simple=false;
+    void update(double h,bool low) {
+        if (height==h && simple==low) return;
+        height=h;
+        simple=low;
+        launch.faces.clear();
+        landing.faces.clear();
+        buildings.faces.clear();
+        pad(launch,h,false,low);
+        pad(landing,0,true,low);
+        port(buildings,low);
+    }
+};
+
+struct Stack {
+    Mesh mesh;
+    std::optional<solar::Rocket> design;
+    int index=-1,highlight=-1;
+    const Mesh& get(const solar::Rocket& r,int active,int selected) {
+        if (design!=r || index!=active || highlight!=selected) {
+            mesh.faces.clear();
+            rocket(mesh,r,active,selected);
+            design=r;
+            index=active;
+            highlight=selected;
+        }
+        return mesh;
+    }
+};
+
+template<class Renderer>
+void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
+    const auto& pose=f.pose;
+    const Mesh* ship;
+    Mesh exhaust,smoke;
+    if (f.rocket) {
+        static thread_local Stack cache;
+        ship=&cache.get(*f.rocket,f.active,a.blueprint?a.selectedStage:-1);
+        const auto& stage=f.rocket->stages[f.active];
+        for (int i=0;i<stage.engines;++i)
+            plume(exhaust,bell(stage,i),bellRadius(stage),f.time,f.power,f.place.altitude);
+        if (a.ascent && f.active && a.ascent->lastSeparationTime>=0) {
+            // The spent stage is a visual cue. Its future orbit is not propagated.
+            const double dt=f.time-a.ascent->lastSeparationTime;
+            if (dt>=0 && dt<6) {
+                Mesh debris;
+                const auto& spent=f.rocket->stages[f.active-1];
+                spentStage(debris,spent);
+                auto falling=pose;
+                falling.base=pose.base-(spent.height()+dt*(2+5*dt))*pose.y;
+                falling.y=std::cos(.07*dt)*pose.y+std::sin(.07*dt)*pose.x;
+                falling.x=cross3(falling.y,pose.z);
+                buffer.draw(debris,falling);
+                separation(exhaust,dt);
+            }
+        }
+    } else if (f.hopper) {
+        static const Mesh lander=[] { Mesh m; hopper(m); return m; }();
+        ship=&lander;
+        plume(exhaust,{0,2.45,0},1.18,f.time,f.power,f.place.altitude);
+    } else {
+        static const Mesh capsule=[] { Mesh m; returnCapsule(m); return m; }();
+        static const Mesh recovery=[] { Mesh m; canopy(m); return m; }();
+        ship=&capsule;
+        if (f.canopyOpen>0) {
+            const double extend=std::min(1.,3*f.canopyOpen);
+            const double spread=std::sqrt(f.canopyOpen);
+            Transform fabric=pose;
+            fabric.x=spread*pose.x;
+            fabric.z=spread*pose.z;
+            fabric.y=extend*pose.y;
+            fabric.base=pose.base+(4.7*(1-extend))*pose.y;
+            buffer.draw(recovery,fabric);
+        }
+        plasma(exhaust,f.heat,f.time);
+    }
+    padSmoke(smoke,pose.base,f.time,f.power);
+    if (!smoke.faces.empty()) buffer.draw(smoke);
+    if (f.place.altitude<110) buffer.draw(*ship,pose,Paint::shadow);
+    buffer.draw(*ship,pose);
+    if (!exhaust.faces.empty()) buffer.draw(exhaust,pose,Paint::glow);
+}
+
+template<class Renderer>
+void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,const Mesh& ground) {
+    buffer.draw(ground,{},Paint::terrain);
+    if (f.place.body==3) {
+        const auto pose=f.site();
+        const double diameter=24*lens.focal/std::max(1.,norm(lens.eye-pose.base));
+        if (diameter>.45) {
+            static thread_local Site site;
+            site.update(f.rocket?f.rocket->height():32.,diameter<83);
+            if (diameter>=6) {
+                buffer.draw(site.buildings,pose,Paint::shadow);
+                buffer.draw(site.launch,pose,Paint::shadow);
+            }
+            buffer.draw(site.buildings,pose);
+            buffer.draw(site.launch,pose);
+            auto landing=pose;
+            landing.base=pose.apply({90,0,0});
+            buffer.draw(site.landing,landing);
+        }
+    }
+    if (!a.exploring) vehicle(buffer,a,f);
+}
+
+NSRect exitRect(NSSize size) { return NSMakeRect(size.width-162,size.height-64,136,35); }
+} // namespace
+
+bool accelerated() { return usedGPU; }
+
+void draw(const Atlas& a,NSSize size) {
+    if (size.width<1 || size.height<1) return;
+    const auto f=frame(a);
+    const double scale=std::min({1.35,1700./size.width,1200./size.height});
+    const int w=std::max(1,int(size.width*scale)),h=std::max(1,int(size.height*scale));
+    const auto lens=camera(a,f,w,h,scale);
+    const auto& bodies=a.orbital?a.orbital->time.run().state().bodies():a.bodies();
+    const V solarDirection=normalized(bodies[0].position-bodies[f.place.body].position);
+    const auto sky=atmosphere(f.place,f.local(solarDirection));
+    const auto& field=world::terrain(f.place);
+    static thread_local GPU gpu;
+    static thread_local bool metal=std::getenv("PERIHELION_CPU")==nullptr;
+    usedGPU=false;
+    const unsigned* pixels=nullptr;
+    if (metal && gpu.start(w,h,lens,sky)) {
+        render(gpu,a,f,lens,field);
+        if (gpu.finish()) {
+            pixels=gpu.data();
+            usedGPU=true;
+        }
+    }
+    if (!pixels) {
+        metal=false;
+        static thread_local Raster buffer;
+        buffer.start(w,h,lens,sky);
+        render(buffer,a,f,lens,field);
+        pixels=buffer.data();
+    }
+
+    // Copy for AppKit. A queued draw can outlive the reusable render target.
+    auto data=CFDataCreate(nullptr,reinterpret_cast<const UInt8*>(pixels),4*w*h);
+    auto provider=CGDataProviderCreateWithCFData(data);
+    auto space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    auto format=CGBitmapInfo(unsigned(kCGBitmapByteOrder32Little)|unsigned(kCGImageAlphaNoneSkipFirst));
+    auto bitmap=CGImageCreate(w,h,8,32,w*4,space,format,provider,nullptr,true,kCGRenderingIntentDefault);
+    CGContextDrawImage(drawing::context(),CGRectMake(0,0,size.width,size.height),bitmap);
+    CGImageRelease(bitmap);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    CFRelease(data);
+
+    if (a.cinematic) return;
+    NSGradient* shade=[[NSGradient alloc] initWithStartingColor:drawing::ink(0x020916,.94)
+                                                   endingColor:drawing::ink(0x020916,0)];
+    [shade drawInRect:NSMakeRect(0,size.height-134,size.width,134) angle:270];
+    [shade drawInRect:NSMakeRect(0,0,size.width,144) angle:90];
+}
+
+Action pick(NSPoint p, NSSize size) {
+    return NSPointInRect(p,exitRect(size))?Action::exitGround:Action::none;
+}
+
+void drawExplorer(const Atlas& a,NSSize size,Action hovered) {
+    draw(a,size);
+    using namespace drawing;
+    text(@"SURFACE EXPLORER",28,size.height-35,11,cyan,0,true,2,true);
+    text([NSString stringWithUTF8String:solar::initial[a.selected].name],26,size.height-68,24,white,0,false,0,true);
+    auto rect=exitRect(size);
+    box(rect,7,hovered==Action::exitGround?0x30556c:0x102336,.95);
+    text(@"Return    Esc",NSMidX(rect),NSMidY(rect),13,white,.5);
+    text(a.selected>=5 && a.selected<=8?@"Giant planet  /  illustrative solid proxy only":
+        @"Illustrative terrain  /  solid surface",28,52,15,white);
+    text(@"Drag to orbit     Scroll to zoom     Shift-drag to lift     C to recenter",28,26,12,cyan);
+}
+} // namespace viewer::landscape

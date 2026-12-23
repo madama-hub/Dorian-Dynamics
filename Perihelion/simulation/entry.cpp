@@ -1,4 +1,5 @@
 #include "entry.hpp"
+#include "atmosphere.hpp"
 
 namespace solar {
 namespace {
@@ -17,11 +18,6 @@ double mu() { return initial[earthIndex].state.mu; }
 double transferSpeed(double r) {
     const double rp=earthRadius+EntryFlight::targetPerigee;
     return std::sqrt(mu()*(2/r-2/(r+rp)));
-}
-
-double density(double radius) {
-    // Idealized stationary air on a spherical, nonrotating Earth.
-    return 1.225*std::exp(-std::max(0.,radius-earthRadius)/7200.);
 }
 
 double beta(double t,double deployedAt) {
@@ -65,8 +61,18 @@ void EntryFlight::launch(Tracer postBurn) {
     telemetry();
 }
 
-void EntryFlight::telemetry() {
-    dynamicPressure=.5*density(norm(state.position))*dot(state.velocity,state.velocity);
+double EntryFlight::surface(Vec3 position) const {
+    if (!terrain) return 0.;
+    const auto elevation=terrain((1/norm(position))*position);
+    return std::isfinite(elevation) ? elevation : 0.;
+}
+
+void EntryFlight::telemetry(double elapsed) {
+    dynamicPressure=atmosphere::pressure(altitude(),speed());
+    const double flux=atmosphere::heating(altitude(),speed(),1.5);
+    heatLoad+=.5*(heatRate+flux)*elapsed;
+    heatRate=flux;
+    peakHeatRate=std::max(peakHeatRate,heatRate);
     load=dynamicPressure/(beta(t,deployedAt)*standardGravity);
     peakQ=std::max(peakQ,dynamicPressure);
     peakLoad=std::max(peakLoad,load);
@@ -76,9 +82,9 @@ void EntryFlight::step() {
     // Classical RK4 with drag opposite the full 3D air-relative velocity.
     auto acceleration=[&](Vec3 x, Vec3 v, double time) {
         const double r=norm(x);
-        return (-mu()/(r*r*r))*x-(.5*density(r)*norm(v)/beta(time,deployedAt))*v;
+        return (-mu()/(r*r*r))*x+atmosphere::drag(r-earthRadius,v,beta(time,deployedAt));
     };
-    const double h=altitude();
+    const double oldTime=t, h=height();
     const auto x=state.position, v=state.velocity;
     const auto a1=acceleration(x,v,t);
     const auto v2=v+(.5*dt)*a1, a2=acceleration(x+(.5*dt)*v,v2,t+.5*dt);
@@ -86,19 +92,28 @@ void EntryFlight::step() {
     const auto v4=v+dt*a3, a4=acceleration(x+dt*v3,v4,t+dt);
     const auto dx=(dt/6)*(v+2*v2+2*v3+v4);
     const auto dv=(dt/6)*(a1+2*a2+2*a3+a4);
-    const double nextHeight=norm(x+dx)-earthRadius;
+    const double radialAltitude=norm(x+dx)-earthRadius;
+    const double nextHeight=radialAltitude-surface(x+dx);
     if (nextHeight<=0) {
-        // Stop at first contact. The final velocity is the impact velocity.
-        const double u=h/(h-nextHeight);
+        // Bisect the crossing along this short RK4 segment. Resample terrain
+        // at each candidate direction rather than assuming a flat landing site.
+        double lo=0,hi=1;
+        for (int i=0;i<24;++i) {
+            const double mid=.5*(lo+hi);
+            const auto candidate=x+mid*dx;
+            if (norm(candidate)>earthRadius+surface(candidate)) lo=mid;
+            else hi=mid;
+        }
+        const double u=.5*(lo+hi);
         const auto contact=x+u*dx;
-        state={(earthRadius/norm(contact))*contact,v+u*dv};
+        state={((earthRadius+surface(contact))/norm(contact))*contact,v+u*dv};
         t+=u*dt;
         phase=phase==Phase::chute && speed()<=landingSpeed?Phase::landed:Phase::crashed;
         paused=true;
     } else {
         state={x+dx,v+dv};
         t+=dt;
-        if (phase==Phase::coast && nextHeight<=entryHeight) {
+        if (phase==Phase::coast && radialAltitude<=entryHeight) {
             phase=Phase::entry;
             rate=std::min(rate,32);
         }
@@ -110,7 +125,7 @@ void EntryFlight::step() {
         if (h>250 && nextHeight<=250) rate=std::min(rate,4);
         if (h>30 && nextHeight<=30) rate=1;
     }
-    telemetry();
+    telemetry(t-oldTime);
 }
 
 void EntryFlight::advance(std::chrono::nanoseconds wallTime) {

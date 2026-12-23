@@ -38,6 +38,7 @@ std::vector<Button> buttons(const Atlas& a, NSSize size) {
         {Action::insertionTime,NSMakeRect(w-278,152,119,30),@"To insertion"},
         {Action::removeCraft,NSMakeRect(w-151,152,123,30),@"Remove probe"}
     };
+    if (ready) items.push_back({Action::followFlight,NSMakeRect(442,152,100,30),@"3D flight  Z"});
     if (ready) items.push_back({Action::returnMission,NSMakeRect(289,152,147,30),@"Return to Earth   D"});
     return items;
 }
@@ -345,6 +346,7 @@ void edit(Atlas& a, Action action) {
         case Action::launchCraft: {
             auto pose=a.camera;
             a.time.place(orbit);
+            a.mapVehicle.reset();
             a.draft.reset();
             focus(a);
             a.camera=pose;

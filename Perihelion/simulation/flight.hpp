@@ -1,6 +1,7 @@
 #pragma once
 
 #include "catalogue.hpp"
+#include <optional>
 #include "perihelion/tracer.hpp"
 
 namespace solar {
@@ -8,6 +9,9 @@ inline constexpr std::size_t earthIndex=3; // ID 399 in the resolved catalogue
 inline constexpr double earthRadius=6378137.; // spherical WGS 84 equatorial radius, m
 inline constexpr unsigned flightSubsteps=4;
 inline constexpr std::size_t maxBurns=4096;
+
+// Inclination is a rigid rotation about the launch pad radius (+X).
+perihelion::Vec3 launchFrame(perihelion::Vec3 v,double degrees);
 
 struct Orbit {
     int altitudeKm=400, inclinationTenths=516;
@@ -31,6 +35,10 @@ struct Prediction {
     std::vector<perihelion::Vec3> approach, path; // Earth-relative, m
     perihelion::Vec3 deltaV{}; // Earth-relative ICRF axes, m/s
 };
+
+// Resolve an immediate impulse at the exact displayed state, including
+// a fractional world step. Used at the switch to continuous reentry.
+std::optional<perihelion::Tracer> burnNow(perihelion::Tracer before, Maneuver burn);
 
 // Store the resolved impulse so replay doesn't have to reconstruct the frame.
 struct Burn {

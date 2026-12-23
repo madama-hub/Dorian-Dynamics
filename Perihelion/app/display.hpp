@@ -21,7 +21,14 @@ enum class Action {
     burnEarlier, burnLater, lessPrograde, morePrograde, lessRadial, moreRadial, lessNormal, moreNormal,
     burnRaise, burnLower, burnPlane,
     groundSite, exitGround, groundLaunch, throttleUp, throttleDown, steerLeft, steerRight, groundAuto, groundCut,
-    orbitMission, returnMission, roundApogee, roundPerigee
+    orbitMission, returnMission, roundApogee, roundPerigee,
+    buildRocket, buildLaunch, buildCancel, addStage, removeStage, moveStageUp, moveStageDown,
+    stage1,stage2,stage3,stage4,
+    engine1,engine2,engine3,engine4,engine5,engine6,engine7,engine8,
+    tank1,tank2,tank3,tank4,tank5,tank6,tank7,tank8,
+    moreEngines,lessEngines,moreTanks,lessTanks,morePayload,lessPayload,autoStage,defaultRocket,
+    separate, surfaceView, bankLeft, bankRight, resetView, rollLeft, rollRight,
+    followFlight, orbitalMap, abortAscent
 };
 
 constexpr Action follow(int number) {
@@ -34,6 +41,19 @@ constexpr bool isSlider(Action action) {
 NSString* bodyTitle(int index);
 
 struct Atlas : SolarSnapshot {
+    struct ChaseCamera {
+        double yaw=.55, elevation=.123, zoom=1, lift=0;
+        void rotate(double dx,double dy) {
+            yaw=std::remainder(yaw-dx*.007,6.28318530718);
+            elevation=std::clamp(elevation-dy*.006,-1.46,1.52);
+        }
+        void scale(double delta,bool explore=false) { zoom=std::clamp(zoom*std::exp(delta),.17,explore?50000.:45.); }
+    } chase;
+    std::optional<solar::Rocket> blueprint;
+    solar::Rocket design;
+    int selectedStage=0;
+    int launchInclination=0;
+    bool exploring=false, cinematic=false;
     std::optional<solar::Orbit> draft;
     std::optional<solar::Maneuver> plan;
     solar::Prediction prediction;
@@ -41,8 +61,25 @@ struct Atlas : SolarSnapshot {
     std::optional<solar::Ground> ground;
     std::optional<solar::Ascent> ascent;
     std::optional<solar::EntryFlight> entry;
-    bool mission() const { return ascent || entry; }
-    bool surface() const { return mission() || ground; }
+    // A provisional launch keeps the old solar history intact until the
+    // player opens the map or completes the recovery.
+    struct OrbitalView {
+        solar::Timeline time;
+        std::optional<solar::Rocket> vehicle;
+        int active=0, rateIndex=2;
+        double startTime=0;
+        bool paused=false, provisional=false;
+        solar::Timeline::Ticks fraction=0;
+        static constexpr std::array rates{1,2,4,8,16,32,64,128,256,512,1024};
+        int rate() const { return rates[rateIndex]; }
+        double seconds() const { return time.flightSeconds()-startTime; }
+        explicit OrbitalView(const solar::Timeline& source) : time(source) {}
+    };
+    std::optional<OrbitalView> orbital;
+    std::optional<solar::Rocket> mapVehicle;
+    int mapStage=0;
+    bool mission() const { return ascent || entry || orbital; }
+    bool surface() const { return mission() || ground || blueprint || exploring; }
     bool editing() const { return draft || plan || surface(); }
     Camera previousCamera;
     bool local() const { return draft.has_value() || craftView; }

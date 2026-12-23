@@ -2,7 +2,7 @@
 
 [App controls](../../app/README.md) · [Initial spacecraft model](SPACECRAFT.md) · [Where the code lives](../../../STRUCTURE.md)
 
-The local app combines milestones 0.11 through 0.15. Try them in this order. The results below come from one short connected exercise on this Mac with the synthetic vehicles. They describe the simulation. No real launch vehicle telemetry was used.
+This walkthrough records the earlier 0.11–0.15 measurements. Start with [continuous 3D flight](CONTINUOUS-FLIGHT.md) for the current vehicle controls and results. Try them in this order. The results below come from one short connected exercise on this Mac with the synthetic vehicles. They describe the simulation. No real launch vehicle telemetry was used.
 
 ## 1. Fly the landing range · 0.12
 
@@ -16,11 +16,11 @@ The [hop vehicle](../../simulation/ground.cpp) starts at 18,000 kg including 6,0
 
 Local $x$ points east, $y$ up. The integrator uses a 1/120 s midpoint step, constant $g=9.81$ m/s² and quadratic drag with $C_D A=4$ m² and an exponential atmosphere of scale height 8,500 m. The guidance law tracks velocity targets and limits climb speed by the distance left to brake. Our first approach to 120 m overshot by 24.2 m. The revised approach reached **120.425 m**, landed at $x=90$ m after **27.9 s** and recorded **−0.784 m/s** vertical velocity.
 
-The hop and orbital missions use different vehicles. The range is a local side view with instantaneous tilt control. Tower collisions, rotational dynamics, wind and structural stresses are outside the model.
+The hop and orbital missions use different vehicles. The range now uses a 3D chase view with instantaneous tilt and bank controls. Tower collisions, rotational dynamics, wind and structural stresses are outside the model.
 
 ## 2. Launch to orbit · 0.13
 
-Press **O** at the range or in the Solar System. Press **Return** to launch, **F** to accelerate and **Space** to pause. At **Orbit achieved**, press **Return** to accept the result. Acceptance replaces the previous spacecraft and any future history. **Esc** before acceptance leaves the solar run alone.
+Press **O** at the range or in the Solar System. Press **Return** to launch, **F** to accelerate and **Space** to pause. At **Orbit achieved**, the 3D coast starts automatically. Press **Return** to accept the result and open the map for this exercise. Acceptance replaces the previous spacecraft and any future history. **Esc** before acceptance leaves the solar run alone.
 
 [The ascent model](../../simulation/ascent.cpp) starts from rest on the $+x$ axis of a nonrotating spherical Earth. It pitches toward $+y$. The initial vehicle has 380 t propellant and 42 t dry mass including payload. The booster separates after 150 simulated seconds. The upper stage builds horizontal speed, cuts off and coasts. The model uses inverse-square Earth gravity, finite thrust, decreasing mass and drag in a still exponential atmosphere with scale height 7,800 m. Its midpoint step is 0.125 s.
 
@@ -74,7 +74,7 @@ The [return exercise](../../simulation/entry.cpp) uses the current spacecraft st
 
 Earth gravity and quadratic drag advance the capsule in 3D with RK4 at 1/16 s. The atmosphere is stationary with scale height 7,200 m. The synthetic ballistic coefficient $m/(C_D A)$ changes from 300 to 3.2 kg/m² over 25 s as the parachute opens below 2.5 km at 150 m/s or less. The simulation marks a parachute landing at 10 m/s or less as successful. The two-burn exercise reached **7.156 m/s** after **2,789.21 s** with peak drag load **8.24 g**.
 
-The capsule lands on a spherical surface. There is no landing-site targeting, terrain, heating, lift, wind, Earth rotation or crew safety model in this phase. The launch, range and return drawings are illustrative side views. The local exercises do not share fuel or atmospheric states across phases.
+In 0.15 the capsule landed on a spherical surface. There is no landing-site targeting, terrain, heating, lift, wind, Earth rotation or crew safety model in this phase. Version 0.25 replaces the old side views with 3D scenes and adds terrain contact, shared air density and an illustrative heat flux. The local exercises do not share fuel or atmospheric states across phases.
 
 ## Repeat the short check
 

@@ -1,32 +1,32 @@
 # Where we left off
 
-**Active** · Perihelion 0.15 · Experiment 01 · Local Mac build
+**Active** · Perihelion 0.25.0 · Experiment 01 · Local Mac build
 
-**On this Mac** · Open `Perihelion/Perihelion.app`. **V** opens the landing range. **O** opens orbital launch. Press **Return** to fly and again at orbit to accept the actual state. **B** in spacecraft view opens the maneuver planner. **Return** executes, **Space** plays, **J** rewinds. **B** then **A / P** plans circularization at apogee or perigee. **D** opens capsule return. **Escape** exits a provisional exercise without changing the prior solar timeline. Accepting a new flight replaces the old one. Finishing a return removes the flight.
+**On this Mac** · `open -n Perihelion/Perihelion.app --args --flight` opens the 3D pad. **W** builds a rocket. **Return** takes a design to the pad or ignites from the pad. Follow through automatic insertion. **S/F** adjust speed, **Space** pauses, **H** hides the instruments. **D** then **Return** deorbits in 3D. **M** or **B** accepts the launch into the map or planner instead. **Z** resumes external flight from the map. **Esc** backs out of the current provisional exercise.
 
-[Flight walkthrough](Perihelion/experiments/01-solar-system/FLIGHT.md) · [Controls](Perihelion/app/README.md) · [Replay](Perihelion/app/TIMELINE.md) · [Structure](STRUCTURE.md) · [Roadmap](Perihelion/DESIGN.md#roadmap)
+[Flight, physics and reproducible results](Perihelion/experiments/01-solar-system/CONTINUOUS-FLIGHT.md) · [Controls](Perihelion/app/README.md) · [Structure](STRUCTURE.md) · [Roadmap](Perihelion/DESIGN.md#roadmap)
 
-**Version control** · [0.10](https://github.com/madama-hub/Dorian-Dynamics/commit/5dd3e3d950fc5b0ed996a2b716f8b8a982ea7f7f) is verified on GitHub main under madama-hub with no coauthor trailer. Milestones 0.11–0.15 are combined in the local working tree. Keep the original discussion private and generated outputs outside Git.
+**Version control** · [0.11–0.15](https://github.com/madama-hub/Dorian-Dynamics/commit/8838b4a9800adfe337d791f754bb0149cee0fa08) is on GitHub main under madama-hub. Versions 0.16–0.25 are local changes. Keep generated output and private notes outside Git.
 
-## Repeat the short check
-
-From Dorian Dynamics with the [existing environment](Perihelion/experiments/01-solar-system/README.md#run-on-this-mac), run
+## Repeat from Dorian Dynamics
 
 ```sh
 source Perihelion/.venv/bin/activate
 cmake -S Perihelion -B Perihelion/build -DCMAKE_BUILD_TYPE=Release
-cmake --build Perihelion/build --parallel --target PerihelionApp render_tests
-ctest --test-dir Perihelion/build -R '^flight_controls$' -V
-open -n Perihelion/Perihelion.app --args --launch-site
+cmake --build Perihelion/build --parallel --target PerihelionApp render_tests spacecraft_tests flight_film
+Perihelion/build/spacecraft_tests launch
+ctest --test-dir Perihelion/build -R '^(continuous_flight|flight_controls)$' --output-on-failure
+cmake --install Perihelion/build --prefix "$PWD/Perihelion"
+codesign --verify --strict Perihelion/Perihelion.app
 ```
 
 ## Evidence and limits
 
-- 0.11 adds the impulsive maneuver editor with full gravity prediction and in-memory replay. 0.12 adds the powered hop, 0.13 staged ascent, 0.14 capsule return, and 0.15 circularization at the next apsis. The installed 0.15.0 Release bundle passed `codesign --verify --strict`. The previous window was preserved with its bundle at `Perihelion/build/Previous-0.10.app`.
-- Only the focused integrated check ran. Guided hop peak changed from 144.245 m to 120.425 m after earlier braking. Landing was at 90 m with vertical speed −0.784 m/s. Staged launch reached 284.271 km at 7,734.87 m/s. After a delayed +100 m/s burn, a 98.7074 m/s correction 2,812.5 s later circularized at 640.3 km. The return reached 7.156 m/s at contact, peak load 8.24 g.
-- The [0.10 orbital model](Perihelion/experiments/01-solar-system/SPACECRAFT.md) continues to use the ten-body clock. Local vehicles use idealized nonrotating Earth models and unvalidated drag parameters. Orbital impulses have no fuel budget. No atmospheric heating, attitude dynamics, terrain targeting on capsule return, independent numerical validation of the new phases or full regression run.
-- In-memory rewind across ignition passed. Snapshot checks are deliberately deferred. No file snapshots of the range, ascent or descent. Formats 6 and 7 cover orbital impulses and the accepted ascent state.
+- Verified the signed 0.16 checkpoint at `Perihelion/build/Checkpoint-0.16.app`. Installed 0.25.0, verified the signature and executable, opened the pad. Previous 0.15 copy preserved in `build/Previous-0.15.app`.
+- Shared H = 7,800 m exponential atmosphere, manually or automatically staged rockets, 6DOF powered ascent, adaptive terrain and native Metal with CPU fallback. Free-top angular-rate errors fell by ~4× per step halving. Nominal booster separation at 150 s. Insertion at 956.25 s, 284.263 km, 7,734.88 m/s. Uninterrupted coast and reentry reached 1,428.15 m terrain at 7.84 m/s. A separate polar launch, transfer, circularization and recovery ended at 7.33 m/s.
+- Both focused flight checks passed on Metal and CPU. An offscreen 32-frame moving sample at 1280 × 800 measured 17.87 ms median Metal and 19.35 ms CPU. The 29 s silent H.264 movie at `Perihelion/build/Perihelion-0.25.mp4` used 696 simulator frames. Decoded and inspected five frames on the Mac.
+- Terrain, atmosphere and thermal exposure are illustrative. No Earth spin, structural damage or independent end-to-end validation. Only ascent integrates rigid-body torques. Post-insertion burns remain idealized. Rocket designs and provisional flights live in memory. Desktop app targets macOS. No full regression or file snapshot run.
 
 ## Next useful step
 
-Run the requested snapshot session with a saved ascent handoff, two impulses, a rewound playhead, a same-step and day-boundary burn, and a branch. Reopen after quitting. Compare the restored and uninterrupted flights, then check compatibility with older files.
+Run the deferred snapshot session with a saved ascent handoff, two impulses, a rewound playhead, a same-step and day-boundary burn, and a branch. Reopen after quitting. Compare the restored and uninterrupted flights, then check compatibility with older files. Preserve the staged vehicle definition in a future versioned save format.

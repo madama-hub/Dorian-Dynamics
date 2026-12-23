@@ -20,20 +20,27 @@ struct EntryFlight {
     Maneuver burn{0,0,0,0};
     perihelion::Tracer state;
     double load=0, peakLoad=0, dynamicPressure=0, peakQ=0;
+    double heatRate=0, peakHeatRate=0, heatLoad=0; // W/m², W/m², J/m²
+    double (*terrain)(perihelion::Vec3 unitUp)=nullptr; // signed elevation in m
 
     void launch(perihelion::Tracer postBurn);
     void advance(std::chrono::nanoseconds wallTime);
     bool done() const { return phase==Phase::landed || phase==Phase::crashed; }
     bool success() const { return phase==Phase::landed; }
-    double altitude() const { return done()?0.:std::max(0.,norm(state.position)-earthRadius); }
+    double altitude() const { return norm(state.position)-earthRadius; }
+    double height() const { return done()?0.:std::max(0.,altitude()-surface(state.position)); }
     double speed() const { return norm(state.velocity); }
     double radialSpeed() const; // outward positive
     double seconds() const { return t; }
+    double canopyFraction() const {
+        return deployedAt<0?0:std::clamp((t-deployedAt)/25.,0.,1.);
+    }
 
 private:
     std::int64_t fraction=0;
     double t=0, deployedAt=-1;
     void step();
-    void telemetry();
+    double surface(perihelion::Vec3 position) const;
+    void telemetry(double elapsed=0);
 };
 } // namespace solar

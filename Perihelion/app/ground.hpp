@@ -8,8 +8,6 @@ struct Atlas;
 enum class Action;
 
 namespace groundView {
-void drawPad(double x, double y, double rocketHeight, double seconds);
-void drawRocket(double x, double y, double height, double tiltDegrees, double power, double seconds);
 void begin(Atlas& a);
 void perform(Atlas& a, Action action);
 void draw(const Atlas& a, NSSize size, Action hovered);

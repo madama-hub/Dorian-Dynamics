@@ -31,12 +31,15 @@ using Clock = std::chrono::steady_clock;
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString*)accessibilityRole { return NSAccessibilityGroupRole; }
 - (NSString*)accessibilityLabel {
-    if (display.atlas && display.atlas->mission()) return @"Mission. Return starts or accepts the flight. Space pauses. F and S change speed. Escape cancels.";
+    if (display.atlas && display.atlas->blueprint) return @"Build rocket. Select stages with 1 to 4, A switches staging, Return rolls out, Escape cancels.";
+    if (display.atlas && display.atlas->exploring) return @"Surface explorer. Drag to rotate. Scroll to zoom. Escape returns.";
+    if (display.atlas && display.atlas->orbital && !display.atlas->entry) return @"3D orbital coast. M keeps flight on map. B plans a maneuver. D prepares descent. Space pauses. F and S change speed.";
+    if (display.atlas && display.atlas->mission()) return @"Mission. W builds a rocket on the pad. J separates a stage. Return starts or accepts the flight. Space pauses. F and S change speed. Escape cancels.";
     if (display.atlas && display.atlas->ground) return @"Launch site. Return launches, A toggles automatic control, arrows control throttle and steering, X cuts power, R resets, Escape returns.";
     if (display.atlas && display.atlas->plan) return @"Maneuver planner. Left and right change delay, up and down change prograde speed. Return executes and Escape cancels.";
     if (display.atlas && display.atlas->draft) return @"Earth orbit preview. Up and down change altitude. Left and right change inclination. Return places the probe, Escape cancels.";
     if (display.atlas && display.atlas->craftView) return @"Earth orbit. Space pauses or plays. J rewinds. Return jumps to placement. B plans a maneuver. N edits the orbit. M shows Earth and Moon. V opens the launch site.";
-    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, C for spacecraft, V for launch site, M for Earth and Moon, L to face the Sun, K for edge-on, I for inner, 0 for full, G for vectors. Command S saves and Command O opens a snapshot. P opens the sandbox.";
+    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, C for spacecraft, W to build a rocket, U for surface, V for launch site, M for Earth and Moon, L to face the Sun, K for edge-on, I for inner, 0 for full, G for vectors. Command S saves and Command O opens a snapshot. P opens the sandbox.";
     if (display.insertion) return @"Add body preview. Up and down select a field. Left and right adjust. Return adds and runs, Escape cancels.";
     return display.preview ? @"Orbit preview. Left and right change eccentricity, up and down change inclination. Return starts a new timeline, Escape cancels." :
                              @"Press B to add a body, E to configure a binary, G for gravity arrows or question mark for controls"; }
@@ -85,10 +88,11 @@ using Clock = std::chrono::steady_clock;
     if (elapsed > std::chrono::seconds(2)) return;
     if (display.atlas) {
         auto& time=display.atlas->time;
+        if (display.atlas->blueprint || display.atlas->exploring) return;
         if (display.atlas->mission()) {
             const auto& a=*display.atlas;
             if (a.ascent ? a.ascent->done() || a.ascent->phase==solar::Ascent::Phase::ready || a.ascent->paused :
-                           a.entry->done() || a.entry->paused) return;
+                           a.entry ? a.entry->done() || a.entry->paused : a.orbital->paused) return;
             missionView::advance(*display.atlas,elapsed);
             self.needsDisplay=YES;
             return;
@@ -203,7 +207,7 @@ using Clock = std::chrono::steady_clock;
 - (void)rightMouseDown:(NSEvent*)event { [self mouseDown:event]; }
 
 - (void)mouseDragged:(NSEvent*)event {
-    if (display.help || (display.atlas && display.atlas->surface())) return;
+    if (display.help) return;
     const auto p = [self point:event];
     if (isSlider(pressed)) {
         display.slide(pressed,p.x);
@@ -220,7 +224,13 @@ using Clock = std::chrono::steady_clock;
     dragged = YES;
     [NSCursor.closedHandCursor set];
     double dx = p.x-previous.x, dy = p.y-previous.y;
-    if (event.buttonNumber == 1 || (event.modifierFlags & NSEventModifierFlagShift))
+    const bool shift=event.buttonNumber==1 || (event.modifierFlags & NSEventModifierFlagShift);
+    if (display.atlas && display.atlas->surface()) {
+        auto& camera=display.atlas->chase;
+        if (pressed!=Action::none) return;
+        if (shift) camera.lift=std::clamp(camera.lift-dy*.002,-1.,1.);
+        else camera.rotate(dx,dy);
+    } else if (shift)
         display.activeCamera().pan(dx,dy,display.projection(self.bounds.size));
     else display.activeCamera().orbit(dx,dy);
     previous = p;
@@ -237,19 +247,23 @@ using Clock = std::chrono::steady_clock;
 - (void)rightMouseUp:(NSEvent*)event { [self mouseUp:event]; }
 
 - (void)scrollWheel:(NSEvent*)event {
-    if (display.help || (display.atlas && display.atlas->surface())) return;
+    if (display.help) return;
     const auto dy = event.scrollingDeltaY*(event.hasPreciseScrollingDeltas ? .006 : .10);
-    display.activeCamera().zoom(std::clamp(-dy,-.38,.38));
+    const double change=std::clamp(-dy,-.38,.38);
+    if (display.atlas && display.atlas->surface()) display.atlas->chase.scale(change,display.atlas->exploring);
+    else display.activeCamera().zoom(change);
     self.needsDisplay = YES;
 }
 - (void)magnifyWithEvent:(NSEvent*)event {
-    if (display.help || (display.atlas && display.atlas->surface())) return;
-    display.activeCamera().zoom(-event.magnification*1.35);
+    if (display.help) return;
+    if (display.atlas && display.atlas->surface()) display.atlas->chase.scale(-event.magnification*1.35,display.atlas->exploring);
+    else display.activeCamera().zoom(-event.magnification*1.35);
     self.needsDisplay = YES;
 }
 - (void)rotateWithEvent:(NSEvent*)event {
-    if (display.help || (display.atlas && display.atlas->surface())) return;
-    display.activeCamera().roll += event.rotation*.017453292519943;
+    if (display.help) return;
+    if (display.atlas && display.atlas->surface()) display.atlas->chase.rotate(-event.rotation*2.5,0);
+    else display.activeCamera().roll += event.rotation*.017453292519943;
     self.needsDisplay = YES;
 }
 
@@ -258,8 +272,30 @@ using Clock = std::chrono::steady_clock;
     if (!key.length) return;
     Action action = Action::none;
     if (display.atlas) {
+        if (display.atlas->blueprint) {
+            if (event.isARepeat) return;
+            const auto code=[key characterAtIndex:0];
+            switch (code) {
+                case 27: action=Action::buildCancel; break;
+                case '\r': action=Action::buildLaunch; break;
+                case 'a': action=Action::autoStage; break;
+                case 'c': case 'r': action=Action::resetView; break;
+                case '1': case '2': case '3': case '4':
+                    action=Action(int(Action::stage1)+code-'1'); break;
+                default: return;
+            }
+            [self control:action];
+            return;
+        }
         if (display.atlas->surface()) {
-            switch ([key characterAtIndex:0]) {
+            const auto code=[key characterAtIndex:0];
+            if (event.isARepeat && (code=='\r' || code=='j' || code==' ')) return;
+            switch (code) {
+                case 'w': action=Action::buildRocket; break;
+                case 'c': action=Action::resetView; break;
+                case 'q': action=Action::bankLeft; break;
+                case 'e': action=Action::bankRight; break;
+                case 'j': action=Action::separate; break;
                 case 'o': action=Action::orbitMission; break;
                 case 27: case 'v': action=Action::exitGround; break;
                 case '\r': action=Action::groundLaunch; break;
@@ -268,7 +304,13 @@ using Clock = std::chrono::steady_clock;
                 case NSLeftArrowFunctionKey: action=Action::steerLeft; break;
                 case NSRightArrowFunctionKey: action=Action::steerRight; break;
                 case 'a': action=Action::groundAuto; break;
-                case 'x': action=Action::groundCut; break;
+                case 'x': action=display.atlas->ascent?Action::rollRight:Action::groundCut; break;
+                case 'z': action=Action::rollLeft; break;
+                case 'h': action=Action::hide; break;
+                case 'm': action=Action::orbitalMap; break;
+                case 'b': action=Action::planBurn; break;
+                case 'd': action=Action::returnMission; break;
+                case NSDeleteCharacter: action=Action::abortAscent; break;
                 case 'r': action=Action::reset; break;
                 case ' ': action=Action::play; break;
                 case 's': action=Action::slower; break;
@@ -315,6 +357,9 @@ using Clock = std::chrono::steady_clock;
         }
         switch ([key characterAtIndex:0]) {
             case 27: case 'p': action=Action::cancel; break;
+            case 'w': action=Action::buildRocket; break;
+            case 'u': action=Action::surfaceView; break;
+            case 'z': action=Action::followFlight; break;
             case 'v': action=Action::groundSite; break;
             case 'o': action=Action::orbitMission; break;
             case 'd': action=Action::returnMission; break;
@@ -449,8 +494,10 @@ using Clock = std::chrono::steady_clock;
     item(@"Switch Solar System / Sandbox",Action::atlas);
     item(@"Earth Orbit Spacecraft",Action::spacecraft);
     item(@"Plan Maneuver",Action::planBurn);
-    item(@"Launch Site",Action::groundSite);
+    item(@"Build Rocket…",Action::buildRocket);
+    item(@"Landing Range",Action::groundSite);
     item(@"Launch to Orbit",Action::orbitMission);
+    item(@"3D Orbital Flight",Action::followFlight);
     item(@"Return Capsule",Action::returnMission);
     item(@"Earth and Moon",Action::lunar);
     item(@"Face the Sun from Earth",Action::lookSun);
@@ -460,6 +507,7 @@ using Clock = std::chrono::steady_clock;
     item(@"Add Body…",Action::add);
     item(@"Edit Binary Orbit…",Action::edit);
     item(@"Toggle Vectors",Action::vectors);
+    item(@"Show or Hide Flight Instruments",Action::hide);
     item(@"Pause or Resume",Action::play);
     item(@"Rewind or Pause",Action::rewind);
     item(@"Step Backward",Action::back);
@@ -508,6 +556,10 @@ using Clock = std::chrono::steady_clock;
     if (self.launchSnapshot) {
         [self.map openSnapshot:self.launchSnapshot];
         self.launchSnapshot=nil;
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--flight"]) {
+        [self.map control:Action::orbitMission];
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--builder"]) {
+        [self.map control:Action::buildRocket];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--launch-site"]) {
         [self.map control:Action::groundSite];
     }

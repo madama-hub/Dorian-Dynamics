@@ -43,7 +43,7 @@ public:
     static constexpr std::array rates{1./1024,1./512,1./256,1./128,1./64,1./32,1./16,.125,.25,.5,1.,2.,4.,8.,16.,32.,64.,128.,256.,512.};
 
     void place(Orbit orbit);
-    bool insertLaunch(perihelion::Tracer state, Ticks steps);
+    bool insertLaunch(perihelion::Tracer state, Ticks steps, int inclination=0);
     bool finishReturn(double elapsedSeconds);
     void removeFlight();
     void seekInsertion();
@@ -64,6 +64,8 @@ public:
     bool finished() const { return now_==limit; }
     bool atStart() const { return !now_; }
     void advance(std::chrono::nanoseconds elapsed);
+    // Physical duration in nanoseconds for the continuous flight view.
+    void advanceFlight(std::chrono::nanoseconds simulationTime, Ticks& remainder);
     void changeSpeed(int direction);
     void toggle();
     void rewind();

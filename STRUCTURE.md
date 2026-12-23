@@ -4,7 +4,7 @@
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.15 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.25 belong to episode 01.
 
 ```text
 Dorian Dynamics/
@@ -73,8 +73,13 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 
 ### From the pad to orbit and back
 
+- [Continuous flight](Perihelion/experiments/01-solar-system/CONTINUOUS-FLIGHT.md) follows the default rocket through the whole application.
+- [Rocket data](Perihelion/simulation/rocket.hpp) and [mass calculations](Perihelion/simulation/rocket.cpp) serve both the [editor](Perihelion/app/builder.mm) and the flight solver. The editor holds a draft until rollout.
+- [World](Perihelion/app/world.cpp) provides the terrain and height query. [Landscape](Perihelion/app/landscape.mm) transforms the globe, vehicle and port into the chase camera frame. [Models](Perihelion/app/models.cpp), [effects](Perihelion/app/effects.cpp) and [lighting](Perihelion/app/lighting.cpp) feed [Metal](Perihelion/app/gpu.mm) or the [CPU fallback](Perihelion/app/raster.cpp).
+- [Attitude](Perihelion/simulation/attitude.hpp) advances a rigid body's spin. [Atmosphere](Perihelion/simulation/atmosphere.hpp) supplies density, drag and heating. [Orbital flight](Perihelion/app/orbital_flight.mm) owns the temporary solar timeline during 3D coast.
+
 - [`ground.cpp`](Perihelion/simulation/ground.cpp) advances the small hop vehicle and defines the terrain. [`ground.mm`](Perihelion/app/ground.mm) draws the site and handles flight controls.
-- [`ascent.cpp`](Perihelion/simulation/ascent.cpp) integrates the two stages. [`entry.cpp`](Perihelion/simulation/entry.cpp) computes the deorbit burn and simulates descent. [`mission.mm`](Perihelion/app/mission.mm) draws both and passes accepted results to the solar session.
+- [`ascent.cpp`](Perihelion/simulation/ascent.cpp) integrates one to four stages. [`entry.cpp`](Perihelion/simulation/entry.cpp) computes the deorbit burn and simulates descent. [`mission.mm`](Perihelion/app/mission.mm) draws both and passes accepted results to the solar session.
 - [`flight.cpp`](Perihelion/simulation/flight.cpp) computes burn vectors, trials and circularization. [`maneuver.mm`](Perihelion/app/maneuver.mm) lets you edit those inputs and inspect the prediction. [`solar.cpp`](Perihelion/simulation/solar.cpp) replays the ordered velocity changes.
 - The [flight exercise](Perihelion/experiments/01-solar-system/FLIGHT.md) follows all four models and their assumptions.
 

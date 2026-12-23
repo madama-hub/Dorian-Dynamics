@@ -6,6 +6,9 @@
 #include "ground.hpp"
 #include "maneuver.hpp"
 #include "mission.hpp"
+#include "builder.hpp"
+#include "landscape.hpp"
+#include "orbital_flight.hpp"
 
 #include <numbers>
 
@@ -55,10 +58,15 @@ std::vector<Button> buttons(const Atlas& atlas, NSSize size) {
         result[1].rect.size.width=112;
         result[1].title=atlas.details?@"Overview":@"Vectors   G";
     }
-    result.push_back({Action::groundSite,NSMakeRect(148,compact?71:24,115,38),@"Launch site  V"});
+    result.push_back({Action::groundSite,NSMakeRect(148,compact?71:24,115,38),@"Hop range   V"});
     if (atlas.craftView) {
         result.erase(result.begin()+1); // Flight has its own telemetry.
     } else {
+        result.push_back({Action::buildRocket,NSMakeRect(289,151,121,31),@"Build rocket  W"});
+        if (size.width>895 || !atlas.lunar)
+            result.push_back({Action::orbitMission,NSMakeRect(525,151,108,31),@"Launch    O"});
+        if (atlas.selected>0)
+            result.push_back({Action::surfaceView,NSMakeRect(417,151,101,31),@"Surface   U"});
         result.push_back({Action::spacecraft,compact?NSMakeRect(148,24,115,38):NSMakeRect(28,118,235,38),
                           atlas.time.run().flight()?@"Track probe":@"Spacecraft"});
     }
@@ -342,14 +350,43 @@ View Atlas::projection(NSSize size) const {
 }
 
 void Atlas::perform(Action action) {
-    if (mission()) return missionView::perform(*this,action);
-    if (!plan && !draft && action==Action::orbitMission) {
-        ascent.emplace();
+    if (surface() && !blueprint && action==Action::hide) {
+        cinematic=!cinematic;
         return;
     }
-    if (!plan && !draft && !ground && action==Action::returnMission && time.run().inFlight()) {
-        entry.emplace(time.run().flight()->state);
+    if (action==Action::exitGround || action==Action::buildRocket || action==Action::orbitalMap ||
+        action==Action::returnMission || action==Action::planBurn || !surface()) cinematic=false;
+    if (surface() && (action==Action::resetView || action==Action::fit)) {
+        chase={};
         return;
+    }
+    if (blueprint) return builder::perform(*this,action==Action::exitGround?Action::buildCancel:action);
+    if (exploring) {
+        if (action==Action::exitGround) exploring=false;
+        return;
+    }
+    if (action==Action::surfaceView && !editing() && selected>0 && selected<int(bodies().size())) {
+        exploring=true;
+        chase={};
+        return;
+    }
+    if (action==Action::buildRocket && !plan && !draft && !entry && !orbital &&
+        (!ascent || ascent->done() || ascent->phase==solar::Ascent::Phase::ready)) {
+        chase={};
+        return builder::begin(*this);
+    }
+    if (mission()) return missionView::perform(*this,action);
+    if (!plan && !draft && action==Action::orbitMission) {
+        chase={};
+        ascent.emplace(design);
+        return;
+    }
+    if (!editing() && time.run().inFlight()) {
+        if (action==Action::followFlight) return orbitalFlight::resume(*this);
+        if (action==Action::returnMission) {
+            chase={};
+            return orbitalFlight::beginEntry(*this);
+        }
     }
     if (ground) return groundView::perform(*this,action);
     if (plan) return maneuver::edit(*this,action);
@@ -462,6 +499,9 @@ void Atlas::scrub(double x, NSSize size) {
 }
 
 Action Atlas::pick(NSPoint point, NSSize size) const {
+    if (cinematic && surface()) return Action::none;
+    if (blueprint) return builder::pick(*this,point,size);
+    if (exploring) return landscape::pick(point,size);
     if (mission()) return missionView::pick(*this,point,size);
     if (ground) return groundView::pick(*this,point,size);
     for (auto b: buttons(*this,size)) {
@@ -503,6 +543,8 @@ Action Atlas::pick(NSPoint point, NSSize size) const {
 }
 
 NSString* Atlas::description() const {
+    if (blueprint) return builder::description(*this);
+    if (exploring) return [NSString stringWithFormat:@"%@ surface",heading(selected)];
     if (mission()) return missionView::description(*this);
     if (ground) return groundView::description(*this);
     if (plan) return maneuver::description(*this);
@@ -517,6 +559,12 @@ NSString* Atlas::description() const {
 }
 
 void Atlas::draw(NSSize size, Action hovered) const {
+    if (cinematic && surface()) return landscape::draw(*this,size);
+    if (blueprint) {
+        landscape::draw(*this,size);
+        return builder::draw(*this,size,hovered);
+    }
+    if (exploring) return landscape::drawExplorer(*this,size,hovered);
     if (mission()) return missionView::draw(*this,size,hovered);
     if (ground) return groundView::draw(*this,size,hovered);
     const auto view=projection(size);

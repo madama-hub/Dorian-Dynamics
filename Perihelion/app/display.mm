@@ -796,7 +796,7 @@ void Display::perform(Action action) {
     }
     if (action==Action::lunar || action==Action::inner || action==Action::full ||
         action==Action::lookSun || action==Action::edgeOn || action==Action::spacecraft ||
-        action==Action::planBurn || action==Action::groundSite || action==Action::orbitMission) {
+        action==Action::planBurn || action==Action::buildRocket || action==Action::groundSite || action==Action::orbitMission) {
         perform(Action::atlas);
         atlas->perform(action);
         return;

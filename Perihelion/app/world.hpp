@@ -1,0 +1,26 @@
+#pragma once
+
+#include "mesh.hpp"
+
+namespace viewer::world {
+using three::Color;
+using three::Mesh;
+using three::V;
+
+// Body-fixed unit axes. At the launch site +Y is east and +Z points north.
+// The local frame is right-handed (east, up, south). All distances are metres
+// above the same spherical datum, including altitude, ocean and contact height.
+struct Location {
+    int body=3;
+    V up{1,0,0},east{0,1,0},south{0,0,-1};
+    double altitude=0;
+    bool operator==(const Location&) const = default;
+};
+
+double radius(int body);
+Color surfaceColor(int body,V unitNormal);
+Color mapColor(int body,V unitNormal); // includes the high-altitude cloud tint
+double height(int body,V unitNormal);
+// The result is valid until the next terrain call on this thread.
+const Mesh& terrain(const Location&);
+} // namespace viewer::world

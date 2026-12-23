@@ -5,6 +5,11 @@
 #include <stdexcept>
 
 namespace solar {
+perihelion::Vec3 launchFrame(perihelion::Vec3 v,double degrees) {
+    const double angle=degrees*std::numbers::pi/180.;
+    return {v.x,v.y*std::cos(angle)-v.z*std::sin(angle),v.y*std::sin(angle)+v.z*std::cos(angle)};
+}
+
 bool Orbit::valid() const {
     return altitudeKm>=200 && altitudeKm<=36000 && inclinationTenths>=0 && inclinationTenths<=1800;
 }
@@ -62,6 +67,13 @@ bool impulse(Prediction& result, Maneuver m, double mu) {
     return true;
 }
 } // namespace
+
+std::optional<perihelion::Tracer> burnNow(perihelion::Tracer before, Maneuver burn) {
+    Prediction trial;
+    trial.before=before;
+    if (burn.delaySteps!=0 || !impulse(trial,burn,initial[earthIndex].state.mu)) return {};
+    return trial.after;
+}
 
 Prediction Timeline::predict(Maneuver m) const {
     Prediction result;
