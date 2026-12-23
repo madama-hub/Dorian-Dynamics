@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.31 · Dynamic flight
+
+[Compare fixed controls and SAS, inspect air data and follow debris](DYNAMICS.md). **T** opens the lab in either hangar. Press **D** to see a pitch disturbance and scrub the response. The walkthrough includes replay files, a film export command and measured errors.
+
 ## Perihelion 0.30 · Flight controls and structural limits
 
 [Open the Flight lab and replay an overload](CONTROLS.md). Press **T** in either hangar. Compare the pitch response before and after moving a wing, watch the controls deflect and see which member reaches its limit. The walkthrough includes analytic checks and a five-resolution comparison.

@@ -41,7 +41,8 @@ enum class Action {
     partHandle, partCanvas, partCancel, partSideView, partTopView, partFuel, partConflict, partStage,
     testControls, testReset, testDetail, testSpeed, testAlpha, testFill, testElevator, testAileron,
     testRudder, testFlap, testGimbalY, testGimbalZ, testGraph,
-    rudderLeft, rudderRight, rudderCenter, cycleFlaps, toggleGimbal
+    rudderLeft, rudderRight, rudderCenter, cycleFlaps, toggleGimbal,
+    testDynamics, cycleSas, cycleDebris, flightData, centerStick
 };
 
 constexpr Action follow(int number) {
@@ -90,7 +91,19 @@ struct Atlas : SolarSnapshot {
     std::optional<LayoutEdit> layout;
     bool showCenters=true;
     // Transient bench settings. Leave the parked flight and draft unchanged.
-    bool testingControls=false,testDetail=false;
+    bool testingControls=false,testDetail=false,testDynamics=false,flightData=false;
+    double testTime=1;
+    int debrisFocus=-1;
+    bool debrisRunning() const {
+        return ascent && ascent->done() && !ascent->success() && ascent->debris.moving();
+    }
+    const solar::Fragment* followedPiece() const {
+        if (!ascent) return nullptr;
+        const auto& d=ascent->debris;
+        const int index=debrisFocus<0?d.coreIndex():debrisFocus;
+        return index>=0 && index<int(d.pieces.size())?&d.pieces[index]:nullptr;
+    }
+    void resetInstruments() { debrisFocus=-1; flightData=false; }
     ChaseCamera pretestChase{};
     solar::Deflection testDeflection{};
     double testSpeed=75,testAlpha=0,testFill=1;

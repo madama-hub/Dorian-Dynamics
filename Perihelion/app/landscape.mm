@@ -6,6 +6,7 @@
 #include "weather.hpp"
 #include "aviation.hpp"
 #include "attached.hpp"
+#include "lab.hpp"
 #include "spaceport.hpp"
 #include "drawing.hpp"
 
@@ -25,11 +26,21 @@ struct Frame {
     const solar::Rocket* rocket=nullptr;
     solar::Deflection controls{};
     solar::Stress damage{};
+    const solar::Fragment* follow=nullptr;
+    V focusOffset{};
+    double jointPitch=0,jointYaw=0;
     int active=0;
     bool hopper=false;
     double canopyOpen=0;
 
     V local(V v) const { return {dot3(place.east,v),dot3(place.up,v),dot3(place.south,v)}; }
+    Transform rigid(V position,solar::Quaternion orientation,int plane,V offset={}) const {
+        // All bodies share one tangent frame, even when following the
+        // separated stage. Subtract Earth-scale coordinates in binary64.
+        auto axis=[&](V v){ return local(solar::launchFrame(orientation.rotate(v),plane)); };
+        const auto center=solar::launchFrame(position-orientation.rotate(offset),plane);
+        return {local(center-solar::earthRadius*place.up),axis({0,1,0}),axis({1,0,0}),axis({0,0,-1})};
+    }
     Transform site() const {
         // Transform the launch site from the body frame into the same local
         // frame as the rocket. Subtract the origin before any float conversion.
@@ -49,7 +60,7 @@ struct Frame {
 
 Frame frame(const Atlas& a) {
     Frame f;
-    if (a.assembling() && a.testingControls) f.controls=a.testDeflection;
+    if (a.assembling() && a.testingControls) f.controls=lab::preview(a);
     if (a.atCenter()) {
         f.size=f.framing=130;
         return f;
@@ -91,21 +102,24 @@ Frame frame(const Atlas& a) {
         const auto& s=*a.ascent;
         f.controls=s.deflection;
         if (s.stress.failed()) f.damage=s.stress;
-        f.time=s.seconds();
+        f.time=s.seconds()+s.debris.elapsed;
+        f.follow=a.followedPiece();
+        f.jointPitch=s.joint.pitch;
+        f.jointYaw=s.joint.yaw;
         f.rocket=&s.design;
         f.active=s.stage()-1;
         f.power=s.thrust/s.design.stageThrust(f.active);
         auto rotate=[&](V v) { return solar::launchFrame(v,a.launchInclination); };
         // Transport the local axes with the launch plane. A polar crossing
         // then has no discontinuous east/west swap.
-        const V up=normalized(s.state.position);
+        const auto& focus=f.follow?f.follow->state:s.state;
+        const V up=normalized(focus.position);
         const V east=normalized(cross3({0,0,1},up));
         f.place.up=rotate(up);
         f.place.east=rotate(east);
         f.place.south=rotate(cross3(east,up));
-        f.place.altitude=s.altitude();
-        const auto axes=s.localBasis();
-        f.pose={{0,s.altitude(),0},axes[0],axes[1],axes[2]};
+        f.place.altitude=norm(focus.position)-solar::earthRadius;
+        f.pose=f.rigid(s.state.position,s.attitude.orientation,s.planeDegrees);
     } else if (a.entry && !(a.orbital && a.entry->phase==solar::EntryFlight::Phase::ready)) {
         const auto& e=*a.entry;
         f.locate(e.state);
@@ -142,9 +156,15 @@ Frame frame(const Atlas& a) {
     }
     if (f.rocket) f.size=f.rocket->height(f.active);
     f.framing=f.size;
-    if (a.ascent && !a.blueprint && f.active) {
-        const double dt=f.time-a.ascent->lastSeparationTime;
-        f.framing+=f.rocket->stages[f.active-1].height()*std::exp(-.65*dt);
+    if (f.follow) {
+        f.framing=std::max(6.,f.follow->length+f.follow->radius);
+        // The camera follows the visible midpoint. A depleted stage's
+        // center of mass can be much closer to the engine than its nose.
+        if (f.follow->kind!=solar::Fragment::Kind::attachment) {
+            const auto pose=f.rigid(f.follow->state.position,f.follow->orientation,
+                                    a.ascent->planeDegrees,f.follow->origin);
+            f.focusOffset=pose.base+.5*f.follow->length*pose.y-V{0,f.place.altitude,0};
+        }
     }
     return f;
 }
@@ -154,15 +174,41 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     if (a.atCenter()) return spaceport::camera(width,height);
     const bool aircraft=a.airframe || a.plane;
     const bool centered=a.assembling() || aircraft || a.exploring || a.cinematic;
-    const double cx=width*.5+(centered?0:105*scale);
+    const double cx=width*.5+(centered?0:a.ascent?10*scale:105*scale);
     const double cy=height*.5+(centered?0:15*scale);
     const double focus=height*1.035;
-    const V target=f.pose.base+(aircraft?1.5:f.size-.51*f.framing)*f.pose.y+V{0,f.size*chase.lift,0};
+    V target=f.follow?f.focusOffset+V{0,f.place.altitude+f.framing*chase.lift,0}:
+        f.pose.base+(aircraft?1.5:f.size-.51*f.framing)*f.pose.y+V{0,f.size*chase.lift,0};
+    double framing=f.framing;
+    if (a.ascent && !a.blueprint && !a.ascent->debris.pieces.empty()) {
+        // Show both sides of a separation briefly, then ease back to the
+        // selected body. A manual selection of a small fin stays close.
+        const auto& d=a.ascent->debris;
+        const auto& last=d.pieces.back();
+        const double age=d.broken()?d.elapsed:f.time-a.ascent->lastSeparationTime;
+        if (age>=0 && age<4 && (!f.follow || a.debrisFocus<0 ||
+            (f.follow==&last && !d.broken()))) {
+            const auto pose=f.rigid(last.state.position,last.orientation,a.ascent->planeDegrees,last.origin);
+            const V other=last.kind==solar::Fragment::Kind::attachment?
+                f.local(solar::launchFrame(last.state.position,a.ascent->planeDegrees)-solar::earthRadius*f.place.up):
+                pose.base+.5*last.length*pose.y;
+            const V primary=d.broken()?f.focusOffset+V{0,f.place.altitude,0}:f.pose.base+.5*f.size*f.pose.y;
+            const double length=d.broken()?f.follow->length:f.size;
+            const auto delta=other-primary;
+            const double separation=norm(delta);
+            const double t=std::clamp((4.-age)/2.5,0.,1.);
+            const double blend=t*t*(3-2*t);
+            const double shift=std::clamp(.5+(last.length-length)/std::max(1.,4*separation),0.,1.);
+            const V mid=primary+shift*delta;
+            target=target+blend*(mid+V{0,f.framing*chase.lift,0}-target);
+            framing=std::lerp(framing,std::max(framing,separation+.5*(last.length+length)),blend);
+        }
+    }
     double span=std::max(80.,height-(a.blueprint?253:centered?215:322)*scale);
     if (a.airframe) span=std::min(span,width-2*std::clamp(width*.248,198*scale,248*scale)-45*scale);
     if (a.layout) span=std::min(height-185*scale,a.airframe?width-400*scale:1.55*(width-420*scale));
     const double zoom=a.exploring?std::min(2.,chase.zoom):chase.zoom;
-    double distance=zoom*f.framing*focus/(std::max(80.,span)*(a.airframe?.98:aircraft?.73:a.blueprint?.90:.85));
+    double distance=zoom*framing*focus/(std::max(80.,span)*(a.airframe?.98:aircraft?.73:a.blueprint?.90:.85));
     if (a.assembling()) distance=std::min(distance,a.airframe?88.:std::max(115.,2.55*f.size));
     const double yaw=chase.yaw-(a.plane && !a.airframe?a.plane->heading*rad:0.);
     // Keep the horizon in the upper half of the frame as the limb drops.
@@ -218,11 +264,15 @@ struct Stack {
     std::optional<solar::Rocket> design;
     solar::Deflection controls{};
     solar::Stress damage{};
+    double pitch=0,yaw=0;
     int index=-1,highlight=-1;
     const Mesh& get(const solar::Rocket& r,const Frame& f,int selected) {
-        if (design!=r || index!=f.active || highlight!=selected || controls!=f.controls || damage!=f.damage) {
+        if (design!=r || index!=f.active || highlight!=selected || controls!=f.controls ||
+            damage!=f.damage || pitch!=f.jointPitch || yaw!=f.jointYaw) {
             mesh.clear();
-            rocket(mesh,r,f.active,selected,f.controls,f.damage);
+            pitch=f.jointPitch;
+            yaw=f.jointYaw;
+            rocket(mesh,r,f.active,selected,f.controls,f.damage,pitch,yaw);
             design=r;
             controls=f.controls;
             damage=f.damage;
@@ -233,12 +283,65 @@ struct Stack {
     }
 };
 
+struct Wreckage {
+    struct Key {
+        solar::Fragment::Kind kind;
+        int stage,group,copy;
+        bool operator==(const Key&) const = default;
+    };
+    std::optional<solar::Rocket> design;
+    std::vector<Key> keys;
+    std::vector<Mesh> meshes;
+    void update(const solar::Ascent& s) {
+        const auto& pieces=s.debris.pieces;
+        std::vector<Key> current;
+        for (const auto& p:pieces) current.push_back({p.kind,p.stage,p.group,p.copy});
+        if (design==s.design && current==keys) return;
+        design=s.design;
+        keys=std::move(current);
+        meshes.resize(pieces.size());
+        const int core=s.debris.coreIndex();
+        for (int i=0;i<int(pieces.size());++i) {
+            meshes[i].clear();
+            const auto* other=core<0?nullptr:i==core?&pieces.back():&pieces[core];
+            fragmentMesh(meshes[i],s.design,pieces[i],other);
+        }
+    }
+};
+
+template<class Renderer>
+void fragments(Renderer& buffer,const solar::Ascent& s,const Frame& f) {
+    static thread_local Wreckage cache;
+    cache.update(s);
+    const auto& pieces=s.debris.pieces;
+    for (std::size_t i=0;i<pieces.size();++i) {
+        const auto& p=pieces[i];
+        const auto pose=f.rigid(p.state.position,p.orientation,s.planeDegrees,p.origin);
+        const auto& shape=cache.meshes[i];
+        if (norm(pose.base-V{0,f.place.altitude,0})>std::max(5000.,p.length*1500)) continue;
+        if (p.altitude()<110 && f.place.altitude<500) buffer.draw(shape,pose,Paint::shadow);
+        buffer.draw(shape,pose);
+        if (p.kind==solar::Fragment::Kind::core && s.debris.elapsed<.65) {
+            Mesh flash;
+            separation(flash,s.debris.elapsed);
+            auto origin=pose;
+            origin.base=pose.apply({p.origin.y,p.origin.x,-p.origin.z});
+            if (!flash.faces.empty()) buffer.draw(flash,origin,Paint::glow);
+        }
+    }
+}
+
 template<class Renderer>
 void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
     const auto& pose=f.pose;
     const Mesh* ship;
     Mesh exhaust,smoke,flash;
     if (f.rocket) {
+        if (!a.blueprint && a.ascent && !a.ascent->debris.pieces.empty()) {
+            fragments(buffer,*a.ascent,f);
+            if (a.ascent->debris.broken() ||
+                norm(pose.base-V{0,f.place.altitude,0})>f.size*1500.) return;
+        }
         static thread_local Stack cache;
         if (a.blueprint && a.layout && a.layout->ghost) {
             auto preview=*a.blueprint;
@@ -247,23 +350,11 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
         } else ship=&cache.get(*f.rocket,f,a.blueprint && !a.testingControls?a.selectedStage:-1);
         const auto& stage=f.rocket->stages[f.active];
         for (int i=0;i<stage.engines;++i)
-            plume(exhaust,bell(stage,i),bellRadius(stage),f.time,f.power,f.place.altitude,f.controls);
-        if (f.power>0) attached::boosterPlumes(exhaust,*f.rocket,f.active,f.time,f.power,f.place.altitude);
+            plume(exhaust,bell(stage,i),bellRadius(stage),f.time,f.power,pose.base.y,f.controls);
+        if (f.power>0) attached::boosterPlumes(exhaust,*f.rocket,f.active,f.time,f.power,pose.base.y);
         if (!a.blueprint && a.ascent && f.active && a.ascent->lastSeparationTime>=0) {
-            // The spent stage is a visual cue. Its future orbit is not propagated.
             const double dt=f.time-a.ascent->lastSeparationTime;
-            if (dt>=0 && dt<6) {
-                Mesh debris;
-                const auto& spent=f.rocket->stages[f.active-1];
-                spentStage(debris,spent);
-                attached::stage(debris,*f.rocket,f.active-1);
-                auto falling=pose;
-                falling.base=pose.base-(spent.height()+dt*(2+5*dt))*pose.y;
-                falling.y=std::cos(.07*dt)*pose.y+std::sin(.07*dt)*pose.x;
-                falling.x=cross3(falling.y,pose.z);
-                buffer.draw(debris,falling);
-                separation(flash,dt);
-            }
+            if (dt>=0 && dt<1.) separation(flash,dt);
         }
     } else if (f.hopper) {
         static const Mesh lander=[] { Mesh m; hopper(m); return m; }();

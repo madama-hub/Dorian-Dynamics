@@ -7,8 +7,8 @@
 #include <vector>
 
 namespace solar {
-// Fictional components. SI throughout. Engine thrust and exhaust speed are
-// constant with altitude. Tank capacity is combined usable propellant mass.
+// Fictional components. SI throughout. Engine ratings are at sea level.
+// Tank capacity is combined usable propellant mass.
 struct Engine { const char* name; double thrust, exhaustSpeed, mass; };
 struct Tank { const char* name; double capacity, dryMass, height; };
 
@@ -67,7 +67,7 @@ struct RocketBody {
     Vec3 momentum(Vec3 omega) const;
     Vec3 acceleration(Vec3 torque,Vec3 omega) const;
     RocketLoads loads(double thrust,double density,Vec3 airVelocity,Vec3 omega={},
-                      Deflection deflection={}) const;
+                      Deflection deflection={},double dragFactor=1.) const;
 };
 
 struct Rocket {
@@ -85,8 +85,8 @@ struct Rocket {
     double stageDeltaV(int index) const;
     double stageDryMass(int index) const;
     double stageCapacity(int index) const;
-    double stageThrust(int index) const;
-    double stageExhaustSpeed(int index) const;
+    double stageThrust(int index,double pressure=101325.) const;
+    double stageExhaustSpeed(int index,double pressure=101325.) const;
     double dragArea(int active=0) const;
     RocketBody body(int active=0,double activeFill=1.) const;
     double height(int active=0) const;

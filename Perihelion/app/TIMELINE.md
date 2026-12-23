@@ -1,6 +1,12 @@
-# Rewinding a simulation · Perihelion 0.3 through 0.30
+# Rewinding a simulation · Perihelion 0.3 through 0.31
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+## Stability and fragments in 0.31
+
+Mission version 12 stores rocket control mode, rate targets, direct stick input when applicable, flexible joint angles, rates and load, plus the debris field and camera selection. The field stores spin, orientation, mass, geometry, position, velocity, age and contact status. A fragment continues moving after structural failure while the failed vehicle's clock preserves the breakup instant. Aircraft flight record 4 distinguishes guidance, SAS hold and direct inputs. Active saves reopen paused.
+
+Versions 8 through 11 remain readable. For active older ascents and capsule returns, the reader checks the saved air data against the old exponential atmosphere before evaluating the new atmosphere. Older flights start with aligned joints and no retroactively generated fragments. Integrated heat and historical maxima carry forward. [Try the checkpoint comparisons](../experiments/01-solar-system/DYNAMICS.md#replays-on-this-mac).
 
 ## Actuators in 0.30
 

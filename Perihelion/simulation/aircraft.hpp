@@ -69,7 +69,9 @@ struct PlaneFlight {
     Aircraft design;
     Phase phase=Phase::ready;
     Strike strike=Strike::none;
-    bool paused=false,automatic=true,stalled=false;
+    // Guidance commands attitude hold. With guidance off the pilot can
+    // command angles (sas) or actual elevator and aileron targets (!sas).
+    bool paused=false,automatic=true,sas=true,stalled=false;
     int rate=2;
     double x=0,y=0,z=0,vx=0,vy=0,vz=0;
     double pitch=0,bank=0,heading=0,pitchTarget=0,bankTarget=0;
@@ -94,6 +96,7 @@ struct PlaneFlight {
     void adjust(double power,double pitchDegrees,double bankDegrees=0);
     void setFlaps(int degrees);
     void rudder(double deltaDegrees);
+    void setSas(bool enabled);
     void setAutopilot(bool enabled);
     void advance(std::chrono::nanoseconds elapsed);
 private:

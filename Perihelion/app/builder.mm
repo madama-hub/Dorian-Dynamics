@@ -232,7 +232,7 @@ void vehicle(const Atlas& a,const Layout& l,Action hovered) {
     if (title) text(@"VEHICLE",x+15,divider-19,11,dim,0,true,1,true);
     const double metricY=divider-(title?43:16);
     const double large=l.p>266?21:17;
-    text(@"IDEAL Δv",x+15,metricY,10,dim,0,true,.6,true);
+    text(@"SEA LEVEL Δv",x+15,metricY,10,dim,0,true,.6,true);
     text(@"LIFTOFF TWR",x+l.p*.54,metricY,10,dim,0,true,.6,true);
     text(number(r.deltaV(),@"%.0f m/s"),x+15,metricY-23,large,r.deltaV()<targetDv?amber:mint,0,true,0,true);
     text(number(r.twr(),@"%.2f"),x+l.p*.54,metricY-23,large,r.twr()>1?white:danger,0,true,0,true);
@@ -263,15 +263,19 @@ void vehicle(const Atlas& a,const Layout& l,Action hovered) {
         box(NSMakeRect(x+10,l.bottom+10,l.p-20,summaryH-10),9,0x132c35,.86,.10);
         text([NSString stringWithFormat:@"STAGE %02d",l.selected+1],x+22,y-18,11,mint,0,true,.8,true);
         text(l.selected==0?@"Booster":l.selected==l.count-1?@"Upper stage":@"Core stage",end-22,y-18,11,mint,1);
-        const int rows=summaryH>=118?3:2;
+        const int rows=summaryH>=118?4:2;
         auto detail=[&](int i,NSString* key,NSString* value) {
             const double lineY=y-44-(summaryH-70)*i/(rows-1);
             text(key,x+22,lineY,12,dim);
             text(value,end-22,lineY,12,white,1,true);
         };
-        detail(0,@"Thrust",number(r.stageThrust(l.selected)/1000,@"%.0f kN"));
+        detail(0,@"Thrust · SL",number(r.stageThrust(l.selected)/1000,@"%.0f kN"));
         detail(1,@"Dry mass",tonnes(r.stageDryMass(l.selected)));
-        if (rows==3) detail(2,@"Propellant",tonnes(r.stageCapacity(l.selected)));
+        if (rows==4) {
+            detail(2,@"Propellant",tonnes(r.stageCapacity(l.selected)));
+            detail(3,@"Isp · SL / vac",[NSString stringWithFormat:@"%.0f / %.0f s",
+                   r.stageExhaustSpeed(l.selected)/9.80665,r.stageExhaustSpeed(l.selected,0)/9.80665]);
+        }
     }
 }
 
@@ -344,6 +348,7 @@ void perform(Atlas& a,Action action) {
                 a.blueprint.reset();
                 a.entry.reset();
                 a.orbital.reset();
+                a.resetInstruments();
                 a.ascent.emplace(a.design);
             }
             return;

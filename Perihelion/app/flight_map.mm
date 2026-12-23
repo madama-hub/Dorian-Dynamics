@@ -34,11 +34,17 @@ Sample read(const Atlas& a) {
         const auto& f=*a.ascent;
         using Phase=solar::Ascent::Phase;
         const bool ready=f.phase==Phase::ready;
+        if (const auto* part=a.followedPiece()) {
+            return {{solar::launchFrame(part->state.position,a.launchInclination),
+                     solar::launchFrame(part->state.velocity,a.launchInclination)},
+                    part->landed?@"Debris on ground":@"Detached body",f.seconds()+f.debris.elapsed,
+                    double(f.rates[f.rate]),false,f.paused,f.done() && !a.debrisRunning()};
+        }
         NSString* title=ready?@"Launchpad":f.done()?@"Ascent ended":f.phase==Phase::coast?@"Coasting":
             [NSString stringWithFormat:@"Ascent   /   Stage %d",f.stage()];
         return {{solar::launchFrame(f.state.position,a.launchInclination),
-                 solar::launchFrame(f.state.velocity,a.launchInclination)},title,f.seconds(),
-                double(f.rates[f.rate]),ready,f.paused,f.done()};
+                 solar::launchFrame(f.state.velocity,a.launchInclination)},title,f.seconds()+f.debris.elapsed,
+                double(f.rates[f.rate]),ready,f.paused,f.done() && !a.debrisRunning()};
     }
     if (a.entry) {
         const auto& f=*a.entry;
@@ -202,7 +208,7 @@ void plot(const Atlas& a,const Sample& s,const Guide& g,NSSize size) {
     line(p.x,p.y,x,y,sky,1,3);
     line(p.x,p.y,x,y,mint,.95,1.3);
     box(NSMakeRect(x-35,y-11,70,22),7,panel,.97,.18);
-    text(far?@"Far side":@"Vehicle",x,y,11,mint,.5,false,0,true);
+    text(far?@"Far side":a.followedPiece()?@"Debris":@"Vehicle",x,y,11,mint,.5,false,0,true);
     glow(p.x,p.y,25,mint,.54);
     dotAt(p.x,p.y,9,sky,1);
     dotAt(p.x,p.y,6,mint,1);
@@ -274,6 +280,8 @@ std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
         {Action::fit,NSMakeRect(w-244,y,63,34),@"Fit"},
         {Action::orbitalMap,NSMakeRect(w-173,y,147,34),@"Flight view    M"}
     };
+    if (a.ascent && !a.ascent->debris.pieces.empty())
+        items.push_back({Action::cycleDebris,NSMakeRect(w-211,39,170,34),@"Cycle bodies    ⇥"});
     if (!s.done) {
         items.push_back({Action::slower,NSMakeRect(40,39,35,34),@"−"});
         items.push_back({Action::faster,NSMakeRect(184,39,35,34),@"+"});
@@ -311,7 +319,7 @@ void instruments(const Atlas& a,const Sample& s,const Guide& g,NSSize size,Actio
     else text(@"Flight ended",43,56,13,white,0,false,0,true);
     if (a.orbital && !a.entry) {
         if (w>=940) text(a.orbital->provisional?@"Both actions commit this flight":@"Map actions",324,56,12,dim);
-    } else {
+    } else if (!a.ascent || a.ascent->debris.pieces.empty()) {
         NSString* note=s.ready?(a.entry && !a.entry->valid?@"Deorbit unavailable":@"Return to start"):
             s.done?@"M to return to the vehicle":g.impact?@"Guide ends at the spherical Earth surface":
             @"Space to pause or resume";

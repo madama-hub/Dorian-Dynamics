@@ -2,6 +2,12 @@
 
 **Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
 
+## Dynamic stability, atmosphere and debris in 0.31
+
+- [stability.cpp](Perihelion/simulation/stability.cpp) integrates paired pitch tests from the forces in [aircraft.cpp](Perihelion/simulation/aircraft.cpp) and [rocket.cpp](Perihelion/simulation/rocket.cpp). [lab.mm](Perihelion/app/lab.mm) caches the time histories and uses the selected time to pose the 3D preview.
+- [atmosphere.hpp](Perihelion/simulation/atmosphere.hpp) supplies air properties. [ascent.cpp](Perihelion/simulation/ascent.cpp) handles stabilization, flexible joints and firing order. [debris.cpp](Perihelion/simulation/debris.cpp) propagates the released bodies. [flight_state.cpp](Perihelion/simulation/flight_state.cpp) persists their trajectories and hardware state.
+- [mission.mm](Perihelion/app/mission.mm) connects the flight controls to the instruments. [landscape.mm](Perihelion/app/landscape.mm) follows the selected body while [flight_map.mm](Perihelion/app/flight_map.mm) shows its gravity-only forecast. [flight_film.mm](Perihelion/app/tests/flight_film.mm) records a demonstration directly from the simulation. See [measurements and replays](Perihelion/experiments/01-solar-system/DYNAMICS.md).
+
 ## Flight controls and structural limits in 0.30
 
 - [controls.hpp](Perihelion/simulation/controls.hpp) defines the angles, the most loaded member and the result of a fixed-control pitch test. The [Flight lab](Perihelion/app/lab.mm) asks the aircraft or rocket force model to evaluate each point on the plot.
@@ -30,7 +36,7 @@ The synthetic examples further down explain the foundational code. They run in s
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.30 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.31 belong to episode 01.
 
 ```text
 Dorian Dynamics/

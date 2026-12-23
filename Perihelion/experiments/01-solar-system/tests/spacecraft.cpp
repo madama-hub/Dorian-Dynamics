@@ -89,10 +89,11 @@ static void launchAndHop() {
     check(hold.waiting && hold.mass()==122000 && hold.state!=manual.state,"Unpowered staging coast");
     check(guided.stage()==2 && guided.lastSeparationTime==150 && guided.mass()==92000 &&
           manual.separate() && manual.mass()==92000 && manual.state==guided.state,"Stage separation");
-    guided.advance(900s);
-    manual.advance(900s);
+    guided.advance(1050s);
+    manual.advance(1050s);
     check(guided.success() && manual.success() && manual.state==guided.state &&
-          std::abs(guided.altitude()-284215)<2,"Gimballed reference ascent changed");
+          guided.seconds()==1068.75 && std::abs(guided.altitude()-327498)<2,
+          "Pressure-dependent reference ascent changed");
     check(guided.heatLoad>0 && guided.peakHeatRate>guided.heatRate,"Ascent heating");
 
     EntryFlight entry(guided.state);

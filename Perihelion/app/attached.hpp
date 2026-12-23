@@ -15,7 +15,9 @@ double radius(const solar::Aircraft&,double station,double angle);
 three::V handle(const solar::Aircraft&,int category,int side=1);
 
 // baseY is relative to the bottom of the current stack, or zero for debris.
-void stage(three::Mesh&,const solar::Rocket&,int index,double baseY=0,solar::Stress={});
+void stage(three::Mesh&,const solar::Rocket&,int index,double baseY=0,solar::Stress={},
+           int omitGroup=-1,int omitCopy=0);
+void loosePart(three::Mesh&,const solar::Rocket&,int group,int copy,double baseY);
 void boosterPlumes(three::Mesh&,const solar::Rocket&,int active,double time,double power,double altitude);
 void plane(three::Mesh&,const solar::Aircraft&,solar::Stress={});
 } // namespace viewer::attached

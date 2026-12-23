@@ -4,6 +4,7 @@
 #include "orbital_flight.hpp"
 #include "world.hpp"
 #include "lab.hpp"
+#include "atmosphere.hpp"
 
 #include <numbers>
 
@@ -11,8 +12,27 @@ namespace viewer::missionView {
 using namespace drawing;
 namespace {
 using Up=solar::Ascent::Phase;
+using SAS=solar::Ascent::SAS;
 using Down=solar::EntryFlight::Phase;
 constexpr Color mint=0x75edc1, gold=0xffc882, danger=0xff886e, panel=0x091626;
+
+NSString* steering(const solar::Ascent& f) {
+    if (f.autopilot) return @"SAS · Guided";
+    if (f.sas==SAS::direct) return @"SAS off · Direct";
+    if (f.sas==SAS::free) return @"Rate control";
+    return f.sas==SAS::hold?@"SAS · Hold":@"SAS · Prograde";
+}
+
+NSString* partName(const solar::Fragment& piece) {
+    using K=solar::Fragment::Kind;
+    switch (piece.kind) {
+        case K::spent: return [NSString stringWithFormat:@"Spent stage %d",piece.stage+1];
+        case K::attachment: return [NSString stringWithFormat:@"Part %d.%d",piece.group+1,piece.copy+1];
+        case K::engines: return @"Engine cluster";
+        case K::upper: return @"Upper stack";
+        case K::core: return @"Broken core";
+    }
+}
 
 struct Presentation {
     bool ready, done, success, paused;
@@ -27,7 +47,14 @@ Presentation read(const Atlas& a) {
         NSString* name=@[@"On the pad",@"First stage",@"Upper stage",@"Coast to apogee",@"Orbit achieved",@"Ascent failed"][int(f.phase)];
         if (f.phase==Up::booster || f.phase==Up::upper)
             name=f.waiting?@"Coasting  ·  Stage empty":[NSString stringWithFormat:@"Stage %d of %zu",f.stage(),f.design.stages.size()];
-        return {f.phase==Up::ready,f.done(),f.success(),f.paused,f.rates[f.rate],f.seconds(),f.altitude(),
+        if (const auto* part=a.followedPiece()) {
+            const auto v=part->state.velocity,r=part->state.position;
+            const double vertical=(r.x*v.x+r.y*v.y+r.z*v.z)/norm(r);
+            return {false,f.done(),f.success(),f.paused,f.rates[f.rate],f.seconds()+f.debris.elapsed,
+                    part->altitude(),part->speed(),vertical,solar::atmosphere::pressure(part->altitude(),part->speed()),
+                    0,0,partName(*part)};
+        }
+        return {f.phase==Up::ready,f.done(),f.success(),f.paused,f.rates[f.rate],f.seconds()+f.debris.elapsed,f.altitude(),
                 f.speed(),f.radialSpeed(),f.dynamicPressure,f.load,f.peakQ,name};
     }
     const auto& f=*a.entry;
@@ -55,9 +82,19 @@ std::vector<Button> buttons(const Atlas& a, NSSize size,const Presentation& p) {
     };
     if (a.ascent && !running)
         result.push_back({Action::buildRocket,NSMakeRect(w-423,size.height-65,135,36),@"Build rocket   W"});
-    if (a.ascent && !p.done)
-        result.push_back({Action::toggleGimbal,NSMakeRect(w-213,120,174,29),
+    result.push_back({Action::flightData,NSMakeRect(143,size.height-142,91,26),
+                      a.flightData?@"Flight   I":@"Air data   I"});
+    if (a.ascent && !p.done) {
+        result.push_back({Action::toggleGimbal,NSMakeRect(w-226,117,200,29),
                           a.ascent->gimbalEnabled?@"Gimbal on    G":@"Gimbal locked    G"});
+        result.push_back({Action::cycleSas,NSMakeRect(w-226,152,200,29),
+                          [NSString stringWithFormat:@"%@    T",steering(*a.ascent)]});
+    }
+    if (a.ascent && !a.ascent->debris.pieces.empty()) {
+        result.push_back({Action::cycleDebris,NSMakeRect(w-226,p.done?117:326,200,29),
+                          [NSString stringWithFormat:@"Cycle bodies  ·  %zu    ⇥",
+                           a.ascent->debris.pieces.size()+!a.ascent->debris.broken()]});
+    }
     if (a.ascent && p.ready && size.height>=605) {
         result.push_back({Action::bankLeft,NSMakeRect(43,size.height-474,38,28),@"Q −"});
         result.push_back({Action::bankRight,NSMakeRect(192,size.height-474,38,28),@"+ E"});
@@ -66,7 +103,9 @@ std::vector<Button> buttons(const Atlas& a, NSSize size,const Presentation& p) {
     if (a.ascent && running && w>=980)
         result.push_back({Action::groundAuto,NSMakeRect(w-562,size.height-65,128,36),
             a.ascent->autopilot?@"Guidance   A":@"Manual   A"});
-    if (running || allowed(a)) {
+    if (a.debrisRunning() && p.done)
+        result.push_back({Action::play,NSMakeRect(w-206,40,162,40),p.paused?@"Resume   Space":@"Pause   Space"});
+    else if (running || allowed(a)) {
         const auto label=p.ready?(a.ascent?@"Launch    ↵":@"Deorbit    ↵"):
             p.done?(a.ascent?(p.success?@"Enter orbit   ↵":@"Retry   ↵"):@"Finish   ↵"):
             p.paused?@"Resume   Space":@"Pause   Space";
@@ -78,7 +117,7 @@ std::vector<Button> buttons(const Atlas& a, NSSize size,const Presentation& p) {
 void instruments(const Atlas& a, const Presentation& p, NSSize size) {
     double h=size.height, w=size.width;
     const auto color=p.done&&!p.success?danger:mint;
-    const auto cx=(w+232)*.5;
+    const auto cx=w>=1030?w*.5+10:(w+232)*.5;
     const bool tall=h>655;
     text(@"P E R I H E L I O N",29,h-39,11,cyan,0,false,.65,true);
     text(a.ascent?@"Orbital launch":@"Capsule return",27,h-74,25,white,0,false,0,true);
@@ -94,22 +133,54 @@ void instruments(const Atlas& a, const Presentation& p, NSSize size) {
         text(name,43,y,12,dim);
         text(value,231,y,12,c,1,true);
     };
-    row(0,@"Speed",[NSString stringWithFormat:@"%.1f m/s",p.speed]);
-    row(1,@"Climb rate",[NSString stringWithFormat:@"%+.1f m/s",p.vertical]);
-    row(2,@"Load",[NSString stringWithFormat:@"%.2f g",p.load],p.load>5?gold:white);
-    row(3,@"Dynamic q",[NSString stringWithFormat:@"%.2f kPa",p.pressure*.001]);
-    row(4,@"Peak q",[NSString stringWithFormat:@"%.2f kPa",p.peakQ*.001]);
+    const auto* part=a.followedPiece();
+    const double z=a.entry?a.entry->altitude():p.altitude;
+    const auto air=solar::atmosphere::sample(z);
+    const bool continuum=z<=86000.;
+    const double mach=p.speed/air.soundSpeed;
+    const auto machLabel=continuum?[NSString stringWithFormat:@"Mach %.2f",mach]:@"Speed";
+    row(0,machLabel,[NSString stringWithFormat:@"%.1f m/s",p.speed],continuum && mach>=.8 && mach<=1.2?gold:white);
+    if (!a.flightData) row(1,@"Climb rate",[NSString stringWithFormat:@"%+.1f m/s",p.vertical]);
+    if (a.flightData) {
+        row(1,@"Temperature",continuum?[NSString stringWithFormat:@"%.1f K",air.temperature]:@"—");
+        row(2,@"Sound speed",continuum?[NSString stringWithFormat:@"%.1f m/s",air.soundSpeed]:@"—");
+        row(3,@"Air density",[NSString stringWithFormat:@"%.3g kg/m³",air.density]);
+        row(4,@"Static p",air.pressure>=1000?[NSString stringWithFormat:@"%.2f kPa",air.pressure*.001]:
+                                           [NSString stringWithFormat:@"%.3g Pa",air.pressure]);
+        row(5,@"Dynamic q",[NSString stringWithFormat:@"%.3f kPa",p.pressure*.001],cyan);
+        if (a.ascent && !part) {
+            row(6,@"Drag factor",continuum?[NSString stringWithFormat:@"%.3f×",solar::atmosphere::dragFactor(mach)]:@"—");
+            row(7,@"Engine Isp",[NSString stringWithFormat:@"%.1f s",a.ascent->isp()],gold);
+        } else {
+            row(6,@"Climb rate",[NSString stringWithFormat:@"%+.1f m/s",p.vertical]);
+            row(7,@"Model",continuum?@"Layered":air.density>0?@"Thin air":@"Vacuum",gold);
+        }
+    } else if (part) {
+        row(2,@"Mass",[NSString stringWithFormat:@"%.1f kg",part->mass]);
+        row(3,@"Dynamic q",[NSString stringWithFormat:@"%.2f kPa",p.pressure*.001]);
+        row(4,@"Spin",[NSString stringWithFormat:@"%.1f°/s",norm(part->omega)*180/std::numbers::pi]);
+        row(5,@"Time detached",[NSString stringWithFormat:@"%.2f s",part->age],cyan);
+        row(6,@"Bodies",[NSString stringWithFormat:@"%zu",a.ascent->debris.pieces.size()+!a.ascent->debris.broken()]);
+        row(7,part->landed?@"Impact speed":@"Status",part->landed?
+            [NSString stringWithFormat:@"%.1f m/s",part->impactSpeed]:@"Free flight",gold);
+    } else {
+        row(2,@"Load",[NSString stringWithFormat:@"%.2f g",p.load],p.load>5?gold:white);
+        row(3,@"Dynamic q",[NSString stringWithFormat:@"%.2f kPa",p.pressure*.001]);
+        row(4,@"Peak q",[NSString stringWithFormat:@"%.2f kPa",p.peakQ*.001]);
+    }
     if (a.ascent) {
         const auto& f=*a.ascent;
-        row(5,@"Stage fuel",[NSString stringWithFormat:@"%.2f t",f.stageFuel()*.001],cyan);
-        row(6,@"Thrust",[NSString stringWithFormat:@"%.0f kN",f.thrust*.001]);
-        row(7,f.success()?@"Insertion Δv":@"Pitch from up",f.success()?
-            [NSString stringWithFormat:@"%.1f m/s",f.insertionDv]:
-            [NSString stringWithFormat:@"%.1f°",f.tilt],gold);
+        if (!a.flightData && !part) {
+            row(5,@"Stage fuel",[NSString stringWithFormat:@"%.2f t",f.stageFuel()*.001],cyan);
+            row(6,@"Thrust",[NSString stringWithFormat:@"%.0f kN",f.thrust*.001]);
+            row(7,f.success()?@"Insertion Δv":@"Pitch from up",f.success()?
+                [NSString stringWithFormat:@"%.1f m/s",f.insertionDv]:
+                [NSString stringWithFormat:@"%.1f°",f.tilt],gold);
+        }
         if (p.ready && h>=605) {
             box(NSMakeRect(26,h-487,221,61),12,panel,.92,.17);
             text([NSString stringWithFormat:@"Plane %d°",a.launchInclination],136,h-460,12,white,.5,true);
-        } else if (tall) {
+        } else if (tall && !part) {
             // Trace real height against mission time, including the coast.
             const double b=h-531;
             box(NSMakeRect(26,b,221,105),14,panel,.92,.17);
@@ -129,30 +200,33 @@ void instruments(const Atlas& a, const Presentation& p, NSSize size) {
             [trace stroke];
             dotAt(end.x,end.y,3.8,color,1);
         }
-    } else {
+    } else if (!a.flightData) {
         const auto& f=*a.entry;
         row(5,@"Peak load",[NSString stringWithFormat:@"%.2f g",f.peakLoad],gold);
         row(6,@"Deorbit Δv",f.valid?[NSString stringWithFormat:@"%.1f m/s",std::hypot(f.burn.prograde,f.burn.radial)]:@"—",gold);
         row(7,@"Chute",f.phase==Down::chute || f.success()?@"Open":@"Packed",cyan);
     }
-    if (w>=1030 && (a.entry || (a.ascent && !p.ready))) {
+    if (w>=1030 && (a.entry || (a.ascent && !part && !p.ready && h>=585))) {
         const double heat=a.ascent?a.ascent->heatRate:a.entry->heatRate;
         const double peak=a.ascent?a.ascent->peakHeatRate:a.entry->peakHeatRate;
         const double heatLoad=a.ascent?a.ascent->heatLoad:a.entry->heatLoad;
-        box(NSMakeRect(w-226,h-(a.ascent?355:216),200,a.ascent?249:110),14,panel,.90,.16);
+        const bool legend=a.ascent && h>=725;
+        box(NSMakeRect(w-226,h-(legend?355:216),200,legend?249:110),14,panel,.90,.16);
         text(@"THERMAL ESTIMATE",w-211,h-129,10,dim,0,true,1,true);
         text([NSString stringWithFormat:@"%.1f kW/m²",heat*.001],w-211,h-157,20,heat>1e5?gold:mint,0,true,0,true);
         text([NSString stringWithFormat:@"Peak   %.1f kW/m²",peak*.001],w-211,h-181,12,white,0,true);
         text([NSString stringWithFormat:@"Load   %.2f MJ/m²",heatLoad*1e-6],w-211,h-200,12,white,0,true);
-        if (a.ascent) {
+        if (legend) {
             const auto& f=*a.ascent;
             line(w-211,h-218,w-41,h-218,dim,.4);
-            text(f.autopilot?@"GUIDANCE":@"MANUAL",w-211,h-237,10,cyan,0,true,1,true);
+            text(steering(f).uppercaseString,w-211,h-237,10,cyan,0,true,1,true);
             text([NSString stringWithFormat:@"↑ ↓  Throttle  %3.0f%%",100*f.throttle],w-211,h-259,12,white,0,true);
             text([NSString stringWithFormat:@"← →  Pitch  %+6.1f°",f.tilt],w-211,h-280,12,white,0,true);
             text([NSString stringWithFormat:@"Q E  Yaw    %+6.1f°",f.yaw],w-211,h-301,12,white,0,true);
             text([NSString stringWithFormat:@"Z X  Roll   %+6.1f°",f.roll],w-211,h-322,12,white,0,true);
-            text([NSString stringWithFormat:@"Rate  %.2f°/s",f.angularRate()],w-211,h-341,11,dim,0,true);
+            text(f.sas==SAS::direct?[NSString stringWithFormat:@"Stick %+.0f %+.0f %+.0f %%",100*f.stick.z,-100*f.stick.y,100*f.stick.x]:
+                 f.sas==SAS::free?[NSString stringWithFormat:@"Cmd  %+.0f  %+.0f  %+.0f °/s",f.pitchRate,f.yawRate,f.rollRate]:
+                 [NSString stringWithFormat:@"Rate  %.2f°/s",f.angularRate()],w-211,h-341,11,dim,0,true);
         }
     }
     box(NSMakeRect(cx-197,h-151,394,72),13,panel,.86,.14);
@@ -185,17 +259,27 @@ void instruments(const Atlas& a, const Presentation& p, NSSize size) {
             case Down::crashed: info=@"Touchdown above limits   ·   Reset to retry"; break;
         }
     }
+    if (a.ascent && !p.done && !p.ready && !a.ascent->waiting && !a.ascent->autopilot &&
+        (a.ascent->sas==SAS::direct || a.ascent->sas==SAS::free))
+        info=a.ascent->sas==SAS::direct?@"Direct stick   ·   0 centers   ·   A for guidance":
+                                        @"Rate commands   ·   0 stops rotation   ·   A for guidance";
     if (a.ascent && a.ascent->stress.failed())
-        info=[NSString stringWithFormat:@"%@ exceeded its load limit",lab::member(a.ascent->stress)];
+        info=[NSString stringWithFormat:@"%@ exceeded its load limit",
+              a.ascent->joint.failed()?@"Stage joint":lab::member(a.ascent->stress)];
+    if (part) {
+        if (!p.done) info=[NSString stringWithFormat:@"%@   ·   Flying stage %d still active",part->landed?@"Landed":@"Detached",a.ascent->stage()];
+        else if (part->landed) info=[NSString stringWithFormat:@"Ground contact   ·   %.1f m/s",part->impactSpeed];
+    }
     text(info,cx,h-133,w<960?12:14,white,.5);
     if (a.ascent) {
         const auto& f=*a.ascent;
-        const double left=w-226;
-        const bool condensed=w>=1030 && h<611 && !p.ready;
-        // On short windows leave room for the manual control legend above.
-        const auto x=condensed?left-213:left;
-        const auto y=condensed?118.:154.;
-        box(NSMakeRect(x,y,200,101),12,panel,.95,.15);
+        const auto x=w-226,y=p.done?155.:188.;
+        box(NSMakeRect(x,y,200,131),12,panel,.95,.15);
+        const bool joint=f.stage()<int(f.design.stages.size());
+        text(p.done?@"FAILURE FLEX":part?@"ACTIVE FLEX":@"JOINT FLEX",x+14,y+112,10,dim,0,true,.4,true);
+        text(joint?[NSString stringWithFormat:@"%.3f°",f.joint.angle()*180/std::numbers::pi]:@"—",
+             x+186,y+112,12,f.joint.ratio()>.8?danger:cyan,1,true,0,true);
+        line(x+14,y+98,x+186,y+98,dim,.23);
         const double cx=x+36,cy=y+69;
         dotAt(cx,cy,22,dim,.48);
         dotAt(cx,cy,21,sky,1);
@@ -206,7 +290,8 @@ void instruments(const Atlas& a, const Presentation& p, NSSize size) {
               f.gimbalEnabled?mint:gold,1.);
         text([NSString stringWithFormat:@"Y  %+.2f°",d.gimbalY],x+79,cy+9,12,white,0,true);
         text([NSString stringWithFormat:@"Z  %+.2f°",d.gimbalZ],x+79,cy-10,12,white,0,true);
-        lab::stressGauge(f.stress,x+14,y+13,172);
+        lab::stressGauge(f.stress,x+14,y+13,172,
+                         f.stress.member==solar::Member::stage && f.joint.ratio()==f.stress.ratio);
     }
 }
 
@@ -225,7 +310,11 @@ void draw(const Atlas& a, NSSize size, Action hovered) {
          a.time.run().flight()?@"Replaces existing flight":
          a.time.currentTicks()<a.time.latestTicks()?@"Clears later history":@"Keep the insertion state"):
         p.ready?(a.ascent?@"Guided ascent":@"Guided return"):p.paused?@"Paused":@"In flight";
-    if (a.ascent && !p.ready && !p.done) {
+    if (a.ascent && p.done && !a.ascent->debris.pieces.empty()) {
+        text(a.debrisRunning()?p.paused?@"Debris paused":@"Debris in motion":@"Debris at rest",333,70,13,gold,0,false,0,true);
+        text([NSString stringWithFormat:a.ascent->debris.broken()?@"Breakup at %.3f s":@"Flight ended at %.3f s",
+              a.ascent->seconds()],333,49,11,dim,0,true);
+    } else if (a.ascent && !p.ready && !p.done) {
         const auto loads=a.ascent->loads();
         text([NSString stringWithFormat:@"Thrust torque  %.2f kN·m",norm(loads.thrustMoment)*.001],
              333,70,12,cyan,0,true);
@@ -235,7 +324,11 @@ void draw(const Atlas& a, NSSize size, Action hovered) {
         text(info,333,70,w<880?11:13,p.done?gold:white,0,false,0,true);
         text(@"S / F   Change speed",333,49,11,dim);
     }
-    if (w>=955 && a.ascent) {
+    if (w>=955 && a.ascent && p.done && a.ascent->debris.broken()) {
+        auto& bodies=a.ascent->debris.pieces;
+        const auto landed=std::count_if(bodies.begin(),bodies.end(),[](const auto& b){return b.landed;});
+        text([NSString stringWithFormat:@"%zu bodies   ·   %td landed",bodies.size(),landed],w-235,60,12,white,1,true);
+    } else if (w>=955 && a.ascent) {
         auto& f=*a.ascent;
         auto& s=f.design.stages[f.stage()-1];
         const auto stage=f.stage()-1;
@@ -251,8 +344,9 @@ void draw(const Atlas& a, NSSize size, Action hovered) {
     if (w>=1270) text(@"Drag · Scroll · C  Center · H  HUD",w*.5+22,60,12,dim,.5);
     for (const auto& b:buttons(a,size,p)) {
         const bool primary=b.action==Action::groundLaunch || b.action==Action::play;
-        box(b.rect,8,primary?mint:b.action==hovered?0x39516c:0x18283d,1,.17);
-        text(b.title,NSMidX(b.rect),NSMidY(b.rect),13,primary?sky:white,.5,false,0,true);
+        const bool highlight=b.action==Action::cycleSas || b.action==Action::cycleDebris || b.action==Action::flightData;
+        box(b.rect,8,primary?mint:b.action==hovered?0x39516c:highlight?0x154354:0x18283d,1,.17);
+        text(b.title,NSMidX(b.rect),NSMidY(b.rect),highlight?12:13,primary?sky:highlight?cyan:white,.5,false,0,true);
     }
 }
 
@@ -264,9 +358,13 @@ Action pick(const Atlas& a, NSPoint point, NSSize size) {
 
 void advance(Atlas& a, std::chrono::nanoseconds elapsed) {
     if (a.ascent) {
+        const bool failed=a.ascent->done();
         a.ascent->advance(elapsed);
-        if (a.ascent->success()) orbitalFlight::insert(a);
-        else if (a.ascent->done()) a.cinematic=false;
+        if (a.ascent->success()) { a.resetInstruments(); orbitalFlight::insert(a); }
+        else if (a.ascent->done() && !failed) {
+            a.debrisFocus=-1;
+            a.cinematic=false;
+        }
     } else if (a.entry) {
         a.entry->advance(elapsed);
         if (a.entry->done()) a.cinematic=false;
@@ -280,11 +378,37 @@ void perform(Atlas& a, Action action) {
     // Surface missions are provisional. Back restores the exact original
     // orbit and playhead, even after a complete ascent or descent.
     if (action==Action::exitGround) {
+        a.resetInstruments();
         a.entry.reset();
         a.ascent.reset();
         return;
     }
     const auto p=read(a);
+    if (action==Action::flightData) { a.flightData=!a.flightData; return; }
+    if (a.ascent && action==Action::cycleDebris) {
+        const auto& d=a.ascent->debris;
+        if (!d.pieces.empty()) {
+            const int count=int(d.pieces.size());
+            const int current=a.debrisFocus<0?d.coreIndex():a.debrisFocus;
+            a.debrisFocus=d.broken()?(current+1)%count:current+1<count?current+1:-1;
+        }
+        return;
+    }
+    if (a.ascent && action==Action::cycleSas && !p.done) {
+        auto& f=*a.ascent;
+        f.setSAS(f.autopilot?SAS::hold:f.sas==SAS::hold?SAS::prograde:f.sas==SAS::prograde?SAS::free:
+                 f.sas==SAS::free?SAS::direct:SAS::hold);
+        return;
+    }
+    if (a.ascent && action==Action::centerStick) {
+        auto& f=*a.ascent;
+        if (f.sas==SAS::free || f.sas==SAS::direct) f.setSAS(f.sas);
+        return;
+    }
+    if (a.ascent && p.ready && action==Action::groundAuto) {
+        a.ascent->setAutopilot(!a.ascent->autopilot);
+        return;
+    }
     if (a.ascent && action==Action::toggleGimbal) {
         a.ascent->setGimbal(!a.ascent->gimbalEnabled);
         return;
@@ -314,6 +438,7 @@ void perform(Atlas& a, Action action) {
         }
     }
     if (action==Action::reset) {
+        a.resetInstruments();
         if (a.ascent) a.ascent.emplace(a.design);
         else orbitalFlight::beginEntry(a);
         return;
@@ -329,7 +454,7 @@ void perform(Atlas& a, Action action) {
         }
         return;
     }
-    if (action==Action::play && !p.ready && !p.done) {
+    if (action==Action::play && !p.ready && (!p.done || a.debrisRunning())) {
         if (a.ascent) a.ascent->paused=!p.paused;
         else a.entry->paused=!p.paused;
         return;
@@ -345,7 +470,7 @@ void perform(Atlas& a, Action action) {
             if (state) a.entry->launch(*state);
         }
     } else if (p.done && a.ascent) {
-        if (!p.success) { a.ascent.emplace(a.design); return; }
+        if (!p.success) { a.resetInstruments(); a.ascent.emplace(a.design); return; }
         if (orbitalFlight::insert(a)) orbitalFlight::perform(a,Action::keepOrbit);
     } else if (p.done && a.entry) {
         auto& world=a.orbital?a.orbital->time:a.time;

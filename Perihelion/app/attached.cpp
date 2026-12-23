@@ -187,10 +187,19 @@ V anchor(const solar::Aircraft& d,const Attachment& a,int copy) {
     return V{x,y,0}+(radius(d,a.station,a.angle)+a.offset)*wingRay(a,copy);
 }
 
-void stage(Mesh& m,const solar::Rocket& d,int index,double baseY,solar::Stress stress) {
+void loosePart(Mesh& m,const solar::Rocket& d,int group,int copy,double baseY) {
+    const auto& a=d.parts[group];
+    const auto o=rocketRay(a,copy);
+    const double h=d.stages[a.stage].height();
+    radialPart({m,stagePoint(a,copy,h,baseY),{0,1,0},o,{o.z,0,-o.x}},a,h);
+}
+
+void stage(Mesh& m,const solar::Rocket& d,int index,double baseY,solar::Stress stress,
+           int omitGroup,int omitCopy) {
     const double h=d.stages[index].height();
     for (const auto& a:d.parts) if (a.stage==index) {
         for (int i=0;i<a.copies;++i) {
+            if (omitGroup==int(&a-d.parts.data()) && omitCopy==i) continue;
             const auto o=rocketRay(a,i);
             const auto first=m.faces.size();
             const Mount b{m,stagePoint(a,i,h,baseY),{0,1,0},o,{o.z,0,-o.x}};

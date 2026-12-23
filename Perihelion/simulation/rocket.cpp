@@ -49,6 +49,13 @@ struct StageBudget {
     double dry=0,capacity=0,thrust=0,exhaust=0;
 };
 
+// Toy pressure thrust F = F_sl + A_exit (p_sl - p), with exit area
+// chosen for a 2% vacuum gain. Shared factor preserves the rated mass
+// flow and the core/booster thrust split at all ambient pressures.
+double pressureFactor(double pressure) {
+    return 1.+.02*(1-std::clamp(pressure/atmosphere::seaPressure,0.,1.));
+}
+
 StageBudget budget(const Rocket& rocket,int index) {
     if (index<0 || index>=int(rocket.stages.size())) return {};
     const auto& core=rocket.stages[index];
@@ -72,8 +79,8 @@ StageBudget budget(const Rocket& rocket,int index) {
 
 double Rocket::stageDryMass(int index) const { return budget(*this,index).dry; }
 double Rocket::stageCapacity(int index) const { return budget(*this,index).capacity; }
-double Rocket::stageThrust(int index) const { return budget(*this,index).thrust; }
-double Rocket::stageExhaustSpeed(int index) const { return budget(*this,index).exhaust; }
+double Rocket::stageThrust(int index,double pressure) const { return budget(*this,index).thrust*pressureFactor(pressure); }
+double Rocket::stageExhaustSpeed(int index,double pressure) const { return budget(*this,index).exhaust*pressureFactor(pressure); }
 
 double Rocket::dragArea(int active) const {
     // Approximate Cd A in m². Ignore aerodynamic shadowing between mounts.
@@ -235,7 +242,7 @@ Vec3 RocketBody::acceleration(Vec3 torque,Vec3 omega) const {
 }
 
 RocketLoads RocketBody::loads(double thrust,double density,Vec3 airVelocity,Vec3 omega,
-                              Deflection deflection) const {
+                              Deflection deflection,double dragFactor) const {
     RocketLoads result;
     if (!(power>0 && mass>0)) return result;
     const double throttle=thrust/power;
@@ -259,7 +266,7 @@ RocketLoads RocketBody::loads(double thrust,double density,Vec3 airVelocity,Vec3
         if (!(density>0)) return Vec3{};
         const auto arm=s.point-center;
         const auto v=airVelocity+cross(omega,arm);
-        Vec3 force=(-.5*density*s.dragArea*norm(v))*v;
+        Vec3 force=(-.5*density*s.dragArea*dragFactor*norm(v))*v;
         if (s.normal!=Vec3{}) {
             // Thin plate normal force Cn = 2 sin(alpha), based on the
             // section flow. The resulting force opposes the normal motion.
@@ -293,7 +300,8 @@ Stability analyze(const Rocket& rocket,int active,double fill,double speed,doubl
     // Positive incidence is a nose-up rotation about +Z. In body coordinates
     // the same inertial velocity then has a negative +Y component.
     const auto sample=[&](double angle) {
-        return b.loads(b.power,atmosphere::seaLevel,speed*Vec3{std::cos(angle),-std::sin(angle),0},{},d);
+        return b.loads(b.power,atmosphere::seaLevel,speed*Vec3{std::cos(angle),-std::sin(angle),0},{},d,
+                       atmosphere::dragFactor(speed/atmosphere::sample(0).soundSpeed));
     };
     const auto selected=sample(alphaDeg*pi/180.);
     constexpr double h=1e-5; // radians, controls held fixed

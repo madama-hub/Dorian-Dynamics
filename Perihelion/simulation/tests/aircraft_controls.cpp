@@ -102,7 +102,7 @@ void stability() {
     f.throttle=1;
     f.y=.001;
     // Recover the static sea-level case, accounting for the midstep fuel draw.
-    f.vx=75*std::exp(.5*f.y/atmosphere::scaleHeight);
+    f.vx=75*std::sqrt(atmosphere::seaLevel/atmosphere::density(f.y));
     f.fuel=d.capacity()*.75+.5*d.thrust()*jets[0].fuelRate/f.hz;
     f.deflection=held;
     f.advance(tick);

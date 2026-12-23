@@ -1,5 +1,7 @@
 # Can this vehicle correct its own pitch? · Perihelion 0.30
 
+This page records version 0.30. See [dynamic response and breakup in 0.31](DYNAMICS.md) for updated flight results and replays.
+
 From the repository root, open the aircraft lab directly.
 
 ```sh

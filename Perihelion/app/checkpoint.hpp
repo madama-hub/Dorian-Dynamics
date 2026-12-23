@@ -5,7 +5,8 @@ namespace viewer::checkpoint {
 inline constexpr std::string_view legacyHeader="Perihelion 8 | mission | SI | LE64\n";
 inline constexpr std::string_view v9Header="Perihelion 9 | mission | SI | LE64\n";
 inline constexpr std::string_view v10Header="Perihelion 10 | mission | SI | LE64\n";
-inline constexpr std::string_view header="Perihelion 11 | mission | SI | LE64\n";
+inline constexpr std::string_view v11Header="Perihelion 11 | mission | SI | LE64\n";
+inline constexpr std::string_view header="Perihelion 12 | mission | SI | LE64\n";
 inline constexpr std::string_view legacyRocketHeader="Perihelion rocket 1 | SI | LE64\n";
 inline constexpr std::string_view v2RocketHeader="Perihelion rocket 2 | SI | LE64\n";
 inline constexpr std::string_view rocketHeader="Perihelion rocket 3 | SI | LE64\n";

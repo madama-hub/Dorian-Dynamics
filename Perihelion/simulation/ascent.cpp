@@ -30,13 +30,21 @@ Quaternion horizon(Vec3 p) {
 // Specific force is what an onboard accelerometer measures. Gravity
 // contributes to the trajectory, but drops out of the measured g load.
 RocketLoads bodyLoads(const RocketBody& body,const Attitude& pose,double thrust,double density,
-                      Vec3 v,Deflection angles) {
-    return body.loads(thrust,density,pose.orientation.conjugate().rotate(v),pose.omega,angles);
+                      Vec3 v,Deflection angles,double dragFactor,Vec3 centerShift={}) {
+    auto f=body.loads(thrust,density,pose.orientation.conjugate().rotate(v),pose.omega,angles,dragFactor);
+    // First-order shift of the mass center changes the external force arms.
+    f.thrustMoment=f.thrustMoment-rotation::cross(centerShift,f.thrustForce);
+    f.aeroMoment=f.aeroMoment-rotation::cross(centerShift,f.aeroForce);
+    return f;
+}
+Vec3 flexShift(const FlexJoint& joint,const RocketBody& upper,double mass) {
+    return (upper.mass/mass)*rotation::cross({0,-joint.yaw,joint.pitch},upper.center);
 }
 Vec3 specificForce(Vec3 r,Vec3 v,double mass,double thrust,const Attitude& pose,
                    const RocketBody& body,Deflection angles) {
-    const double altitude=norm(r)-earthRadius;
-    const auto loads=bodyLoads(body,pose,thrust,atmosphere::density(altitude),v,angles);
+    const auto air=atmosphere::sample(norm(r)-earthRadius);
+    const auto loads=bodyLoads(body,pose,thrust,air.density,v,angles,
+                               atmosphere::dragFactor(norm(v)/air.soundSpeed));
     return (1/mass)*pose.orientation.rotate(loads.thrustForce+loads.aeroForce);
 }
 
@@ -59,6 +67,23 @@ Vec3 gravity(Vec3 position) {
 }
 } // namespace
 
+void FlexJoint::advance(double h,double pitchMoment,double yawMoment,double pitchInertia,double yawInertia) {
+    // Exact damped oscillator step for a moment held over this substep.
+    // I q'' + 2 zeta sqrt(k I) q' + k q = M. Each axis uses its own inertia.
+    auto axis=[&](double& angle,double& rate,double applied,double inertia) {
+        const double w=std::sqrt(stiffness/inertia),decay=damping*w;
+        const double wd=w*std::sqrt(1-damping*damping);
+        const double equilibrium=applied/stiffness,x=angle-equilibrium;
+        const double e=std::exp(-decay*h),c=e*std::cos(wd*h),s=e*std::sin(wd*h)/wd;
+        angle=equilibrium+x*c+(rate+decay*x)*s;
+        rate=rate*c-(w*w*x+decay*rate)*s;
+        return stiffness*angle+2*decay*inertia*rate;
+    };
+    const double p=axis(pitch,pitchRate,pitchMoment,pitchInertia);
+    const double y=axis(yaw,yawRate,yawMoment,yawInertia);
+    moment=std::hypot(p,y);
+}
+
 Ascent::Ascent(Rocket rocket) : design(std::move(rocket)) {
     attach(0);
 }
@@ -66,6 +91,7 @@ Ascent::Ascent(Rocket rocket) : design(std::move(rocket)) {
 void Ascent::attach(int index) {
     active=index;
     deflection={}; // The next stage has its own centered engine cluster.
+    joint={};
     // Tanks above the active stage remain full. On early separation the
     // discarded stage takes all its unspent propellant with it.
     fuel=design.fuel(active);
@@ -73,10 +99,16 @@ void Ascent::attach(int index) {
     dry=design.mass(active)-fuel;
 }
 
-double Ascent::commandedThrust() const {
+double Ascent::mach() const { return speed()/atmosphere::sample(altitude()).soundSpeed; }
+double Ascent::isp() const {
+    return design.stageExhaustSpeed(active,atmosphere::sample(altitude()).pressure)/9.80665;
+}
+
+double Ascent::commandedThrust(bool legacy) const {
     if (waiting || (phase!=Phase::booster && phase!=Phase::upper)) return 0;
-    return std::min({throttle*design.stageThrust(active),(active==0?5.5:4.)*g0*mass(),
-                     stageFuel()*design.stageExhaustSpeed(active)/dt});
+    const double p=legacy?atmosphere::seaPressure:atmosphere::sample(altitude()).pressure;
+    return std::min({throttle*design.stageThrust(active,p),(active==0?5.5:4.)*g0*mass(),
+                     stageFuel()*design.stageExhaustSpeed(active,p)/dt});
 }
 
 std::array<Vec3,3> Ascent::localBasis() const {
@@ -101,6 +133,9 @@ double Ascent::angularRate() const { return norm(attitude.omega)/rad; }
 void Ascent::setAutopilot(bool enabled) {
     if (done() || autopilot==enabled) return;
     autopilot=enabled;
+    sas=SAS::hold;
+    stick={};
+    pitchRate=yawRate=rollRate=0;
     pitchTarget=enabled?pitch(seconds()):tilt;
     yawTarget=enabled?0:yaw;
     rollTarget=enabled?0:roll;
@@ -108,13 +143,35 @@ void Ascent::setAutopilot(bool enabled) {
     thrust=commandedThrust();
 }
 
+void Ascent::setSAS(SAS mode) {
+    if (done()) return;
+    setAutopilot(false);
+    sas=mode;
+    stick={};
+    pitchRate=yawRate=rollRate=0;
+    pitchTarget=tilt;
+    yawTarget=yaw;
+    rollTarget=mode==SAS::prograde?0:roll;
+}
+
 void Ascent::adjust(double power,double pitchDegrees,double yawDegrees,double rollDegrees) {
     if (done()) return;
     setAutopilot(false);
     throttle=std::clamp(throttle+power,0.,1.);
-    pitchTarget=std::clamp(pitchTarget+pitchDegrees,-120.,120.);
-    yawTarget=std::clamp(yawTarget+yawDegrees,-75.,75.);
-    rollTarget=std::remainder(rollTarget+rollDegrees,360.);
+    if (sas==SAS::direct) {
+        stick.x=std::clamp(stick.x+rollDegrees/50.,-1.,1.);
+        stick.y=std::clamp(stick.y-yawDegrees/20.,-1.,1.);
+        stick.z=std::clamp(stick.z+pitchDegrees/20.,-1.,1.);
+    } else if (sas==SAS::free) {
+        pitchRate=std::clamp(pitchRate+pitchDegrees,-20.,20.);
+        yawRate=std::clamp(yawRate+yawDegrees,-20.,20.);
+        rollRate=std::clamp(rollRate+rollDegrees,-20.,20.);
+    } else {
+        if (sas==SAS::prograde && (pitchDegrees!=0 || yawDegrees!=0)) setSAS(SAS::hold);
+        pitchTarget=std::clamp(pitchTarget+pitchDegrees,-180.,180.);
+        yawTarget=std::clamp(yawTarget+yawDegrees,-90.,90.);
+        rollTarget=std::remainder(rollTarget+rollDegrees,360.);
+    }
     thrust=commandedThrust();
 }
 
@@ -129,7 +186,9 @@ void Ascent::setGimbal(bool enabled) {
 RocketLoads Ascent::loads() const {
     if (!design.valid()) return {};
     const auto body=design.body(active,stageFuel()/design.stageCapacity(active));
-    return bodyLoads(body,attitude,thrust,atmosphere::density(altitude()),state.velocity,deflection);
+    const auto shift=joint.angle()>0?flexShift(joint,design.body(active+1),body.mass):Vec3{};
+    return bodyLoads(body,attitude,thrust,atmosphere::density(altitude()),state.velocity,deflection,
+                     atmosphere::dragFactor(mach()),shift);
 }
 
 void Ascent::refreshLoads() {
@@ -137,14 +196,17 @@ void Ascent::refreshLoads() {
     load=norm(f.thrustForce+f.aeroForce)/(mass()*g0);
     if (done()) return;
     stress=f.stress;
+    if (joint.ratio()>stress.ratio) stress={Member::stage,joint.ratio()};
     if (stress.failed()) {
         fail(Failure::structure);
+        debris.fracture(*this);
         // A manual separation may expose an overloaded joint between steps.
         if (steps%hz) path.push_back(state.position);
     }
 }
 
-Attitude Ascent::turn(const RocketBody& body,Vec3 midV,double density,Deflection& midDeflection) {
+Attitude Ascent::turn(const RocketBody& body,Vec3 midV,double density,double dragFactor,
+                      Deflection& midDeflection) {
     constexpr int substeps=8;
     constexpr double h=dt/substeps, radius=2.2;
     const double length=design.height(active), rated=design.stageThrust(active);
@@ -153,7 +215,21 @@ Attitude Ascent::turn(const RocketBody& body,Vec3 midV,double density,Deflection
     const double axial=.02*rated*radius, lateral=.025*rated*length;
     const double authority=gimbalEnabled?(body.center.x-RocketBody::pivot)*thrust*body.corePower/rated:0.;
     const bool ballistic=phase==Phase::coast || waiting;
+    // All remaining upper stages form one rigid upper member. Assign its
+    // share of bare-core drag by length, leaving the full stack drag intact.
+    auto upper=design.body(active+1);
+    const double lowerLength=design.stages[active].height();
+    if (upper.mass>0) upper.surfaces.front().dragArea*=(length-lowerLength)/length;
+    const auto hinge=Vec3{lowerLength,0,0}-body.center;
+    const auto u=upper.center;
+    const double Ip=upper.diagonal.z+upper.mass*(u.x*u.x+u.y*u.y);
+    const double Iy=upper.diagonal.y+upper.mass*(u.x*u.x+u.z*u.z);
     auto target=[&](double future) {
+        if (sas==SAS::prograde) {
+            // Hold vertical on the pad until a velocity direction exists.
+            const auto v=state.velocity+(2*future/dt)*(midV-state.velocity);
+            return horizon(speed()>2?v:state.position)*Quaternion::fromRotation({rad*rollTarget,0,0});
+        }
         const double degrees=autopilot?pitch(seconds()+future):pitchTarget;
         return horizon(state.position+future*state.velocity)
               *Quaternion::fromRotation({0,0,rad*degrees})
@@ -167,22 +243,45 @@ Attitude Ascent::turn(const RocketBody& body,Vec3 midV,double density,Deflection
         const auto next=target((i+1)*h);
         const auto refRate=(1/h)*(command.conjugate()*next).rotation();
         const auto rateError=error.rotate(refRate)-attitude.omega;
-        const auto request=7.*(rateError+2.*error.rotation());
-        const auto torque=body.momentum(request);
+        const auto request=sas==SAS::free?
+            7.*(rad*Vec3{rollRate,-yawRate,pitchRate}-attitude.omega):
+            7.*(rateError+2.*error.rotation());
+        auto torque=body.momentum(request);
+        if (sas==SAS::direct) {
+            // No feedback in direct mode. Map stick travel directly to
+            // control effort, retaining the mechanical cone and slew limit.
+            const double transverse=ballistic?lateral:authority*std::sin(rad*gimbalLimit);
+            torque={stick.x*axial,stick.y*transverse,stick.z*transverse};
+        }
         const Vec3 control{std::clamp(torque.x,-axial,axial),
                            ballistic?std::clamp(torque.y,-lateral,lateral):0.,
                            ballistic?std::clamp(torque.z,-lateral,lateral):0.};
         const auto v=state.velocity+((2*i+1.)/substeps)*(midV-state.velocity);
-        auto acceleration=[&](const Attitude& pose) {
-            const auto f=bodyLoads(body,pose,thrust,density,v,deflection);
-            return body.acceleration(control+f.thrustMoment+f.aeroMoment,pose.omega);
-        };
+        const Vec3 shift=flexShift(joint,upper,body.mass);
+        const auto initial=bodyLoads(body,attitude,thrust,density,v,deflection,dragFactor,shift);
+        const auto angular=body.acceleration(control+initial.thrustMoment+initial.aeroMoment,attitude.omega);
         const auto q=attitude.orientation;
         Attitude half{q*Quaternion::fromRotation((.5*h)*attitude.omega),
-                      attitude.omega+(.5*h)*acceleration(attitude),control};
+                      attitude.omega+(.5*h)*angular,control};
         slew(deflection,torque,authority,.5*h);
+        const auto applied=bodyLoads(body,half,thrust,density,v,deflection,dragFactor,shift);
+        const auto alpha=body.acceleration(control+applied.thrustMoment+applied.aeroMoment,half.omega);
+        if (upper.mass>0 && !joint.failed()) {
+            using rotation::cross;
+            // Relative angular equation about the translating hinge. Uniform
+            // gravity cancels. The upper mass reacts to hinge acceleration
+            // and to the core's angular acceleration about that same hinge.
+            const auto hingeAccel=(1/body.mass)*(applied.thrustForce+applied.aeroForce)
+                +cross(alpha,hinge)+cross(half.omega,cross(half.omega,hinge));
+            const Vec3 bendRate{0,-joint.yawRate,joint.pitchRate};
+            const auto incident=half.orientation.conjugate().rotate(v)+cross(half.omega,hinge+u)
+                               +cross(bendRate,u);
+            const auto load=upper.loads(0,density,incident,half.omega+bendRate,{},dragFactor);
+            const auto moment=load.aeroMoment+cross(u,load.aeroForce-upper.mass*hingeAccel);
+            joint.advance(h,moment.z-Ip*alpha.z,-moment.y+Iy*alpha.y,Ip,Iy);
+        }
         attitude.orientation=(q*Quaternion::fromRotation(h*half.omega)).normalized();
-        attitude.omega=attitude.omega+h*acceleration(half);
+        attitude.omega=attitude.omega+h*alpha;
         attitude.torque=control; // only roll and coast jets, gimbal included in thrustMoment
         slew(deflection,torque,authority,.5*h);
         // A half-radian sweep per translation step already gives about
@@ -200,12 +299,21 @@ Attitude Ascent::turn(const RocketBody& body,Vec3 midV,double density,Deflection
 bool Ascent::separate() {
     if ((phase!=Phase::booster && phase!=Phase::upper) ||
         active+1>=int(design.stages.size())) return false;
-    // No separation impulse. The retained stack inherits position and velocity.
+    debris.detach(*this,active);
+    // Release the upper member with its current elastic deflection and spin.
+    const auto bend=Quaternion::fromRotation({0,-joint.yaw,joint.pitch});
+    attitude.orientation=(attitude.orientation*bend).normalized();
+    attitude.omega=bend.conjugate().rotate(attitude.omega+Vec3{0,-joint.yawRate,joint.pitchRate});
     attach(active+1);
+    readAngles();
     lastSeparationTime=seconds();
     phase=Phase::upper;
     waiting=false;
     thrust=commandedThrust();
+    dynamicPressure=atmosphere::pressure(altitude(),speed());
+    peakQ=std::max(peakQ,dynamicPressure);
+    heatRate=atmosphere::heating(altitude(),speed(),1.);
+    peakHeatRate=std::max(peakHeatRate,heatRate);
     refreshLoads();
     return true;
 }
@@ -227,7 +335,7 @@ void Ascent::fail(Failure code) {
     if (code==Failure::structure) {
         if (stress.member==Member::fin) reason="Fin root bending limit exceeded";
         if (stress.member==Member::mount) reason="Side mount bending limit exceeded";
-        if (stress.member==Member::stage) reason="Stage drag limit exceeded";
+        if (stress.member==Member::stage) reason=joint.failed()?"Interstage joint failed":"Stage drag limit exceeded";
         if (stress.member==Member::engine) reason="Gimbal frame overload";
     }
 }
@@ -249,20 +357,21 @@ void Ascent::launch() {
 }
 
 void Ascent::advance(std::chrono::nanoseconds wallTime) {
-    if (paused || phase==Phase::ready || done() || wallTime.count()<=0) return;
+    if (paused || phase==Phase::ready || (done() && (success() || !debris.moving())) || wallTime.count()<=0) return;
     constexpr std::uint64_t nanos=1'000'000'000;
     const auto elapsed=std::min<std::uint64_t>(wallTime.count(),3600*nanos);
     fraction+=elapsed*hz*rates[std::clamp(rate,0,int(rates.size())-1)];
-    while (fraction>=nanos && !done()) {
+    while (fraction>=nanos && (!done() || (!success() && debris.moving()))) {
         fraction-=nanos;
-        step();
+        if (done()) debris.advance(dt,*this);
+        else step();
     }
 }
 
 void Ascent::step() {
     auto& [r,v]=state;
     const double m=mass();
-    const double exhaust=design.stageExhaustSpeed(active);
+    const double exhaust=design.stageExhaustSpeed(active,atmosphere::sample(altitude()).pressure);
     thrust=commandedThrust();
     const double used=thrust*dt/exhaust;
     // Freeze the geometry at mean fill for one translation step. The fuel
@@ -273,16 +382,21 @@ void Ascent::step() {
     const auto midR=r+(.5*dt)*v, midV=v+(.5*dt)*acceleration;
     const auto before=attitude;
     const auto oldDeflection=deflection;
+    const auto oldJoint=joint;
     Deflection midDeflection;
-    const auto midPose=turn(body,midV,atmosphere::density(norm(midR)-earthRadius),midDeflection);
+    const auto air=atmosphere::sample(norm(midR)-earthRadius);
+    const auto midPose=turn(body,midV,air.density,atmosphere::dragFactor(norm(midV)/air.soundSpeed),
+                            midDeflection);
     if (done()) {
         attitude=before;
         deflection=oldDeflection;
+        joint=oldJoint;
         if (steps%hz) path.push_back(r);
         load=norm(loads().aeroForce)/(mass()*g0);
         return;
     }
     const auto force=specificForce(midR,midV,m-.5*used,thrust,midPose,body,midDeflection);
+    if (debris.moving()) debris.advance(dt,*this);
     r=r+dt*midV;
     v=v+dt*(gravity(midR)+force);
     fuel=std::max(reserve,fuel-used);
@@ -301,7 +415,15 @@ void Ascent::step() {
     const auto mu=initial[earthIndex].state.mu;
     const double elevation=terrain && altitude()<15000 ?
         terrain(launchFrame((1/radius)*r,planeDegrees)):0;
-    if (altitude()<=elevation) {
+    // A joint failure was already observed during the attitude substeps.
+    // Preserve that event even if the same tick reaches burnout or impact.
+    if (joint.failed()) {
+        stress={Member::stage,joint.ratio()};
+        fail(Failure::structure);
+        debris.fracture(*this);
+        if (steps%hz) path.push_back(r);
+    }
+    else if (altitude()<=elevation) {
         r=((earthRadius+elevation)/radius)*r;
         fail(Failure::impact);
     }
@@ -331,7 +453,8 @@ void Ascent::circularize() {
     const auto target=(std::sqrt(initial[earthIndex].state.mu/radius)/norm(tangent))*tangent;
     const auto impulse=target-state.velocity;
     const auto dv=norm(impulse);
-    const auto needed=-mass()*std::expm1(-dv/design.stageExhaustSpeed(active));
+    const auto exhaust=design.stageExhaustSpeed(active,atmosphere::sample(altitude()).pressure);
+    const auto needed=-mass()*std::expm1(-dv/exhaust);
     if (altitude()<200000) return fail(Failure::low);
     if (altitude()>500000) return fail(Failure::high);
     if (dv>500) return fail(Failure::impulse);

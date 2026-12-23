@@ -414,6 +414,7 @@ void Atlas::perform(Action action) {
     if (!plan && !draft && action==Action::orbitMission) {
         if (!clearance::check(design).empty()) return perform(Action::buildRocket);
         chase={};
+        resetInstruments();
         ascent.emplace(design);
         return;
     }

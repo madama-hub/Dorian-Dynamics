@@ -1,12 +1,18 @@
-# Perihelion 0.30 · From orbital mechanics to a Mac window
+# Perihelion 0.31 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
 Open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. Click the tall rocket building, the low aircraft hangar or the tracking dishes. The same choices appear along the bottom.
 
+## Dynamic stability and SAS
+
+Press **D** in the Flight lab. Drag the time plot to compare the assisted and fixed-control responses. [Try the experiments and replay a joint failure](../experiments/01-solar-system/DYNAMICS.md).
+
+In flight **T** switches aircraft SAS or cycles rocket attitude hold, prograde, rate control and direct steering. **0** centers direct rocket commands or requests zero angular rates in rate mode. **A** restores the rocket pitch program. **I** switches to atmospheric readings. After separation use **Tab** in 3D or on the live map to follow a released body. **Space** pauses or resumes moving debris.
+
 ## Flight lab and controls
 
-Press **T** inside either hangar. Drag the sliders and the pitch curve. **V** switches to a close-up. **S** selects a rocket stage. **R** resets the conditions. **T** returns to the editor. [Read the curve and replay a fin failure](../experiments/01-solar-system/CONTROLS.md). The gauge names the member closest to its limit. At 100% in flight the simulation stops at the failure.
+Press **T** inside either hangar. Drag the sliders and the pitch curve. **V** switches to a close-up. **S** selects a rocket stage. **R** resets the conditions. **T** returns to the editor. [Read the curve and replay a fin failure](../experiments/01-solar-system/CONTROLS.md). The gauge names the member closest to its limit. At 100% in flight the aircraft stops at the failure. Rocket sections separate and follow independent trajectories.
 
 On aircraft **F** cycles the flap target. **Q/E** change the rudder bias in 5° steps and **V** resets it. **G** toggles aircraft guidance. On a rocket **G** toggles gimbal lock and **A** toggles guidance. A locked gimbal travels back to center at its usual rate.
 
@@ -36,7 +42,7 @@ Press **P**. Drag from the tray or choose a part, preview it and click to mount.
 
 ## Viewing the 0.26 graphics update
 
-Start from the project root with `open -n Perihelion/Perihelion.app --args --flight`. Press **Return** to launch, **H** to toggle the instruments and **F** to accelerate. The [render checks](../experiments/01-solar-system/CONTINUOUS-FLIGHT.md#026-graphics-pass) also create `Low-Earth-orbit.perihelion`. Open that sample with **⌘O** to inspect the clouds at 284 km without flying the ascent. Press **Space** to continue.
+Start from the project root with `open -n Perihelion/Perihelion.app --args --flight`. Press **Return** to launch, **H** to toggle the instruments and **F** to accelerate. The [render checks](../experiments/01-solar-system/CONTINUOUS-FLIGHT.md#026-graphics-pass) also create `Low-Earth-orbit.perihelion`. Open that sample with **⌘O** to inspect the clouds at the saved altitude without flying the ascent. Press **Space** to continue.
 
 ## Saving a rocket or flight
 

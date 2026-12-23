@@ -21,10 +21,10 @@ bool onTick(double t,int hz) { return t*hz==std::floor(t*hz); }
 // Pause is a transport policy, independent of the integrator's time residue.
 // The same bytes describe a running flight and its paused restoration.
 template<class Flight>
-void writePhase(StateWriter& w,const Flight& f) {
+void writePhase(StateWriter& w,const Flight& f,bool debrisMoving=false) {
     w.word(int(f.phase));
     w.word(f.rate);
-    w.flag(f.paused || (f.phase!=Flight::Phase::ready && !f.done()));
+    w.flag(f.paused || debrisMoving || (f.phase!=Flight::Phase::ready && !f.done()));
 }
 
 template<class Flight>
@@ -53,12 +53,24 @@ void readTelemetry(StateReader& r,Flight& f) {
 }
 
 template<class Flight>
-void verifyAir(const Flight& f,double noseRadius) {
+void verifyAir(Flight& f,double noseRadius,bool current) {
     const auto close=[](double stored,double expected) {
         return std::abs(stored-expected)<=1e-8*std::max(1.,expected);
     };
-    require(close(f.dynamicPressure,atmosphere::pressure(f.altitude(),f.speed())) &&
-            close(f.heatRate,atmosphere::heating(f.altitude(),f.speed(),noseRadius)));
+    const double v=f.speed(),h=f.altitude();
+    const double q=atmosphere::pressure(h,v),flux=atmosphere::heating(h,v,noseRadius);
+    if (current) require(close(f.dynamicPressure,q) && close(f.heatRate,flux));
+    else {
+        // Validate old instantaneous values against the old model first.
+        // Past exposure is history; only the current sample is recomputed.
+        const double rho=atmosphere::legacyDensity(h);
+        require(close(f.dynamicPressure,.5*rho*v*v) &&
+                close(f.heatRate,1.8e-4*std::sqrt(rho/noseRadius)*v*v*v));
+        f.dynamicPressure=q;
+        f.heatRate=flux;
+        f.peakQ=std::max(f.peakQ,q);
+        f.peakHeatRate=std::max(f.peakHeatRate,flux);
+    }
 }
 
 void checkPosition(Vec3 p) {
@@ -96,7 +108,7 @@ struct Private {
         if (a.success()) require(a.steps>0 && a.steps%a.stepsPerWorld==0);
     }
 
-    static void verifyAscent(Ascent& a) {
+    static void verifyAscent(Ascent& a,bool flexible) {
         using Phase=Ascent::Phase;
         const bool burning=a.phase==Phase::booster || a.phase==Phase::upper;
         require(a.fuel>=a.reserve && a.fuel<=a.design.fuel(a.active));
@@ -104,13 +116,19 @@ struct Private {
             require(burning && !a.design.automatic && a.stageFuel()==0 &&
                     a.active+1<int(a.design.stages.size()));
         else if (burning || a.phase==Phase::coast) require(a.stageFuel()>0);
-        require(std::abs(a.thrust-a.commandedThrust())<1e-6);
+        require(std::abs(a.thrust-a.commandedThrust(!flexible))<1e-6);
+        if (!flexible && !a.done()) {
+            a.thrust=a.commandedThrust();
+            const auto loads=a.loads();
+            a.load=norm(loads.thrustForce+loads.aeroForce)/(a.mass()*9.81);
+        }
         require(a.stress.failed()==(a.failure==Ascent::Failure::structure));
         if (a.stress.failed()) a.fail(a.failure); // Restore the member-specific message.
         if (!a.active) require(a.lastSeparationTime==-1);
         else require(a.lastSeparationTime>=0 && onTick(a.lastSeparationTime,a.hz));
         if (!a.steps) {
-            require(a.state.position==Vec3{earthRadius,0,0} && a.state.velocity==Vec3{} &&
+            require(a.state.position==Vec3{earthRadius,0,0} &&
+                    norm(a.state.velocity)<=a.active*DebrisField::separationSpeed &&
                     a.fuel==a.design.fuel(a.active));
         }
         if (a.success()) {
@@ -129,6 +147,8 @@ struct Private {
     static void writeEntry(StateWriter& w,const EntryFlight& e) {
         w.word(e.fraction); w.number(e.t); w.number(e.deployedAt);
     }
+
+    static void rebaseEntry(EntryFlight& e) { e.telemetry(); }
 
     static void readEntry(StateReader& r,EntryFlight& e) {
         using Phase=EntryFlight::Phase;
@@ -150,7 +170,7 @@ struct Private {
 };
 
 void write(StateWriter& w,const Ascent& a) {
-    writePhase(w,a);
+    writePhase(w,a,a.done() && !a.success() && a.debris.moving());
     Private::writeAscent(w,a);
     w.word(a.planeDegrees);
     w.vector(a.state.position); w.vector(a.state.velocity);
@@ -168,10 +188,17 @@ void write(StateWriter& w,const Ascent& a) {
     w.number(a.deflection.gimbalY); w.number(a.deflection.gimbalZ);
     w.word(int(a.stress.member)); w.number(a.stress.ratio);
     w.word(a.stress.group+1); w.word(a.stress.copy);
+    w.word(int(a.sas));
+    if (a.sas==Ascent::SAS::direct) w.vector(a.stick);
+    w.number(a.pitchRate); w.number(a.yawRate); w.number(a.rollRate);
+    w.number(a.joint.pitch); w.number(a.joint.yaw);
+    w.number(a.joint.pitchRate); w.number(a.joint.yawRate); w.number(a.joint.moment);
+    a.debris.write(w);
 }
 
-Ascent readAscent(StateReader& r,const Rocket& design,bool modern) {
+Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible) {
     require(design.valid());
+    flexible=flexible && modern;
     Ascent a(design);
     readPhase(r,a,Ascent::Phase::failed,int(a.rates.size())-1);
     Private::readAscent(r,a);
@@ -184,7 +211,7 @@ Ascent readAscent(StateReader& r,const Rocket& design,bool modern) {
     readTelemetry(r,a);
     // At contact and insertion the final position or velocity is adjusted
     // after the last in-flight thermal sample.
-    if (!a.done()) verifyAir(a,1.);
+    if (!a.done()) verifyAir(a,1.,flexible);
     auto& q=a.attitude.orientation;
     q={r.number(),r.vector()};
     // Validate without normalizing. A second normalization can change a bit
@@ -228,7 +255,29 @@ Ascent readAscent(StateReader& r,const Rocket& design,bool modern) {
                     s.member==(part.kind==PartKind::fin?Member::fin:Member::mount));
         }
     }
-    Private::verifyAscent(a);
+    if (flexible) {
+        a.sas=Ascent::SAS(r.integer(0,int(Ascent::SAS::direct)));
+        if (a.sas==Ascent::SAS::direct)
+            a.stick={bounded(r,-1,1),bounded(r,-1,1),bounded(r,-1,1)};
+        a.pitchRate=bounded(r,-20,20); a.yawRate=bounded(r,-20,20); a.rollRate=bounded(r,-20,20);
+        require(!a.autopilot || a.sas==Ascent::SAS::hold);
+        if (a.sas!=Ascent::SAS::free) require(a.pitchRate==0 && a.yawRate==0 && a.rollRate==0);
+        auto& j=a.joint;
+        j.pitch=bounded(r,-2,2); j.yaw=bounded(r,-2,2);
+        j.pitchRate=bounded(r,-100,100); j.yawRate=bounded(r,-100,100);
+        j.moment=bounded(r,0,1e12);
+        if (a.stage()==int(a.design.stages.size())) require(j==FlexJoint{});
+        if (j.failed()) require(a.stress.member==Member::stage && a.stress.ratio==j.ratio());
+        a.debris.read(r,design);
+        if (a.debris.broken()) require(a.done() && a.stress.failed());
+        if (a.debris.elapsed>0) require(a.done() && !a.success());
+        for (const auto& p:a.debris.pieces) {
+            if (p.kind==Fragment::Kind::spent) require(p.stage<a.stage()-1);
+            if (p.kind==Fragment::Kind::core) require(p.stage==a.stage()-1);
+        }
+        if (a.done() && !a.success() && a.debris.moving()) require(a.paused);
+    }
+    Private::verifyAscent(a,flexible);
     return a;
 }
 
@@ -274,7 +323,7 @@ void write(StateWriter& w,const EntryFlight& e) {
     writeTelemetry(w,e);
 }
 
-EntryFlight readEntry(StateReader& r) {
+EntryFlight readEntry(StateReader& r,bool flexible) {
     using Phase=EntryFlight::Phase;
     const auto p=r.vector(),v=r.vector();
     require(norm(p)>0 && norm(p)<1e15 && norm(v)<1e6);
@@ -298,7 +347,10 @@ EntryFlight readEntry(StateReader& r) {
     e.valid=valid;
     e.burn=burn;
     readTelemetry(r,e);
-    if (valid) verifyAir(e,1.5);
+    if (valid) {
+        verifyAir(e,1.5,flexible);
+        if (!flexible) Private::rebaseEntry(e);
+    }
     require(e.load<=e.peakLoad);
     return e;
 }

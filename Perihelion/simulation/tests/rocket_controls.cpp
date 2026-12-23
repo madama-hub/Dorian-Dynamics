@@ -22,7 +22,7 @@ std::string save(const Ascent& a) {
 
 Ascent resume(std::string_view bytes,const Rocket& r,bool modern=true) {
     StateReader in{bytes};
-    auto a=flightState::readAscent(in,r,modern);
+    auto a=flightState::readAscent(in,r,modern,modern);
     in.finish();
     return a;
 }
@@ -88,7 +88,10 @@ void steering() {
     check(std::abs(angle(a)-(limit-3))<1e-10,"Gimbal lock bypassed actuator slew");
     a.advance(125ms);
     check(angle(a)<1e-10,"Nozzle did not return to center");
-    bytes.resize(bytes.size()-7*8);
+    // The v10 pad record ends with the sole point of the path. Use the
+    // pad so density and rated thrust are shared by both environments.
+    constexpr size_t padWords=3+4+1+6+2+3+7+10+8+1+3;
+    bytes=save(Ascent{a.design}).substr(0,padWords*8);
     const auto earlier=resume(bytes,a.design,false);
     check(earlier.gimbalEnabled && angle(earlier)==0,"Old flight did not default to centered steering");
 }

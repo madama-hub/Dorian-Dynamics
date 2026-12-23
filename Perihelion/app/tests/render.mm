@@ -637,8 +637,8 @@ static void continuousFlight() {
     missionView::advance(a,seconds(15));
     capture(d,@"flight-clean.png",1280,800);
     d.perform(Action::hide);
-    missionView::advance(a,seconds(216)); // 34 + 60 + 864 = 958 s
-    if (!a.orbital || a.ascent || std::abs(a.orbital->seconds()-958)>1e-6)
+    missionView::advance(a,seconds(246)); // 34 + 60 + 984 = 1078 s
+    if (!a.orbital || a.ascent || std::abs(a.orbital->seconds()-1078)>1e-6)
         throw std::runtime_error("Lost time at the coast boundary");
     const auto inserted=a.orbital->time.displayCraft();
     std::cout << "T+" << a.orbital->seconds() << " s, " << (norm(inserted.position)-solar::earthRadius)/1000 << " km\n";
@@ -732,7 +732,7 @@ static void flightControls() {
     capture(d,@"climb.png",1280,800);
     missionView::advance(a,seconds(23));
     capture(d,@"separation.png",1280,800);
-    missionView::advance(a,microseconds(201062500)); // T+956.25 s at 4x
+    missionView::advance(a,duration_cast<nanoseconds>(duration<double>((reference.seconds()-152)/4)));
     if (!reference.success() || !a.orbital || a.ascent || a.time.run().flight())
         throw std::runtime_error("Automatic insertion or parked timeline");
     const auto handoff=a.orbital->time.displayCraft();

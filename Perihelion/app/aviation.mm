@@ -151,8 +151,8 @@ void hud(const Flight& f,UI& ui) {
     if (ui.painting && !f.done()) {
         box(NSMakeRect(x,14,width,153),13,panel,.95,.16);
         text(number(@"Throttle %.0f%%",100*f.throttle),x+12,109,12,mint,0,true);
-        text(number(@"Nose %+.0f°",f.pitchTarget),x+12+2*step,109,12,cyan,0,true);
-        text(number(@"Bank %+.0f°",f.bankTarget),x+12+4*step,109,12,cyan,0,true);
+        text(number(f.sas?@"Nose %+.0f°":@"Elevator %+.0f°",f.pitchTarget),x+12+2*step,109,12,cyan,0,true);
+        text(number(f.sas?@"Bank %+.0f°":@"Ailerons %+.0f°",f.bankTarget),x+12+4*step,109,12,cyan,0,true);
         text(number(@"%.2g× time",Flight::rates[f.rate]),x+12+6*step,109,12,dim,0,true);
         if (ready) {
             box(NSMakeRect(w/2-206,177,412,39),10,panel,.93,.14);
@@ -202,10 +202,12 @@ void hud(const Flight& f,UI& ui) {
     ui.button(Action::reset,x+13,24,1.25*step-6,32,@"Reset    R");
     ui.button(Action::resetView,x+13+1.25*step,24,1.25*step-6,32,@"Fit camera");
     ui.button(Action::groundCut,x+13+2.5*step,24,1.4*step-6,32,@"Cut thrust   X");
-    ui.button(Action::groundAuto,x+13+3.9*step,24,1.8*step-6,32,
-              f.automatic?@"Guidance on    G":@"Guidance off    G",false,f.automatic);
+    ui.button(Action::groundAuto,x+13+3.9*step,24,1.08*step-6,32,
+              @"Guide  G",false,f.automatic);
+    ui.button(Action::cycleSas,x+13+4.98*step,24,1.22*step-6,32,
+              f.sas?@"SAS on  T":@"SAS off  T",false,f.sas);
     ui.button(ready?Action::groundLaunch:Action::play,
-              x+13+5.7*step,24,2.3*step-5,32,ready?@"Take off     ↵":
+              x+13+6.2*step,24,1.8*step-5,32,ready?@"Take off     ↵":
               f.paused?@"Resume    Space":@"Pause    Space",true);
 }
 
@@ -257,6 +259,7 @@ void perform(Atlas& a,Action action) {
         case Action::exitGround: a.plane.reset(); return;
         case Action::groundLaunch: return f.launch();
         case Action::groundAuto: return f.setAutopilot(!f.automatic);
+        case Action::cycleSas: return f.setSas(!f.sas);
         case Action::throttleUp: return f.adjust(.05,0);
         case Action::throttleDown: return f.adjust(-.05,0);
         case Action::groundCut: return f.adjust(-1,0);

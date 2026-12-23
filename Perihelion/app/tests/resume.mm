@@ -43,8 +43,14 @@ void same(const Atlas& a,const Atlas& b) {
                 x.waiting==y.waiting && x.mass()==y.mass() && x.stageFuel()==y.stageFuel() &&
                 x.lastSeparationTime==y.lastSeparationTime && x.planeDegrees==y.planeDegrees &&
                 x.autopilot==y.autopilot && x.throttle==y.throttle && x.heatLoad==y.heatLoad &&
+                x.joint==y.joint && x.sas==y.sas && x.stick==y.stick && x.pitchRate==y.pitchRate &&
+                x.yawRate==y.yawRate && x.rollRate==y.rollRate &&
+                a.debrisFocus==b.debrisFocus && a.flightData==b.flightData &&
                 x.localBasis()==y.localBasis() && x.attitude.omega==y.attitude.omega &&
                 x.gimbalEnabled==y.gimbalEnabled && x.deflection==y.deflection && x.stress==y.stress,"Ascent diverged");
+        solar::StateWriter first,second;
+        x.debris.write(first); y.debris.write(second);
+        require(first.bytes==second.bytes,"Debris physics changed");
     }
     if (a.orbital) {
         const auto& x=*a.orbital;
@@ -247,7 +253,7 @@ void flight(const Fixtures& f) {
     d.perform(Action::orbitMission);
     d.perform(Action::groundLaunch);
     auto& a=*d.atlas;
-    missionView::advance(a,239500ms);
+    missionView::advance(a,270s);
     d.perform(Action::faster);
     missionView::advance(a,10001ns);
     require(a.orbital && a.orbital->fraction && a.orbital->vehicle && a.orbital->provisional,

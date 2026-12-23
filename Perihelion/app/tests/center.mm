@@ -127,12 +127,12 @@ void rocket(Display& d) {
 
     // Cross insertion with the map still open, then sample the live coast.
     d.perform(Action::orbitalMap);
-    missionView::advance(a,195s);
+    missionView::advance(a,225s);
     check(a.flightMap && !a.ascent && a.orbital && a.orbital->provisional && !a.time.run().flight(),
           "Map lost the provisional orbit during insertion");
     missionView::advance(a,500ms);
     const auto coast=a.orbital->time.displayCraft();
-    check(std::abs(a.orbital->seconds()-962.)<1e-6,"Clock stopped in flight map");
+    check(std::abs(a.orbital->seconds()-1082.)<1e-6,"Clock stopped in flight map");
     capture(d,@"orbit-map.png");
     d.perform(Action::orbitalMap);
     check(!a.flightMap && a.orbital && !a.time.run().flight() && a.orbital->time.displayCraft()==coast,

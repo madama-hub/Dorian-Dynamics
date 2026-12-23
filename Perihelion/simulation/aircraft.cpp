@@ -1,5 +1,6 @@
 #include "aircraft.hpp"
 #include "atmosphere.hpp"
+#include "stability.hpp"
 
 #include <algorithm>
 #include <numbers>
@@ -82,7 +83,7 @@ struct Mount {
 struct Geometry {
     Centers c;
     V inertia{},wing{},tail{},gear{},body{};
-    std::array<Mount,2*maxAttachments> mounts;
+    std::array<Mount,2*maxAttachments> mounts{};
     int count=0;
     double mass=0;
 
@@ -203,9 +204,21 @@ void PlaneFlight::setAutopilot(bool enabled) {
     pitchTarget=std::clamp(pitch,-30.,35.);
     bankTarget=std::clamp(bank,-70.,70.);
     if (enabled) {
+        sas=true;
         rudderTarget=0;
         guide();
     }
+}
+
+void PlaneFlight::setSas(bool enabled) {
+    if (done() || enabled==sas) return;
+    // Avoid a step in the command when disconnecting attitude hold.
+    // Re-engagement captures the present attitude inside the pilot envelope.
+    automatic=false;
+    sas=enabled;
+    pitchTarget=enabled?std::clamp(pitch,-30.,35.):deflection.elevator;
+    bankTarget=enabled?limit(bank,70.):deflection.aileron;
+    rudderTarget=enabled?0.:deflection.rudder;
 }
 
 void PlaneFlight::setFlaps(int degrees) {
@@ -222,8 +235,8 @@ void PlaneFlight::adjust(double power,double pitchDegrees,double bankDegrees) {
     if (done()) return;
     setAutopilot(false);
     throttle=std::clamp(throttle+power,0.,1.);
-    pitchTarget=std::clamp(pitchTarget+pitchDegrees,-30.,35.);
-    bankTarget=std::clamp(bankTarget+bankDegrees,-70.,70.);
+    pitchTarget=std::clamp(pitchTarget+pitchDegrees,sas?-30.:-25.,sas?35.:25.);
+    bankTarget=limit(bankTarget+bankDegrees,sas?70.:20.);
 }
 
 void PlaneFlight::guide() {
@@ -336,6 +349,7 @@ Strike groundStrike(const PlaneFlight& f) {
 // Each actuator has finite travel and speed. Both manual and guided flight
 // command the same hardware, and only the actual angles produce forces.
 constexpr double elevatorSlope=12.,rudderSlope=3.2,aileronSlope=.25;
+constexpr double elevatorRate=80., elevatorLimit=25.;
 constexpr double aileronStation=.38; // fraction of full span
 double tailScale(const Aircraft& d) { return d.tail==1?.8:d.tail==2?1.35:1.; }
 
@@ -430,7 +444,25 @@ struct Loads {
     }
 };
 
+double pitchGoal(const Aircraft& d,double error) {
+    return limit(5*error,tails[d.tail].pitchRate*rad);
+}
+double elevatorRequest(double inertia,double rateError,double trim,double tail) {
+    return (10*inertia*rateError-trim)/(tail*elevatorSlope);
+}
+
 void actuate(PlaneFlight& f,const Geometry& g,double q,V wind,double fill,double h) {
+    auto& u=f.deflection;
+    auto slew=[&](double elevator,double rudder,double aileron) {
+        u.elevator=moveToward(u.elevator,limit(elevator,elevatorLimit),elevatorRate*h);
+        u.rudder=moveToward(u.rudder,limit(rudder,25.),90*h);
+        u.aileron=moveToward(u.aileron,limit(aileron,20.),110*h);
+        u.flap=moveToward(u.flap,f.flapTarget,10*h);
+    };
+    if (!f.sas) {
+        slew(f.pitchTarget,f.rudderTarget,f.bankTarget);
+        return;
+    }
     const auto& d=f.design;
     const auto& wing=wings[d.wing];
     const auto I=g.inertia;
@@ -448,7 +480,7 @@ void actuate(PlaneFlight& f,const Geometry& g,double q,V wind,double fill,double
     const double trim=Loads(stock,ref,q,wind,f.thrust*ref.c.power/g.c.power,neutral).torque.z;
     const double correction=f.automatic && d!=stock?
         std::lerp(trim,Loads(d,g,q,wind,f.thrust,neutral).torque.z,.6):trim;
-    const double pitchCmd=limit(5*(f.pitchTarget-f.pitch)*rad,tails[d.tail].pitchRate*rad);
+    const double pitchCmd=pitchGoal(d,(f.pitchTarget-f.pitch)*rad);
     const double bankCmd=limit(4*(f.bankTarget-f.bank)*rad,35*rad);
     const double turn=limit(f.lift*std::sin(b)/(f.mass()*speed),.8);
     const V goal{bankCmd-turn*std::sin(p),
@@ -460,15 +492,11 @@ void actuate(PlaneFlight& f,const Geometry& g,double q,V wind,double fill,double
     // only. Real authority still goes to zero with dynamic pressure.
     const double pressure=std::max(q,250.);
     const double tail=pressure*tailScale(d)*arm*rad;
-    const double elevator=(10*I.z*(goal.z-w.z)-correction)/(tail*elevatorSlope);
+    const double elevator=elevatorRequest(I.z,goal.z-w.z,correction,tail);
     const double rudder=f.rudderTarget-5*I.y*(goal.y-w.y)/(tail*rudderSlope);
     const double aileron=7*I.x*(goal.x-w.x)/
         (pressure*wing.area*wing.span*aileronStation*aileronSlope*rad);
-    auto& u=f.deflection;
-    u.elevator=moveToward(u.elevator,limit(elevator,25.),80*h);
-    u.rudder=moveToward(u.rudder,limit(rudder,25.),90*h);
-    u.aileron=moveToward(u.aileron,limit(aileron,20.),110*h);
-    u.flap=moveToward(u.flap,f.flapTarget,10*h);
+    slew(elevator,rudder,aileron);
 }
 
 void rotate(PlaneFlight& f,const Geometry& g,double q,double h) {
@@ -494,6 +522,34 @@ void rotate(PlaneFlight& f,const Geometry& g,double q,double h) {
     f.rollRate=next.x; f.pitchRate=next.z; f.yawRate=-next.y;
 }
 } // namespace
+
+PitchRig pitchRig(const Aircraft& d,double fill,double speed,Deflection u) {
+    if (!d.valid() || !std::isfinite(fill) || !std::isfinite(speed) || speed<0 ||
+        !std::isfinite(u.elevator) || !std::isfinite(u.aileron) ||
+        !std::isfinite(u.rudder) || !std::isfinite(u.flap))
+        throw std::invalid_argument("Invalid aircraft test condition.");
+    const Geometry g(d,std::clamp(fill,0.,1.));
+    const double q=atmosphere::pressure(0,speed);
+    const double arm=std::abs(g.c.mass.x-g.tail.x);
+    const double damping=16*q*arm*arm/std::max(8.,speed);
+    const double tail=std::max(q,250.)*tailScale(d)*std::max(.25,arm)*rad;
+    const double inertia=g.inertia.z;
+    u.elevator=limit(u.elevator,elevatorLimit);
+    u.aileron=limit(u.aileron,20.);
+    u.rudder=limit(u.rudder,25.);
+    u.flap=std::clamp(u.flap,0.,30.);
+    return {inertia,u.elevator,elevatorLimit,elevatorRate,
+        [=](double angle,double rate,double actual) {
+            auto controls=u;
+            controls.elevator=actual;
+            const Loads l(d,g,q,{std::cos(angle),-std::sin(angle),0},g.c.power,controls);
+            return PitchLoad{l.torque.z-damping*rate,l.stress};
+        },
+        [=](double error,double rate) {
+            // Same pitch rate loop as flight. The rig supplies steady trim.
+            return u.elevator+elevatorRequest(inertia,pitchGoal(d,error)-rate,0.,tail);
+        }};
+}
 
 Stability analyze(const Aircraft& d,double fill,double speed,double alphaDeg,Deflection u) {
     if (!d.valid() || !std::isfinite(fill) || !std::isfinite(speed) || speed<0 ||
@@ -574,7 +630,8 @@ void PlaneFlight::step() {
         // A stopped airplane cannot rotate by commanding a stick angle.
         const double response=moment.z/(8*geometry.inertia.z*rad);
         const double rate=limit(response,tails[design.tail].pitchRate);
-        if ((pitchTarget-pitch)*rate>0) pitch=moveToward(pitch,pitchTarget,std::abs(rate)*h);
+        if (!sas) pitch=std::clamp(pitch+rate*h,0.,80.);
+        else if ((pitchTarget-pitch)*rate>0) pitch=moveToward(pitch,pitchTarget,std::abs(rate)*h);
     }
     x+=h*(vx+.5*h*ax); y+=h*(vy+.5*h*ay); z+=h*(vz+.5*h*az);
     vx+=h*ax; vy+=h*ay; vz+=h*az;
@@ -605,7 +662,7 @@ void PlaneFlight::advance(std::chrono::nanoseconds elapsed) {
 
 namespace aircraftState {
 namespace {
-constexpr std::uint64_t designVersion=2,flightVersion=3;
+constexpr std::uint64_t designVersion=2,flightVersion=4;
 void require(bool ok) {
     if (!ok) throw std::invalid_argument("Invalid aircraft or flight record.");
 }
@@ -641,7 +698,9 @@ void write(StateWriter& w,const PlaneFlight& f) {
     w.word(flightVersion);
     write(w,f.design);
     w.word(int(f.phase)); w.word(f.rate);
-    w.flag(f.automatic); w.flag(f.stalled);
+    // The old automatic flag becomes a three-way mode without moving
+    // any following fields. Earlier manual flights had attitude hold.
+    w.word(f.automatic?1:f.sas?0:2); w.flag(f.stalled);
     w.word(f.steps); w.word(f.fraction);
     w.vector({f.x,f.y,f.z}); w.vector({f.vx,f.vy,f.vz});
     w.number(f.pitch); w.number(f.bank); w.number(f.heading);
@@ -664,7 +723,8 @@ PlaneFlight readFlight(StateReader& r) {
     PlaneFlight f(readAircraft(r));
     f.phase=Phase(r.integer(0,int(Phase::crashed)));
     f.rate=r.integer(0,int(f.rates.size())-1);
-    f.automatic=r.flag(); f.stalled=r.flag();
+    const int mode=r.integer(0,version>=4?2:1);
+    f.automatic=mode==1; f.sas=mode!=2; f.stalled=r.flag();
     f.steps=r.word(); f.fraction=r.word();
     require(f.steps<365*86400ULL*f.hz && f.fraction<nanos);
     f.paused=f.phase==Phase::roll || f.phase==Phase::flying;
@@ -675,6 +735,7 @@ PlaneFlight readFlight(StateReader& r) {
     f.bank=bounded(r,version==1?-70:-180,version==1?70:180);
     f.heading=bounded(r,-180,180);
     f.pitchTarget=bounded(r,-30,35); f.bankTarget=bounded(r,-70,70);
+    if (!f.sas) require(std::abs(f.pitchTarget)<=25 && std::abs(f.bankTarget)<=20);
     f.throttle=bounded(r,0,1); f.fuel=bounded(r,0,f.design.capacity());
     f.thrust=bounded(r,0,f.design.thrust()+1e-6);
     f.lift=bounded(r,-1e9,1e9); f.drag=bounded(r,0,1e9);

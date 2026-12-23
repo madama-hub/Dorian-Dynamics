@@ -20,7 +20,7 @@ bool activeFlight(const Display& d) {
     const auto& a=*d.atlas;
     if (a.plane) return a.plane->phase!=solar::PlaneFlight::Phase::ready && !a.plane->done();
     if (a.entry) return a.entry->phase!=solar::EntryFlight::Phase::ready && !a.entry->done();
-    if (a.ascent) return a.ascent->phase!=solar::Ascent::Phase::ready && !a.ascent->done();
+    if (a.ascent) return a.ascent->phase!=solar::Ascent::Phase::ready && (!a.ascent->done() || a.debrisRunning());
     if (a.orbital) return !a.orbital->time.run().flight()->landed();
     if (a.ground) return a.ground->phase==solar::Ground::Phase::flying;
     return a.time.run().inFlight() && !a.time.run().flight()->landed();
@@ -102,7 +102,8 @@ void openFile(NSURL* url, Display& display, bool allowStudy) {
         }
         a.cinematic=a.flightMap=false;
     } else if (contents.starts_with(checkpoint::header) || contents.starts_with(checkpoint::legacyHeader)
-               || contents.starts_with(checkpoint::v9Header) || contents.starts_with(checkpoint::v10Header)) {
+               || contents.starts_with(checkpoint::v9Header) || contents.starts_with(checkpoint::v10Header)
+               || contents.starts_with(checkpoint::v11Header)) {
         auto loaded=checkpoint::decode(contents);
         display.atlas.emplace(std::move(loaded));
         display.parkedAtlas.reset();

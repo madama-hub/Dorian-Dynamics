@@ -2,6 +2,7 @@
 #include "drawing.hpp"
 #include "atmosphere.hpp"
 #include "clearance.hpp"
+#include "stability.hpp"
 
 #include <numbers>
 
@@ -33,7 +34,7 @@ std::vector<Row> rows(const Atlas& a) {
     const auto& d=a.testDeflection;
     std::vector<Row> result{
         {A::testSpeed,@"Airspeed",0,a.airframe?220.:450.,a.testSpeed,@"m/s"},
-        {A::testAlpha,@"Attack angle",-alphaLimit,alphaLimit,a.testAlpha,@"°"},
+        {A::testAlpha,a.testDynamics?@"Reference α":@"Attack angle",-alphaLimit,alphaLimit,a.testAlpha,@"°"},
         {A::testFill,a.airframe?@"Fuel":@"Stage fuel",0,100,100*a.testFill,@"%"}
     };
     if (a.airframe) {
@@ -55,6 +56,10 @@ struct Frame {
     NSRect graph() const {
         return NSMakeRect(right+16,top-135-(height-252)*.58,side-32,(height-252)*.58);
     }
+    NSRect history() const {
+        const double lower=bottom+160+(height>462?42:0);
+        return NSMakeRect(right+16,lower,side-32,top-101-lower);
+    }
     NSRect track(int i) const {
         const double step=(height-82)/7;
         return NSMakeRect(32,top-45-(i+1)*step-(i>=3?32.:0),side-32,21);
@@ -64,6 +69,45 @@ struct Frame {
 solar::Stability sample(const Atlas& a,double alpha) {
     return a.airframe?solar::analyze(*a.airframe,a.testFill,a.testSpeed,alpha,a.testDeflection):
         solar::analyze(*a.blueprint,a.testStage,a.testFill,a.testSpeed,alpha,a.testDeflection);
+}
+
+// The renderer, graph and readouts share the same bench. Camera motion
+// and cursor scrubbing do not invalidate either simulation. Moving only
+// the attack angle retains the full fixed-control sweep.
+constexpr int sweepSteps=60;
+struct Bench {
+    std::optional<solar::Aircraft> plane;
+    std::optional<solar::Rocket> rocket;
+    int stage=-1;
+    double fill=0,speed=0,alpha=0;
+    solar::Deflection command{};
+    std::optional<std::array<double,sweepSteps+1>> sweep;
+    std::optional<solar::Stability> selected;
+    std::optional<solar::PitchComparison> response;
+};
+
+Bench& bench(const Atlas& a) {
+    static thread_local Bench c;
+    if (c.stage!=a.testStage || c.plane!=a.airframe || c.rocket!=a.blueprint ||
+        c.fill!=a.testFill || c.speed!=a.testSpeed || c.command!=a.testDeflection) {
+        c={a.airframe,a.blueprint,a.testStage,a.testFill,a.testSpeed,a.testAlpha,a.testDeflection,
+           {},{},{}};
+    } else if (c.alpha!=a.testAlpha) {
+        c.alpha=a.testAlpha;
+        c.selected.reset();
+        c.response.reset();
+    }
+    return c;
+}
+
+const solar::PitchComparison& history(const Atlas& a) {
+    auto& result=bench(a).response;
+    if (!result) {
+        const auto rig=a.airframe?solar::pitchRig(*a.airframe,a.testFill,a.testSpeed,a.testDeflection):
+            solar::pitchRig(*a.blueprint,a.testStage,a.testFill,a.testSpeed,a.testDeflection);
+        result=solar::disturb(rig,a.testAlpha);
+    }
+    return *result;
 }
 
 struct UI {
@@ -104,7 +148,9 @@ struct UI {
 };
 
 void plot(const Atlas& a,const Frame& f) {
-    const auto d=sample(a,a.testAlpha);
+    auto& cached=bench(a);
+    if (!cached.selected) cached.selected=sample(a,a.testAlpha);
+    const auto& d=*cached.selected;
     const auto r=f.graph();
     const double x=f.right+16,end=f.w-32,t=f.top;
     const bool neutral=std::abs(d.slope)<1.e-6;
@@ -118,13 +164,14 @@ void plot(const Atlas& a,const Frame& f) {
 
     // Re-evaluate the same fixed-control model across the sweep. The
     // selected point is computed separately, including stall nonlinearities.
-    constexpr int n=60;
-    std::array<double,n+1> torque;
-    double limit=std::max(1.,std::abs(d.moment));
-    for (int i=0;i<=n;++i) {
-        torque[i]=sample(a,alphaLimit*(2.*i/n-1)).moment;
-        limit=std::max(limit,std::abs(torque[i]));
+    constexpr int n=sweepSteps;
+    if (!cached.sweep) {
+        auto& table=cached.sweep.emplace();
+        for (int i=0;i<=n;++i) table[i]=sample(a,alphaLimit*(2.*i/n-1)).moment;
     }
+    const auto& torque=*cached.sweep;
+    double limit=std::max(1.,std::abs(d.moment));
+    for (double value:torque) limit=std::max(limit,std::abs(value));
     limit*=1.1;
     const double scale=limit>=1.e6?1.e6:limit>=1.e3?1.e3:1.;
     NSString* units=scale==1.e6?@"MN·m":scale==1.e3?@"kN·m":@"N·m";
@@ -174,6 +221,100 @@ void plot(const Atlas& a,const Frame& f) {
     }
 }
 
+const solar::PitchPoint& cursor(const solar::PitchTrace& trace,double time) {
+    auto i=std::lower_bound(trace.points.begin(),trace.points.end(),time,
+        [](const auto& p,double value){return p.time<value;});
+    if (i==trace.points.end()) return trace.points.back();
+    if (i!=trace.points.begin() && time-std::prev(i)->time<i->time-time) --i;
+    return *i;
+}
+
+void response(const Atlas& a,const Frame& f) {
+    using Trace=solar::PitchTrace;
+    using Stop=Trace::Stop;
+    const auto& test=history(a);
+    const auto r=f.history();
+    const double x=NSMinX(r),end=NSMaxX(r),t=f.top,b=f.bottom;
+    auto time=[&](double seconds){return x+NSWidth(r)*seconds/test.seconds;};
+    double extent=4;
+    for (const auto* trace:{&test.fixed,&test.sas})
+        for (const auto& p:trace->points) extent=std::max(extent,std::ceil(std::abs(p.offset)*1.1));
+    auto y=[&](double deg){return NSMidY(r)+.5*NSHeight(r)*deg/extent;};
+    text(@"PITCH RELEASE",x,t-22,11,cyan,0,true,.75,true);
+    text(@"+3°",end,t-22,13,white,1,true,0,true);
+    box(r,6,0x040e1c,.96,.16);
+    const auto band=std::max(1.,y(.15)-y(0));
+    box(NSMakeRect(x,y(0)-band,NSWidth(r),2*band),1,mint,.12);
+    for (int i=1;i<=3;++i) {
+        line(time(2*i),NSMinY(r),time(2*i),NSMaxY(r),dim,.21);
+        line(x,y((i-2)*.5*extent),end,y((i-2)*.5*extent),dim,i==2?.59:.16);
+    }
+    text([NSString stringWithFormat:@"Δα ±%.0f°",extent],x,t-88,11,dim,0,true);
+    if (NSWidth(r)>211 && a.testTime<=test.sas.points.back().time)
+        text([NSString stringWithFormat:@"α %+.2f°",incidence(a)],NSMidX(r),t-88,11,mint,.5,true);
+    text([NSString stringWithFormat:@"%.2f s",a.testTime],end,t-88,11,white,1,true);
+    line(time(a.testTime),NSMinY(r),time(a.testTime),NSMaxY(r),white,.55);
+    text(@"0 s",x,NSMinY(r)-13,10,dim,0,true);
+    text(@"Drag time",NSMidX(r),NSMinY(r)-13,10,dim,.5);
+    text(@"8 s",end,NSMinY(r)-13,10,dim,1,true);
+
+    auto curve=[&](const Trace& trace,NSString* title,double row,Color color) {
+        const auto& selected=cursor(trace,a.testTime);
+        const auto& last=trace.points.back();
+        const bool ended=trace.stop!=Stop::complete;
+        const bool beyond=ended && a.testTime>last.time;
+        line(x,row,x+15,row,color,1,2.4);
+        text(title,x+22,row,12,white,0,false,0,true);
+        text(beyond?@"Stopped":[NSString stringWithFormat:@"%+.2f°",selected.offset],
+             end,row,12,beyond?coral:color,1,true);
+        NSBezierPath* path=[NSBezierPath bezierPath];
+        [path moveToPoint:NSMakePoint(x,y(trace.points.front().offset))];
+        for (const auto& point:trace.points)
+            [path lineToPoint:NSMakePoint(time(point.time),y(point.offset))];
+        [ink(color) setStroke];
+        path.lineWidth=2;
+        [path stroke];
+        if (!beyond) {
+            dotAt(time(selected.time),y(selected.offset),5,panel,1);
+            dotAt(time(selected.time),y(selected.offset),3.7,color,1);
+        }
+        if (ended) dotAt(time(last.time),y(last.offset),4,coral,1);
+    };
+    curve(test.fixed,@"Fixed",t-46,amber);
+    curve(test.sas,@"SAS",t-66,mint);
+    auto item=[&](double y,NSString* title,NSString* value,Color color) {
+        text(title,x,y,12,white);
+        text(value,end,y,11.5,color,1,true);
+    };
+    auto settle=[&](double y,NSString* title,const Trace& trace,Color color) {
+        if (trace.stop==Stop::complete) {
+            item(y,title,trace.settled?[NSString stringWithFormat:@"%.2f s",*trace.settled]:@"> 8 s",color);
+        } else {
+            NSString* label=trace.stop==Stop::overload?(color==mint?@"SAS overload":@"Fixed overload"):
+                trace.stop==Stop::angle?@"30° limit":@"Rate limit";
+            item(y,label,[NSString stringWithFormat:@"%.2f s",trace.points.back().time],coral);
+        }
+    };
+    const double origin=NSMinY(r)-39;
+    settle(origin,@"Fixed settles",test.fixed,amber);
+    settle(origin-21,@"SAS settles",test.sas,mint);
+    item(origin-42,@"Fixed damping",test.damping?[NSString stringWithFormat:@"ζ %.2f",*test.damping]:@"—",white);
+    line(x,origin-56,end,origin-56,dim,.32);
+    const auto& point=cursor(test.sas,a.testTime);
+    if (a.testTime>test.sas.points.back().time) {
+        const auto& last=test.sas.points.back();
+        text(@"SAS trial ended",x,b+44,12,coral,0,false,0,true);
+        text(last.stress.failed()?member(last.stress):@"Outside test range",x,b+21,12,white);
+    } else {
+        item(origin-75,@"SAS rate",[NSString stringWithFormat:@"%+.1f°/s",point.rate],mint);
+        if (f.height>462) {
+            item(origin-96,@"Net torque",[NSString stringWithFormat:@"%+.2g kN·m",point.moment*.001],white);
+            item(origin-117,@"Command",[NSString stringWithFormat:@"%+.2f°",point.command],dim);
+        }
+        item(b+23,a.airframe?@"Elevator":@"Gimbal Y",[NSString stringWithFormat:@"%+.2f°",point.actual],mint);
+    }
+}
+
 void controls(const Atlas& a,UI& ui) {
     const auto& f=ui.f;
     const double w=f.w,h=f.h,t=f.top;
@@ -183,7 +324,7 @@ void controls(const Atlas& a,UI& ui) {
         symbol(@"waveform.path.ecg",41,h-40,20,cyan);
         text(@"Flight lab",63,h-40,18,white,0,false,0,true);
         text(plane?@"AIRCRAFT":@"ROCKET",175,h-41,11,cyan,0,true,1,true);
-        if (w>1030) text(@"Drag to rotate   ·   Scroll to zoom",300,h-41,12,dim);
+        if (w>1130) text(@"Drag to rotate   ·   Scroll to zoom",300,h-41,12,dim);
         box(NSMakeRect(16,f.bottom,f.side,f.height),14,panel,.97,.2);
         box(NSMakeRect(f.right,f.bottom,f.side,f.height),14,panel,.97,.2);
         text(@"TEST CONDITIONS",32,t-22,11,cyan,0,true,.75,true);
@@ -194,17 +335,23 @@ void controls(const Atlas& a,UI& ui) {
             const double b=f.bottom;
             text(@"6° cone  ·  core engines",32,b+21,11,dim);
         }
-        plot(a,f);
+        if (a.testDynamics) response(a,f);
+        else plot(a,f);
         box(NSMakeRect(14,14,w-28,52),13,panel,.97,.17);
         const bool overlap=plane?!clearance::check(*a.airframe).empty():!clearance::check(*a.blueprint).empty();
-        text(overlap?@"Parts overlap":@"Static test",31,41,14,overlap?coral:mint,0,false,0,true);
+        text(overlap?@"Parts overlap":a.testDynamics?@"Pitch rig":@"Static test",31,41,14,overlap?coral:mint,0,false,0,true);
         text(@"Sea level  ·  Rated thrust",154,41,12,white);
         const double q=solar::atmosphere::pressure(0,a.testSpeed);
         text([NSString stringWithFormat:@"q %.2f kPa",q*.001],w-31,41,13,cyan,1,true,0,true);
-        if (w>980) text(@"Negative slope means a nose-up disturbance produces a correcting moment.",
+        if (a.testDynamics)
+            text(w>1060?@"Fixed flow   ·   Balanced before release   ·   Green band ±0.15°":
+                 w>870?@"Fixed flow   ·   Balanced at rest":@"Balanced rig",w*.576,41,12,dim,.5);
+        else if (w>980) text(@"Negative slope means a nose-up disturbance produces a correcting moment.",
                          w*.566,41,12,dim,.5);
         else text(@"Controls held fixed",w*.57,41,12,dim,.5);
     }
+    ui.button(A::testDynamics,NSMakeRect(w-518,h-56,113,32),
+              a.testDynamics?@"Static   D":@"Dynamics   D",a.testDynamics);
     ui.button(A::testDetail,NSMakeRect(w-398,h-56,125,32),
               a.testDetail?@"Overview   V":plane?@"Tail view   V":@"Engines   V",a.testDetail);
     ui.button(A::testReset,NSMakeRect(w-266,h-56,100,32),@"Reset   R");
@@ -216,9 +363,22 @@ void controls(const Atlas& a,UI& ui) {
         ui.button(A::partStage,NSMakeRect(32,f.bottom+39,f.side-32,28),
                   [NSString stringWithFormat:@"Stage %d / %d    S",a.testStage+1,count],true);
     }
-    if (!ui.painting && NSPointInRect(ui.location,f.graph())) ui.hit=A::testGraph;
+    if (!ui.painting && NSPointInRect(ui.location,a.testDynamics?f.history():f.graph())) ui.hit=A::testGraph;
 }
 } // namespace
+
+solar::Deflection preview(const Atlas& a) {
+    auto u=a.testDeflection;
+    if (a.testingControls && a.testDynamics && a.assembling())
+        (a.airframe?u.elevator:u.gimbalY)=cursor(history(a).sas,a.testTime).actual;
+    return u;
+}
+
+double incidence(const Atlas& a) {
+    if (a.testingControls && a.testDynamics && a.assembling())
+        return a.testAlpha+cursor(history(a).sas,a.testTime).offset;
+    return a.testAlpha;
+}
 
 NSString* member(const solar::Stress& stress) {
     using M=solar::Member;
@@ -228,7 +388,7 @@ NSString* member(const solar::Stress& stress) {
     switch (stress.member) {
         case M::wing: return stress.copy?@"Left wing":@"Right wing";
         case M::tail: return @"Tail";
-        case M::stage: return @"Stage joint";
+        case M::stage: return @"Stage drag";
         case M::mount: return @"Mount";
         case M::engine: return @"Engine mount";
         case M::fin: return @"Fin";
@@ -237,12 +397,12 @@ NSString* member(const solar::Stress& stress) {
     }
 }
 
-void stressGauge(const solar::Stress& stress,double x,double y,double width) {
+void stressGauge(const solar::Stress& stress,double x,double y,double width,bool interstage) {
     const auto color=stress.failed()?coral:stress.ratio>=.8?amber:mint;
     const auto value=std::min(1.,std::max(0.,stress.ratio));
     const double percent=stress.failed()?stress.ratio*100:std::min(99.,stress.ratio*100);
     const auto label=percent>999?@">999%":[NSString stringWithFormat:@"%.0f%%",percent];
-    text(member(stress),x,y+18,width<145?11:13,white,0,false,0,true);
+    text(interstage?@"Stage joint":member(stress),x,y+18,width<145?11:13,white,0,false,0,true);
     text(label,x+width,y+18,12,color,1,true,0,true);
     box(NSMakeRect(x,y-3,width,6),3,0x26374a,1);
     if (value>0) box(NSMakeRect(x,y-3,width*value,6),3,color,1);
@@ -258,7 +418,11 @@ bool perform(Atlas& a,A action) {
                 a.chase=a.pretestChase;
                 // Recovery cancels a temporary draft to save its parked flight.
                 return action!=A::buildCancel;
+            case A::testDynamics:
+                a.testDynamics=!a.testDynamics;
+                break;
             case A::testReset:
+                a.testTime=1;
                 a.testDeflection={};
                 a.testAlpha=0; a.testFill=1;
                 a.testSpeed=a.airframe?75:150;
@@ -284,6 +448,7 @@ bool perform(Atlas& a,A action) {
     }
     a.pretestChase=a.chase;
     a.testingControls=true;
+    a.testDynamics=false;
     a.testDetail=false;
     a.testStage=a.blueprint?(a.layout?a.layout->previewStage:a.selectedStage):0;
     perform(a,A::testReset);
@@ -295,6 +460,12 @@ bool perform(Atlas& a,A action) {
 void slide(Atlas& a,A action,double x,NSSize size) {
     if (!a.testingControls) return;
     Frame f(size);
+    if (a.testDynamics && action==A::testGraph) {
+        const auto r=f.history();
+        const double fraction=std::clamp((x-NSMinX(r))/NSWidth(r),0.,1.);
+        a.testTime=std::round(120*solar::PitchComparison::seconds*fraction)/120;
+        return;
+    }
     const auto track=action==A::testGraph?f.graph():f.track(0);
     const double t=std::clamp((x-NSMinX(track))/NSWidth(track),0.,1.);
     const auto list=rows(a);

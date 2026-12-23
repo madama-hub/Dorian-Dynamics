@@ -48,6 +48,12 @@ void rocket() {
     check(std::abs(std::hypot(a.testDeflection.gimbalY,a.testDeflection.gimbalZ)-6)<1e-10,"Gimbal cone");
     a.testAlpha=4;
     capture(d,@"rocket-lab.png");
+    d.perform(A::testDynamics);
+    check(a.testDynamics && d.pick({1160,430},size)==A::testGraph,"Rocket dynamics graph");
+    lab::slide(a,A::testGraph,1248,size);
+    check(a.testTime==8,"Inspect final response");
+    capture(d,@"rocket-response.png");
+    d.perform(A::testDynamics);
     d.perform(A::testDetail);
     capture(d,@"gimbal.png");
     d.perform(A::partStage);
@@ -77,11 +83,37 @@ void rocket() {
     openFile(mid,copy);
     check(copy.atlas->ascent && copy.atlas->ascent->deflection==a.ascent->deflection,"Gimbal checkpoint");
     copy.perform(A::play);
-    missionView::advance(*copy.atlas,5s);
-    missionView::advance(a,5s);
+    missionView::advance(*copy.atlas,1250ms);
+    missionView::advance(a,1250ms);
     check(a.ascent->stress.failed() && a.ascent->stress==copy.atlas->ascent->stress &&
           a.ascent->state==copy.atlas->ascent->state,"Fin failure after reload");
     capture(d,@"fin-failure.png");
+    check(a.debrisRunning() && a.ascent->debris.pieces.size()==2,"Expected two independently moving pieces");
+    d.perform(A::cycleDebris);
+    check(a.followedPiece() && a.followedPiece()->kind==solar::Fragment::Kind::attachment,
+          "Could not follow failed fin");
+    const auto position=a.followedPiece()->state.position;
+    d.perform(A::play);
+    missionView::advance(a,1s);
+    check(a.followedPiece()->state.position==position,"Paused fragment moved");
+    auto failure=[NSURL fileURLWithPath:@"Fin-release.perihelion"];
+    saveFile(failure,d);
+    openFile(failure,copy);
+    check(copy.atlas->followedPiece() && copy.atlas->ascent->paused,"Lost fragment selection");
+    d.perform(A::play);
+    copy.perform(A::play);
+    missionView::advance(a,1s);
+    missionView::advance(*copy.atlas,1s);
+    check(a.followedPiece()->state==copy.atlas->followedPiece()->state &&
+          a.followedPiece()->state.position!=position,"Detached trajectory after resume");
+    capture(d,@"fin-track.png");
+    d.perform(A::orbitalMap);
+    capture(d,@"debris-map.png",800,540);
+    d.perform(A::orbitalMap);
+    missionView::advance(a,900s);
+    std::cout << "Fin age " << a.followedPiece()->age << " s, contact velocity "
+              << a.followedPiece()->impactSpeed << " m/s, altitude " << a.followedPiece()->altitude() << " m\n";
+    check(!a.debrisRunning() && a.followedPiece()->landed,"Fin never touched down");
     std::cout << "Fin failed at " << a.ascent->seconds() << " s, fraction " << a.ascent->stress.ratio << '\n';
 }
 
@@ -98,6 +130,11 @@ void plane() {
     lab::slide(a,A::testGraph,1248,size);
     check(a.testAlpha==15,"Drag the curve");
     d.perform(A::testReset);
+    d.perform(A::testDynamics);
+    check(a.testDynamics,"No aircraft dynamics");
+    capture(d,@"aircraft-response.png");
+    capture(d,@"aircraft-response-small.png",800,540);
+    d.perform(A::testDynamics);
     a.testAlpha=5;
     a.testDeflection={12,15,12,25};
     capture(d,@"aircraft-lab.png");
@@ -127,6 +164,10 @@ void plane() {
     openFile(file,reopened);
     check(reopened.atlas->plane && reopened.atlas->plane->deflection==a.plane->deflection &&
           reopened.atlas->plane->stress==a.plane->stress,"Surface checkpoint");
+    d.perform(A::cycleSas);
+    check(!a.plane->sas && !a.plane->automatic,"Direct control");
+    d.perform(A::cycleSas);
+    check(a.plane->sas && !a.plane->automatic,"SAS pitch hold");
     // Impose a reproducible 12-degree incidence in level horizontal flow.
     a.plane.emplace(original);
     auto& f=*a.plane;
@@ -137,6 +178,71 @@ void plane() {
     capture(d,@"wing-failure.png");
     std::cout << "Wing overload at 250 m, fraction " << f.stress.ratio << '\n';
 }
+
+void stages() {
+    Display d;
+    d.perform(A::atlas);
+    d.perform(A::orbitMission);
+    auto& a=*d.atlas;
+    a.ascent->rate=0;
+    d.perform(A::groundLaunch);
+    missionView::advance(a,52s);
+    check(a.ascent && !a.ascent->done() && a.ascent->joint.angle()>0,"Flexible launch");
+    d.perform(A::flightData);
+    check(a.flightData && a.ascent->mach()>0 && a.ascent->isp()>0,"Engine and air telemetry");
+    capture(d,@"transonic.png");
+    capture(d,@"transonic-small.png",800,540);
+    saveFile([NSURL fileURLWithPath:@"Air-data.perihelion"],d);
+    d.perform(A::flightData);
+    missionView::advance(a,97s);
+    saveFile([NSURL fileURLWithPath:@"Before-staging.perihelion"],d);
+    missionView::advance(a,2100ms);
+    check(a.ascent && !a.ascent->done() && a.ascent->debris.pieces.size()==1,"Spent stage lost");
+    d.perform(A::cycleDebris);
+    check(a.followedPiece() && a.followedPiece()->kind==solar::Fragment::Kind::spent,"Follow spent stage");
+    capture(d,@"spent-stage.png");
+    d.perform(A::cycleDebris);
+    check(!a.followedPiece(),"Back to powered stack");
+    d.perform(A::cycleSas);
+    check(a.ascent->sas==solar::Ascent::SAS::hold && !a.ascent->autopilot,"Capture local attitude");
+    d.perform(A::cycleSas);
+    check(a.ascent->sas==solar::Ascent::SAS::prograde,"Velocity guidance");
+    d.perform(A::cycleSas);
+    d.perform(A::steerLeft);
+    check(a.ascent->sas==solar::Ascent::SAS::free && a.ascent->pitchRate<0,"Rate mode");
+    d.perform(A::cycleSas);
+    d.perform(A::steerRight);
+    check(a.ascent->sas==solar::Ascent::SAS::direct && a.ascent->stick.z>0,"Direct mode");
+    d.perform(A::centerStick);
+    check(a.ascent->stick==perihelion::Vec3{},"Manual neutral");
+    d.perform(A::groundAuto);
+    check(a.ascent->autopilot,"Return to guidance");
+
+    // Load the joint with a large maneuver on a tall, high-thrust stack.
+    d.perform(A::exitGround);
+    a.design.stages={{3,5,0,3},{1,1,0,3},{1,1,0,3}};
+    d.perform(A::orbitMission);
+    a.ascent->rate=0;
+    d.perform(A::groundLaunch);
+    missionView::advance(a,5s);
+    a.ascent->adjust(0,45);
+    missionView::advance(a,6s);
+    auto file=[NSURL fileURLWithPath:@"Interstage-test.perihelion"];
+    saveFile(file,d);
+    Display reopened;
+    openFile(file,reopened);
+    check(reopened.atlas->ascent && reopened.atlas->ascent->paused,"Interstage checkpoint");
+    reopened.perform(A::play);
+    capture(d,@"bending.png");
+    missionView::advance(a,2s);
+    check(a.ascent->joint.failed() && a.debrisRunning(),"No interstage fracture");
+    missionView::advance(*reopened.atlas,2s);
+    check(reopened.atlas->followedPiece() && reopened.atlas->followedPiece()->state==a.followedPiece()->state,
+          "Interstage replay diverged");
+    a.chase.zoom=.86;
+    capture(d,@"joint-break.png");
+    std::cout << "Interstage failure at " << a.ascent->seconds() << " s, fraction " << a.ascent->joint.ratio() << '\n';
+}
 }
 
 int main(int argc,char** argv) {
@@ -144,6 +250,7 @@ int main(int argc,char** argv) {
         try {
             rocket();
             plane();
+            stages();
             for(int i=1;i<argc;++i) {
                 Display legacy;
                 openFile([NSURL fileURLWithPath:@(argv[i])],legacy);

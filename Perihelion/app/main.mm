@@ -49,6 +49,7 @@ NSString* openedNotice(const Display& d) {
         if ((a.ascent && a.ascent->phase==solar::Ascent::Phase::ready) ||
             (!a.mission() && a.ground && a.ground->phase==solar::Ground::Phase::ready))
             return @"On pad  ·  Return to launch";
+        if (a.debrisRunning()) return @"Debris paused  ·  Space resumes  ·  Tab changes focus";
         if ((a.entry && a.entry->done()) || (a.ascent && a.ascent->done()) ||
             (!a.mission() && a.ground && a.ground->done())) return @"Flight result opened";
     }
@@ -83,14 +84,14 @@ NSString* openedNotice(const Display& d) {
 - (NSString*)accessibilityLabel {
     if (display.atlas && display.atlas->atCenter()) return @"Sage Flats Space Center. W rocket hangar. A aircraft hangar. M tracking station.";
     if (display.atlas && display.atlas->flightMap) return @"Live trajectory. M returns to flight. Drag to rotate. Scroll to zoom.";
-    if (display.atlas && display.atlas->testingControls) return @"Flight lab. Drag the controls to change the test. T returns to the hangar.";
+    if (display.atlas && display.atlas->testingControls) return @"Flight lab. D switches between static and dynamic pitch tests. Drag the chart to inspect the response. T returns to the hangar.";
     if (display.atlas && display.atlas->layout) return @"Place parts. Choose hardware, click to mount, X cycles symmetry. Drag a handle to move it. C toggles centers. F previews fuel depletion. S cycles rocket stages. T tests stability. Delete removes a group. P finishes.";
     if (display.atlas && display.atlas->airframe) return @"Aircraft hangar. P places parts. T opens the flight lab. Return rolls out. Command S saves the plane.";
-    if (display.atlas && display.atlas->plane) return @"Aircraft. Return takes off. W S pitch, A D bank, Q E rudder, V centers rudder, F flaps, arrows control throttle, G guidance, M map.";
+    if (display.atlas && display.atlas->plane) return @"Aircraft. Return takes off. W S pitch, A D bank, Q E rudder, V centers rudder, F flaps, arrows control throttle, G guidance, T stabilization, M map.";
     if (display.atlas && display.atlas->blueprint) return @"Build rocket. Select stages with 1 to 4, A switches staging, T opens the flight lab, Command S saves the rocket, Command O opens a file, Return rolls out, Escape cancels.";
     if (display.atlas && display.atlas->exploring) return @"Surface explorer. Drag to rotate. Scroll to zoom. Escape returns.";
     if (display.atlas && display.atlas->orbital && !display.atlas->entry) return @"3D orbital coast. M toggles the map. K keeps the flight. B plans a maneuver. D prepares descent. Space pauses. F and S change speed.";
-    if (display.atlas && display.atlas->mission()) return @"Mission. W builds a rocket on the pad. G toggles gimbal lock. J separates a stage. Return starts or accepts the flight. Space pauses. F and S change speed. Escape cancels.";
+    if (display.atlas && display.atlas->mission()) return @"Mission. T changes stabilization. A restores guidance. G toggles gimbal lock. I shows air data. J separates a stage. Tab changes the tracked body. Space pauses. F and S change speed. Escape cancels.";
     if (display.atlas && display.atlas->ground) return @"Launch site. Return launches, A toggles automatic control, arrows control throttle and steering, X cuts power, R resets, Escape returns.";
     if (display.atlas && display.atlas->plan) return @"Maneuver planner. Left and right change delay, up and down change prograde speed. Return executes and Escape cancels.";
     if (display.atlas && display.atlas->draft) return @"Earth orbit preview. Up and down change altitude. Left and right change inclination. Return places the probe, Escape cancels.";
@@ -155,7 +156,7 @@ NSString* openedNotice(const Display& d) {
         }
         if (display.atlas->mission()) {
             const auto& a=*display.atlas;
-            if (a.ascent ? a.ascent->done() || a.ascent->phase==solar::Ascent::Phase::ready || a.ascent->paused :
+            if (a.ascent ? (a.ascent->done() && !a.debrisRunning()) || a.ascent->phase==solar::Ascent::Phase::ready || a.ascent->paused :
                            a.entry ? a.entry->done() || a.entry->paused : a.orbital->paused) return;
             missionView::advance(*display.atlas,elapsed);
             self.needsDisplay=YES;
@@ -499,6 +500,7 @@ NSString* openedNotice(const Display& d) {
             if (keyCode==27 || keyCode=='\r') action=Action::testControls;
             else if (keyCode=='r') action=Action::testReset;
             else if (keyCode=='v') action=Action::testDetail;
+            else if (keyCode=='d') action=Action::testDynamics;
             else if (keyCode=='s') action=Action::partStage;
             if (!event.isARepeat) [self control:action];
             return;
@@ -556,6 +558,10 @@ NSString* openedNotice(const Display& d) {
             return;
         }
         if (display.atlas->plane) {
+            if (keyCode=='t') {
+                if (!event.isARepeat) [self control:Action::cycleSas];
+                return;
+            }
             if (event.isARepeat && (keyCode==' ' || keyCode=='g' || keyCode=='f' || keyCode=='h' || keyCode=='\r')) return;
             switch(keyCode) {
                 case 'w': action=Action::pitchUp; break;
@@ -601,9 +607,14 @@ NSString* openedNotice(const Display& d) {
         }
         if (display.atlas->surface()) {
             const auto code=[key characterAtIndex:0];
+            if ((display.atlas->ascent && (code=='t' || code=='\t' || code=='i')) || (display.atlas->entry && code=='i')) {
+                if (!event.isARepeat) [self control:code=='t'?Action::cycleSas:code=='i'?Action::flightData:Action::cycleDebris];
+                return;
+            }
             if (event.isARepeat && (code=='\r' || code=='j' || code=='g' || code==' ')) return;
             switch (code) {
                 case 'g': action=Action::toggleGimbal; break;
+                case '0': action=Action::centerStick; break;
                 case 'w': action=Action::buildRocket; break;
                 case 'c': action=Action::resetView; break;
                 case 'q': action=Action::bankLeft; break;
@@ -827,10 +838,13 @@ NSString* openedNotice(const Display& d) {
         self.launchSnapshot=nil;
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--flight"]) {
         [self.map control:Action::orbitMission];
-    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--flight-lab"]) {
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--flight-lab"] ||
+               [NSProcessInfo.processInfo.arguments containsObject:@"--dynamics"]) {
         [self.map control:Action::spaceCenter];
         [self.map control:Action::buildPlane];
         [self.map control:Action::testControls];
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--dynamics"])
+            [self.map control:Action::testDynamics];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--builder"]) {
         [self.map control:Action::buildRocket];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--launch-site"]) {

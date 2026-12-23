@@ -1,4 +1,5 @@
 #include "mission.hpp"
+#include "drawing.hpp"
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreVideo/CoreVideo.h>
@@ -7,6 +8,8 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <numbers>
+#include <string_view>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
@@ -16,6 +19,68 @@ using namespace viewer;
 using namespace std::chrono;
 constexpr int width=1280,height=800,fps=24,frames=29*fps;
 constexpr double ignition=2.5;
+constexpr int dynamicsFrames=15*fps;
+
+// Two seconds of the pitch experiment per screen second, followed by
+// one complete 1/8 s launch step per frame. Never interpolate a fracture.
+void dynamicsFrame(Display& d,int frame) {
+    auto& a=*d.atlas;
+    if (!frame) {
+        d.perform(Action::spaceCenter);
+        d.perform(Action::buildPlane);
+        d.perform(Action::testControls);
+        d.perform(Action::testDynamics);
+    }
+    if (frame<4*fps) {
+        a.testTime=2.*frame/fps;
+        return;
+    }
+    const bool flex=frame>=9*fps;
+    const int local=frame-(flex?9:4)*fps;
+    if (!local) {
+        if (flex) {
+            d.perform(Action::exitGround);
+            a.design.stages={{3,5,0,3},{1,1,0,3},{1,1,0,3}};
+        } else {
+            d.perform(Action::testControls);
+            d.perform(Action::buildCancel);
+        }
+        d.perform(Action::orbitMission);
+        if (!a.ascent) throw std::runtime_error("No demonstration launcher");
+        a.ascent->rate=0;
+        d.perform(Action::groundLaunch);
+        if (!flex) missionView::advance(a,milliseconds(139500));
+    } else missionView::advance(a,milliseconds(125));
+    if (flex && local==5*solar::Ascent::hz) a.ascent->adjust(0,45);
+    if ((flex && local>=12*solar::Ascent::hz && !a.ascent->debris.broken()) ||
+        (!flex && local>=84 && a.ascent->stage()!=2))
+        throw std::runtime_error("Separation event was missed");
+    const double t=double(local)/(fps*(flex?6:5));
+    a.cinematic=true;
+    a.chase=flex?Atlas::ChaseCamera{.52-.8*t,.11+.2*t,1.08,0}:
+                 Atlas::ChaseCamera{-.36+.61*t,.1-.27*t,1.06,0};
+}
+
+void instruments(const solar::Ascent& a) {
+    using namespace viewer::drawing;
+    constexpr Color base=0x071626, mint=0x75edc1, coral=0xff9078;
+    const bool test=a.design.stages.size()==3;
+    const double t=a.seconds()+a.debris.elapsed;
+    const auto color=a.joint.failed()?coral:mint;
+    box(NSMakeRect(32,678,350,90),13,base,.94,.18);
+    text(@"P E R I H E L I O N     /     0.31",53,745,11,cyan,0,true,.8,true);
+    text(test?@"Interstage bending":@"Stage separation",52,709,23,white,0,false,0,true);
+    box(NSMakeRect(958,704,290,64),12,base,.94,.18);
+    text([NSString stringWithFormat:@"T+ %07.3f s     ·     3×",t],1103,736,16,white,.5,true,0,true);
+    box(NSMakeRect(32,30,1216,78),13,base,.94,.18);
+    NSString* note=test?(a.joint.failed()?@"Joint failed   /   Both sections now fall independently":
+                             t>=5?@"Pitch target raised by 45°   /   Watch the joint load":@"Three stages   /   Guided liftoff"):
+                         (a.stage()==2?@"Upper stage firing   /   Spent booster in free flight":@"First stage firing   /   Separation at 150 seconds");
+    text(note,54,69,18,white,0,false,0,true);
+    text(test?[NSString stringWithFormat:@"Bend %.2f°     Load %.1f%%",a.joint.angle()*180/std::numbers::pi,100*a.joint.ratio()]:
+              [NSString stringWithFormat:@"Stage %d     %.2f km",a.stage(),a.altitude()*.001],
+         1225,69,17,color,1,true,0,true);
+}
 
 // Cubic Hermite segments prescribe the clock and its speed at each cue.
 // Only the wall clock is retimed. Every physics step runs in the app.
@@ -23,7 +88,7 @@ double missionSeconds(double screen) {
     struct Cue { double screen, mission, speed; };
     constexpr Cue cues[]{
         {ignition,0,3}, {6,10.5,3}, {11,148.5,1.5}, {14.5,153.75,1.5},
-        {20.5,956.25,85}, {21.5,1080,190}, {26.5,3656.25,24}, {29,3716.25,24}
+        {20.5,1068.75,85}, {21.5,1192.5,190}, {26.5,3768.75,24}, {29,3828.75,24}
     };
     if (screen<=ignition) return 0;
     for (size_t i=1;i<std::size(cues);++i) {
@@ -61,7 +126,7 @@ Atlas::ChaseCamera camera(double screen) {
     return keys[std::size(keys)-1].pose;
 }
 
-void draw(const Display& display,CVPixelBufferRef buffer) {
+void draw(const Display& display,CVPixelBufferRef buffer,bool dynamics) {
     if (CVPixelBufferLockBaseAddress(buffer,0)!=kCVReturnSuccess)
         throw std::runtime_error("Cannot lock video frame");
     const auto space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -79,13 +144,15 @@ void draw(const Display& display,CVPixelBufferRef buffer) {
         [NSGraphicsContext saveGraphicsState];
         NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:cg flipped:NO];
         display.draw(NSMakeSize(width,height));
+        if (dynamics && display.atlas->ascent) instruments(*display.atlas->ascent);
         [NSGraphicsContext restoreGraphicsState];
     }
     CGContextRelease(cg);
     CVPixelBufferUnlockBaseAddress(buffer,0);
 }
 
-void record(NSURL* output) {
+void record(NSURL* output,bool dynamics) {
+    const int frameCount=dynamics?dynamicsFrames:frames;
     if ([NSFileManager.defaultManager fileExistsAtPath:output.path])
         throw std::runtime_error("Refusing to overwrite an existing movie");
     NSError* error=nil;
@@ -114,22 +181,27 @@ void record(NSURL* output) {
     [writer startSessionAtSourceTime:kCMTimeZero];
     Display display;
     display.perform(Action::atlas);
-    display.perform(Action::orbitMission);
-    display.perform(Action::hide);
+    if (!dynamics) {
+        display.perform(Action::orbitMission);
+        display.perform(Action::hide);
+    }
     auto& a=*display.atlas;
-    const int speed=a.ascent->rates[a.ascent->rate]; // inherited by the orbital timeline
+    const int speed=dynamics?1:a.ascent->rates[a.ascent->rate]; // inherited by the orbital timeline
     nanoseconds previous{};
     try {
-        for (int i=0;i<frames;++i) @autoreleasepool {
+        for (int i=0;i<frameCount;++i) @autoreleasepool {
             const double screen=double(i)/fps;
-            if (i==int(ignition*fps)) display.perform(Action::groundLaunch);
-            if (!a.cinematic) display.perform(Action::hide);
-            const nanoseconds clock(std::llround(1e9*missionSeconds(screen)/speed));
-            missionView::advance(a,clock-previous);
-            previous=clock;
-            if (!a.cinematic || (!a.orbital && screen>=21))
-                throw std::runtime_error("Guided ascent missed orbital insertion");
-            a.chase=camera(screen);
+            if (dynamics) dynamicsFrame(display,i);
+            else {
+                if (i==int(ignition*fps)) display.perform(Action::groundLaunch);
+                if (!a.cinematic) display.perform(Action::hide);
+                const nanoseconds clock(std::llround(1e9*missionSeconds(screen)/speed));
+                missionView::advance(a,clock-previous);
+                previous=clock;
+                if (!a.cinematic || (!a.orbital && screen>=21))
+                    throw std::runtime_error("Guided ascent missed orbital insertion");
+                a.chase=camera(screen);
+            }
 
             const auto deadline=steady_clock::now()+seconds(30);
             while (!input.readyForMoreMediaData) {
@@ -142,11 +214,11 @@ void record(NSURL* output) {
                 throw std::runtime_error("Cannot allocate video frame");
             std::unique_ptr<std::remove_pointer_t<CVPixelBufferRef>,decltype(&CVPixelBufferRelease)>
                 hold(buffer,CVPixelBufferRelease);
-            draw(display,buffer);
+            draw(display,buffer,dynamics);
             check([adaptor appendPixelBuffer:buffer withPresentationTime:CMTimeMake(i,fps)]);
-            if (i%fps==0) std::cout << i << "/" << frames << " frames, T+" << missionSeconds(screen) << " s\n" << std::flush;
+            if (i%fps==0) std::cout << i << "/" << frameCount << " frames\n" << std::flush;
         }
-        [writer endSessionAtSourceTime:CMTimeMake(frames,fps)];
+        [writer endSessionAtSourceTime:CMTimeMake(frameCount,fps)];
         [input markAsFinished];
         auto done=dispatch_semaphore_create(0);
         [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
@@ -161,16 +233,17 @@ void record(NSURL* output) {
 
 int main(int argc,char** argv) {
     @autoreleasepool {
-        if (argc!=2) {
-            std::cerr << "Usage: flight_film destination.mp4\n";
+        const bool dynamics=argc==3 && std::string_view(argv[2])=="--dynamics";
+        if (argc!=2 && !dynamics) {
+            std::cerr << "Usage: flight_film destination.mp4 [--dynamics]\n";
             return 2;
         }
         auto url=[NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]]];
         try {
             if (![url.pathExtension.lowercaseString isEqualToString:@"mp4"])
                 throw std::runtime_error("Please specify an .mp4 destination");
-            record(url);
-            std::cout << "Saved " << url.path.UTF8String << " (" << frames << " frames at " << fps << " fps)\n";
+            record(url,dynamics);
+            std::cout << "Saved " << url.path.UTF8String << " (" << (dynamics?dynamicsFrames:frames) << " frames at " << fps << " fps)\n";
         } catch (const std::exception& e) {
             std::cerr << e.what() << '\n';
             return 1;

@@ -182,6 +182,9 @@ std::string encode(const Atlas& a) {
     if (a.ascent) {
         check(a.ascent->design==a.design);
         solar::flightState::write(w,*a.ascent);
+        check(a.debrisFocus>=-1 && a.debrisFocus<int(a.ascent->debris.pieces.size()));
+        w.word(a.debrisFocus+1);
+        w.flag(a.flightData);
     }
     w.flag(a.orbital.has_value());
     if (a.orbital) saveOrbit(w,*a.orbital);
@@ -202,7 +205,7 @@ Atlas decode(std::string_view bytes) {
     // including the assemblies in both potential orbital histories.
     const int rocketVersion=bytes.starts_with(legacyHeader)?1:bytes.starts_with(v9Header)?2:3;
     const auto tag=rocketVersion==1?legacyHeader:rocketVersion==2?v9Header:
-        bytes.starts_with(v10Header)?v10Header:header;
+        bytes.starts_with(v10Header)?v10Header:bytes.starts_with(v11Header)?v11Header:header;
     auto r=unpack(bytes,tag,maxBytes);
     check(r.word()==solar::Ascent::hz && r.word()==solar::Ground::hz);
     if (rocketVersion>=2) check(r.word()==solar::PlaneFlight::hz);
@@ -216,7 +219,11 @@ Atlas decode(std::string_view bytes) {
     readVehicle(r,a.mapVehicle,a.mapStage,a.time,rocketVersion);
     if (r.flag()) a.ground=solar::flightState::readGround(r);
     if (r.flag()) {
-        a.ascent=solar::flightState::readAscent(r,a.design,tag==header);
+        a.ascent=solar::flightState::readAscent(r,a.design,tag==v11Header || tag==header,tag==header);
+        if (tag==header) {
+            a.debrisFocus=r.integer(0,int(a.ascent->debris.pieces.size()))-1;
+            a.flightData=r.flag();
+        }
         a.ascent->terrain=terrain;
         check(a.ascent->phase==solar::Ascent::Phase::ready || a.ascent->planeDegrees==a.launchInclination);
     }
@@ -227,7 +234,7 @@ Atlas decode(std::string_view bytes) {
     if (r.flag()) {
         const auto& clock=a.orbital?a.orbital->time:a.time;
         check(!a.ascent && clock.run().inFlight());
-        a.entry=solar::flightState::readEntry(r);
+        a.entry=solar::flightState::readEntry(r,tag==header);
         a.entry->terrain=terrain;
         if (a.entry->phase==solar::EntryFlight::Phase::ready) check(a.entry->state==clock.displayCraft());
     }

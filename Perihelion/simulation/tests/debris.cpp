@@ -1,0 +1,123 @@
+#include "ascent.hpp"
+
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using namespace solar;
+using V=perihelion::Vec3;
+constexpr double dt=1./Ascent::hz;
+
+void check(bool valid,const char* why) {
+    if (!valid) throw std::runtime_error(why);
+}
+
+std::string bytes(const DebrisField& d) {
+    StateWriter w;
+    d.write(w);
+    return w.bytes;
+}
+
+void replay(DebrisField d,const Ascent& a) {
+    for (int i=0;i<27;++i) d.advance(dt,a);
+    const auto file=bytes(d);
+    StateReader r{file};
+    DebrisField loaded;
+    loaded.read(r,a.design);
+    r.finish();
+    for (int i=0;i<180;++i) {
+        d.advance(dt,a);
+        loaded.advance(dt,a);
+    }
+    check(bytes(loaded)==bytes(d),"Debris diverged after restore");
+    StateReader truncated{std::string_view(file).substr(0,file.size()-1)};
+    try { loaded.read(truncated,a.design); }
+    catch (const std::invalid_argument&) {
+        check(bytes(loaded)==bytes(d),"Failed decode changed existing field");
+        return;
+    }
+    throw std::runtime_error("Truncated debris state accepted");
+}
+
+void separation() {
+    Ascent a;
+    a.launch();
+    a.state={{earthRadius+14000,0,0},{-180,0,0}};
+    a.terrain=[](V){return 123.;};
+    const auto initial=a.state;
+    const auto mass=a.mass();
+    check(a.separate() && a.debris.pieces.size()==1,"Early separation");
+    const auto& p=a.debris.pieces.front();
+    check(a.state.position==initial.position && p.mass+a.mass()==mass,"Release mass and position");
+    const auto error=norm(mass*initial.velocity-a.mass()*a.state.velocity-p.mass*p.state.velocity);
+    check(error<1e-6 && std::abs(norm(p.state.velocity-a.state.velocity)-DebrisField::separationSpeed)<1e-10,
+          "Release momentum or relative speed");
+    a.debris.advance(dt,a);
+    check(a.debris.elapsed==0,"Normal flight time counted twice");
+    a.abort();
+    a.debris.advance(dt,a);
+    check(a.debris.elapsed==dt && !a.debris.broken(),"Spent stage clock did not continue after abort");
+    replay(a.debris,a);
+    for (int i=0;i<8000 && !p.landed;++i) a.debris.advance(dt,a);
+    const auto height=p.altitude()-p.aft;
+    check(p.landed && !a.debris.moving() && p.speed()==0 && p.impactSpeed>0 &&
+          std::abs(height-123)<1e-5,"Inclined terrain contact");
+    const auto frozen=bytes(a.debris);
+    a.debris.advance(dt,a);
+    check(bytes(a.debris)==frozen,"Stopped stage drifted");
+    std::cout << "Staging momentum residual " << error << " kg m/s, contact " << height
+              << " m, impact " << p.impactSpeed << " m/s\n";
+}
+
+void breakup(Stress failure) {
+    Rocket r;
+    r.parts={{PartKind::fin,0,.4,0,0,2}};
+    Ascent a(r);
+    a.launch();
+    a.state={{earthRadius+4800,0,0},{120,80,40}};
+    a.attitude.omega={.01,.04,-.02};
+    a.stress=failure;
+    a.debris.fracture(a);
+    check(a.debris.broken() && a.debris.pieces.size()==2,"Missing physical fragments");
+    const auto& core=a.debris.pieces.front();
+    const auto& loose=a.debris.pieces.back();
+    const auto error=norm(a.mass()*a.state.velocity-core.mass*core.state.velocity-loose.mass*loose.state.velocity);
+    check(error<1e-6 && a.mass()==core.mass+loose.mass,"Breakup lost mass or momentum");
+    const auto start=core.state;
+    a.debris.advance(dt,a);
+    check(core.state!=start && loose.state.velocity!=core.state.velocity &&
+          a.debris.elapsed==dt,"Stopped at failure sample");
+    replay(a.debris,a);
+}
+
+double circularError(double step) {
+    // At 300 km the model is vacuum. Compare against exact two-body
+    // motion over a fixed duration without borrowing the orbit solver.
+    Ascent a;
+    auto& p=a.debris.pieces.emplace_back();
+    p.mass=13000;
+    p.radius=2;
+    p.length=24;
+    p.aft=12;
+    const double r=earthRadius+300000,rate=std::sqrt(initial[earthIndex].state.mu/(r*r*r));
+    p.state={{r,0,0},{0,r*rate,0}};
+    constexpr double t=1200;
+    for (int i=0;i<int(t/step);++i) a.debris.advance(step,a);
+    return norm(p.state.position-r*V{std::cos(rate*t),std::sin(rate*t),0});
+}
+} // namespace
+
+int main() {
+    try {
+        separation();
+        breakup({Member::fin,1.05,0,1});
+        breakup({Member::engine,1.05});
+        breakup({Member::stage,1.05});
+        const auto coarse=circularError(dt),fine=circularError(dt/2);
+        std::cout << "1200 s circular error at 8 and 16 Hz: " << coarse << " and " << fine << " m\n";
+        check(fine<coarse*.30 && coarse<1.,"Gravity step convergence");
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

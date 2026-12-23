@@ -3,15 +3,29 @@
 #include "flight.hpp"
 #include "attitude.hpp"
 #include "rocket.hpp"
+#include "debris.hpp"
 #include <algorithm>
 #include <chrono>
 
 namespace solar {
 namespace flightState { struct Private; }
+// Dominant two-axis interstage mode. Angles in radians, rates in rad/s.
+// Positive pitch bends the upper stack toward body +Y, yaw toward +Z.
+struct FlexJoint {
+    static constexpr double stiffness=3.e8, damping=.16, limit=3.e7; // N m/rad, fraction critical, N m
+    double pitch=0,yaw=0,pitchRate=0,yawRate=0;
+    double moment=0; // resultant spring and damper moment, N m
+    double angle() const { return std::hypot(pitch,yaw); }
+    double ratio() const { return moment/limit; }
+    bool failed() const { return ratio()>=1.; }
+    void advance(double dt,double pitchMoment,double yawMoment,double pitchInertia,double yawInertia);
+    bool operator==(const FlexJoint&) const = default;
+};
 // Hypothetical staged vehicle on a nonrotating spherical Earth. The pad is
 // on +x. Local up follows the radius, and downrange initially points along +y.
 struct Ascent {
     enum class Phase { ready, booster, upper, coast, orbit, failed };
+    enum class SAS { hold, free, prograde, direct };
     static constexpr int hz=8, stepsPerWorld=225;
     static constexpr std::array rates{1,2,4,8,16,32,64};
     // Reference vehicle weights retained for the original two-stage example.
@@ -38,6 +52,11 @@ struct Ascent {
     double (*terrain)(perihelion::Vec3 unitUp)=nullptr;
     int planeDegrees=0;
     bool autopilot=true;
+    SAS sas=SAS::hold;
+    double pitchRate=0,yawRate=0,rollRate=0; // commanded body rates in degrees/s
+    perihelion::Vec3 stick{}; // direct input about body XYZ, normalized to [-1,1]
+    FlexJoint joint;
+    DebrisField debris;
     double throttle=1, yaw=0, roll=0; // fraction, degrees, degrees
     double pitchTarget=0, yawTarget=0, rollTarget=0; // degrees in the local horizon
     std::vector<perihelion::Vec3> path{{earthRadius,0,0}};
@@ -51,6 +70,8 @@ struct Ascent {
     double altitude() const { return std::max(0.,norm(state.position)-earthRadius); }
     double speed() const { return norm(state.velocity); }
     double radialSpeed() const;
+    double mach() const;
+    double isp() const;
     RocketLoads loads() const;
     std::uint64_t worldSteps() const { return steps/stepsPerWorld; }
     // A frame that straddles insertion may still have physical time left.
@@ -61,6 +82,7 @@ struct Ascent {
     bool separate();
     void adjust(double power,double pitchDegrees,double yawDegrees=0,double rollDegrees=0);
     void setAutopilot(bool enabled);
+    void setSAS(SAS mode);
     void setGimbal(bool enabled);
     void abort();
     double angularRate() const; // degrees per second
@@ -80,8 +102,8 @@ private:
     std::uint64_t steps=0, fraction=0;
     void attach(int index);
     void fail(Failure code);
-    double commandedThrust() const;
-    Attitude turn(const RocketBody& body,perihelion::Vec3 midV,double density,Deflection& midDeflection);
+    double commandedThrust(bool legacy=false) const;
+    Attitude turn(const RocketBody& body,perihelion::Vec3 midV,double density,double dragFactor,Deflection& midDeflection);
     void refreshLoads();
     void readAngles();
     void step();
