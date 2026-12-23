@@ -35,7 +35,7 @@ struct Tape {
     bool visible=false,dirty=true;
     Data& write() {
         if (!data) data=std::make_shared<Data>();
-        else if (!data.unique()) data=std::make_shared<Data>(*data);
+        else if (data.use_count()>1) data=std::make_shared<Data>(*data);
         return *data;
     }
 };
