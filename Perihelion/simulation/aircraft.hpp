@@ -1,6 +1,7 @@
 #pragma once
 
 #include "attachments.hpp"
+#include "centers.hpp"
 #include <array>
 #include <chrono>
 
@@ -50,10 +51,14 @@ struct Aircraft {
     double stallSpeed() const; // sea level, full fuel, wings level
 };
 
+// Hull intersection used by both the visual mount and its physical load.
+double aircraftRadius(const Aircraft&,double station,double angle);
+
 // Local, flat and windless. Forward is +X, up +Y and right +Z at launch.
 // Degrees: pitch nose up, bank right wing down, heading from +X toward +Z.
 struct PlaneFlight {
     enum class Phase { ready, roll, flying, landed, crashed };
+    enum class Strike { none, wing, jet, tank, tail };
     static constexpr double runwayStart=-100,runwayEnd=2100,runwayHalfWidth=30;
     static constexpr int hz=120;
     static constexpr std::array rates{.25,.5,1.,2.,4.,8.};
@@ -62,10 +67,15 @@ struct PlaneFlight {
 
     Aircraft design;
     Phase phase=Phase::ready;
+    Strike strike=Strike::none;
     bool paused=false,automatic=true,stalled=false;
     int rate=2;
     double x=0,y=0,z=0,vx=0,vy=0,vz=0;
     double pitch=0,bank=0,heading=0,pitchTarget=0,bankTarget=0;
+    // Body rates in rad/s, positive for right wing down, nose up, nose right.
+    // Heading is the nose azimuth. The ground track follows atan2(vz,vx).
+    double rollRate=0,pitchRate=0,yawRate=0;
+    perihelion::Vec3 moment{}; // applied r × F before controls, N m (+roll, -yaw, +pitch)
     double throttle=1,fuel=0,thrust=0,lift=0,drag=0,alpha=0; // kg, N, degrees
     std::uint64_t steps=0,fraction=0;
     double seconds() const { return double(steps)/hz; }

@@ -2,7 +2,7 @@
 
 Perihelion is growing into a [scientific spaceflight game](Perihelion/DESIGN.md#how-missions-should-play) set in our Solar System. The goal is to design spacecraft, plan and fly missions, then replay a flight to understand how each decision changed the outcome.
 
-[Perihelion 0.28](Perihelion/README.md) lets you [assemble a rocket and fly from the ground to orbit and back in 3D](Perihelion/experiments/01-solar-system/CONTINUOUS-FLIGHT.md). You can also explore the ten mutually gravitating bodies with no spacecraft present. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/LUNAR.md).
+[Perihelion 0.29](Perihelion/README.md) lets you [assemble a rocket and fly from the ground to orbit and back in 3D](Perihelion/experiments/01-solar-system/CONTINUOUS-FLIGHT.md). You can also explore the ten mutually gravitating bodies with no spacecraft present. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/LUNAR.md).
 
 ## Getting started on your Mac
 
@@ -14,7 +14,7 @@ The repository contains source code. On a fresh checkout, follow the [environmen
 | [Vector](Vector/README.md) | Booster flight and tower catches |
 | [Aether](Aether/README.md) | Computational fluid dynamics and wind tunnel experiments |
 
-### Open Perihelion 0.28
+### Open Perihelion 0.29
 
 From the repository root on macOS, run `open -n Perihelion/Perihelion.app`. Click a building at Sage Flats or use a key.
 
@@ -23,6 +23,8 @@ From the repository root on macOS, run `open -n Perihelion/Perihelion.app`. Clic
 | **W** | Rocket hangar | Configure modules, engines, fuel tanks and staging. **Return** rolls out, then **Return** launches. |
 | **A** | Aircraft hangar | Choose six components. **Return** takes you to the runway, then **Return** begins a guided takeoff. |
 | **M** | Tracking station | Explore the Solar System or follow your spacecraft. Double-click Earth to follow it and see the lunar orbit. **Esc** returns home. |
+
+[Compare a single jet with a mirrored pair](Perihelion/experiments/01-solar-system/FORCES.md). **C** toggles the mass, thrust and lift markers. Red crosses identify parts that overlap. Clear these before rollout.
 
 In either hangar press **P** to [place parts with symmetry](Perihelion/experiments/01-solar-system/WORKSHOP.md). Drag from the tray, use **X** to cycle copies and press **Return** to finish. In tracking, double-click a body or its row to follow it. Scroll continuously between planetary and solar scales.
 

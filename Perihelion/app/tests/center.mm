@@ -2,6 +2,7 @@
 #include "mission.hpp"
 #include "snapshot_file.hpp"
 #include "placement.hpp"
+#include "clearance.hpp"
 #include "landscape.hpp"
 #include "attached.hpp"
 
@@ -180,6 +181,22 @@ void layouts() {
     check(std::hypot(cm.x,cm.z)<1e-10,"Unbalanced radial group");
     d.perform(Action::partSym1);
     check(r.mass()==baseline+20000,"Symmetry edit");
+    const auto wet=placement::balance(a);
+    check(norm(wet-solar::centers(r).mass)<1e-10,"Mass marker differs from simulation");
+    check(d.pick({1190,643},size)==Action::partFuel && d.pick({1100,643},size)==Action::partStage,
+          "Stage and fuel preview buttons");
+    capture(d,@"rocket-single.png");
+    saveFile([NSURL fileURLWithPath:@"Single-booster.perirocket"],d);
+    d.perform(Action::partFuel);
+    d.perform(Action::partStage);
+    const auto upper=solar::centers(r,1,0).mass+Vec3{0,r.stages[0].height(),0};
+    check(norm(placement::balance(a)-upper)<1e-10,"Spent stage still affects upper-stage preview");
+    d.perform(Action::partStage);
+    check(norm(placement::balance(a)-wet)>.1 && r.mass()==baseline+20000,"Dry preview mutated the design");
+    d.perform(Action::partFuel);
+    d.perform(Action::partBalance);
+    check(!a.showCenters,"Hide centers");
+    d.perform(Action::partBalance);
     d.perform(Action::partUndo);
     check(r.mass()==baseline+80000,"Undo symmetry");
     d.perform(Action::partRedo);
@@ -209,6 +226,17 @@ void layouts() {
     d.perform(Action::addStage);
     d.perform(Action::removeStage);
     const auto rocket=r;
+    check(clearance::check(r).empty(),"Reference rocket clearance");
+    r.parts.push_back(r.parts[0]);
+    d.perform(Action::buildLaunch);
+    check(a.layout && a.layout->selected>=0 && !a.ascent,"Rocket overlap did not prevent launch");
+    capture(d,@"rocket-overlap.png");
+    check(d.pick({1190,41},size)==Action::partConflict,"Overlap review");
+    d.perform(Action::partConflict);
+    check(a.layout->selected==2,"Review should cycle implicated attachments");
+    d.perform(Action::partDelete);
+    check(r==rocket,"Resolve rocket conflict");
+    d.perform(Action::placeParts);
     auto file=[NSURL fileURLWithPath:@"ring.perirocket"];
     saveFile(file,d);
     d.perform(Action::buildCancel);
@@ -231,6 +259,13 @@ void layouts() {
     check(d.pick({640,110},size)==Action::placeParts,"Aircraft placement button");
     d.perform(Action::placeParts);
     auto& ac=*a.airframe;
+    ac.parts.push_back({solar::PartKind::jet,0,.78,1.5707963267948966,2.,2});
+    d.perform(Action::placeParts);
+    d.perform(Action::buildLaunch);
+    check(a.layout && a.layout->selected==0 && !a.plane,"Mirrored jet collision bypassed rollout check");
+    saveFile([NSURL fileURLWithPath:@"draft.periplane"],d);
+    capture(d,@"plane-overlap.png");
+    d.perform(Action::partDelete);
     const auto wing=attached::handle(ac,1,1);
     const auto grip=at(wing);
     check(placement::down(a,d.pick(grip,size),grip,size) && a.layout->stock==1,"Pick wing");
@@ -238,12 +273,23 @@ void layouts() {
     check(std::abs((ac.wingStation-.485)*11-1.)<1.e-6,"Rail motion differs from cursor");
     d.perform(Action::partB);
     d.perform(Action::partSym2);
-    attach({100,451},Action::partB,{-.8,1.3,2.4});
+    attach({100,451},Action::partB,{-1.,2.6,.1});
     const auto port=attached::anchor(ac,ac.parts.front(),1),starboard=attached::anchor(ac,ac.parts.front(),0);
     check(port.x==starboard.x && port.y==starboard.y && port.z==-starboard.z &&
           ac.thrust()==26500,"Mirror pair geometry or thrust");
-    attach({100,533},Action::partA,{2.,1.25,.57});
+    attach({100,533},Action::partA,{4.,1.25,.32});
     check(ac.area()>24 && ac.mass()==4000,"Added wings and jets");
+    // Both layouts fit. Moving lift far forward overwhelms pitch control.
+    check(clearance::check(ac).empty(),"Front-wing aircraft clearance");
+    solar::PlaneFlight forward(ac);
+    forward.launch();
+    forward.advance(20s);
+    check(forward.phase==solar::PlaneFlight::Phase::crashed && forward.pitch>30 &&
+          forward.strike==solar::PlaneFlight::Strike::tail && forward.y>0,"Forward panels should cause a tail strike");
+    std::cout << "Forward panels caused a tail strike at " << forward.seconds() << " s, pitch " << forward.pitch << " deg\n";
+    capture(d,@"plane-forward.png");
+    saveFile([NSURL fileURLWithPath:@"Forward-wings.periplane"],d);
+    ac.parts.back().station=.08;
     capture(d,@"plane-placement.png");
     capture(d,@"plane-placement-compact.png",800,540);
     const auto plane=ac;
@@ -253,10 +299,13 @@ void layouts() {
     d.perform(Action::buildCancel);
     openFile(file,d);
     check(a.airframe==plane,"Aircraft design round trip");
+    check(clearance::check(plane).empty(),"Reference aircraft clearance");
     d.perform(Action::buildLaunch);
+    check(a.plane.has_value(),"Aircraft rollout");
     d.perform(Action::groundLaunch);
     a.plane->advance(20s);
     check(a.plane->design==plane && a.plane->y>0,"Mounted aircraft takeoff");
+    std::cout << "Aft panels at 20 s, " << a.plane->y << " m, pitch " << a.plane->pitch << " deg\n";
     capture(d,@"plane-attached.png");
     flight=[NSURL fileURLWithPath:@"tandem.perihelion"];
     saveFile(flight,d);
@@ -264,6 +313,40 @@ void layouts() {
     check(loaded.atlas->plane && loaded.atlas->plane->design==plane && loaded.atlas->plane->y==a.plane->y,
           "Mounted aircraft checkpoint");
     std::cout << "Part editing, mirror pair, radial symmetry, stage routing and both vehicle saves passed\n";
+}
+
+// Leave a repeatable comparison next to the screenshots. Each file opens
+// directly in the hangar, so the two designs can be flown without a rebuild.
+void compareJets() {
+    for (int copies:{1,2}) {
+        Display d;
+        d.perform(Action::atlas);
+        d.perform(Action::spaceCenter);
+        d.perform(Action::buildPlane);
+        auto& a=*d.atlas;
+        a.airframe->parts.push_back({solar::PartKind::jet,0,.78,0,2.1,copies});
+        saveFile([NSURL fileURLWithPath:copies==1?@"Right-jet.periplane":@"Mirrored-jets.periplane"],d);
+        d.perform(Action::placeParts);
+        d.perform(Action::partNext);
+        d.perform(Action::partTopView);
+        capture(d,copies==1?@"right-jet.png":@"mirrored-jets.png");
+        d.perform(Action::placeParts);
+        d.perform(Action::buildLaunch);
+        check(a.plane.has_value(),"Jet comparison failed clearance");
+        d.perform(Action::groundLaunch);
+        a.plane->advance(24s);
+        check(a.plane->phase==solar::PlaneFlight::Phase::flying,"Jet comparison failed takeoff");
+        if (copies==1) {
+            check(a.plane->heading<-10 && a.plane->z<-100,"Jet comparison lost the asymmetric force");
+            auto flight=[NSURL fileURLWithPath:@"Right-jet-24s.perihelion"];
+            saveFile(flight,d);
+            capture(d,@"right-jet-flight.png");
+            Display loaded;
+            openFile(flight,loaded);
+            check(loaded.atlas->plane && loaded.atlas->plane->yawRate==a.plane->yawRate &&
+                loaded.atlas->plane->moment==a.plane->moment,"Aircraft rotational state after reopening");
+        } else check(std::abs(a.plane->z)<1.e-8,"Mirrored jets turned the aircraft");
+    }
 }
 
 void run() {
@@ -285,6 +368,7 @@ void run() {
     aircraft(d);
     rocket(d);
     layouts();
+    compareJets();
 }
 } // namespace
 
@@ -300,7 +384,7 @@ int main(int argc,char** argv) {
                 check(d.atlas && flightSnapshot(d) && !d.atlas->blueprint,"Legacy flight checkpoint");
                 std::cout << "Legacy rocket and flight imported\n";
             }
-            if (argc==7) {
+            if (argc>=7) {
                 Display d;
                 openFile([NSURL fileURLWithPath:@(argv[3])],d);
                 check(d.atlas && d.atlas->blueprint && d.atlas->blueprint->module==1 &&
@@ -313,6 +397,18 @@ int main(int argc,char** argv) {
                 openFile([NSURL fileURLWithPath:@(argv[6])],d);
                 check(d.atlas->ascent && d.atlas->flightMap && d.atlas->ascent->paused,"0.27 ascent import");
                 std::cout << "0.27 rocket, aircraft and both checkpoints imported\n";
+            }
+            if (argc==11) {
+                Display d;
+                openFile([NSURL fileURLWithPath:@(argv[7])],d);
+                check(d.atlas && d.atlas->blueprint && !d.atlas->blueprint->parts.empty(),"0.28 rocket import");
+                openFile([NSURL fileURLWithPath:@(argv[8])],d);
+                check(d.atlas->airframe && !d.atlas->airframe->parts.empty(),"0.28 airframe import");
+                openFile([NSURL fileURLWithPath:@(argv[9])],d);
+                check(d.atlas->ascent && d.atlas->ascent->paused,"0.28 rocket flight");
+                openFile([NSURL fileURLWithPath:@(argv[10])],d);
+                check(d.atlas->plane && d.atlas->plane->paused,"0.28 plane flight");
+                std::cout << "0.28 designs and both mounted flights imported\n";
             }
         }
         catch (const std::exception& e) {

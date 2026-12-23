@@ -1,6 +1,7 @@
 #pragma once
 
 #include "attachments.hpp"
+#include "centers.hpp"
 #include <array>
 #include <vector>
 
@@ -41,6 +42,24 @@ struct Stage {
     bool operator==(const Stage&) const = default;
 };
 
+// Body axes: +x nose, +y east and +z north on the initial pad. Moments
+// about the current mass center, excluding guidance actuators and gravity.
+struct RocketLoads {
+    perihelion::Vec3 thrustMoment{},aeroMoment{},aeroForce{};
+};
+
+struct RocketBody {
+    using Vec3=perihelion::Vec3;
+    struct Surface { Vec3 point; double dragArea; Vec3 normal{}; };
+    std::vector<Surface> surfaces;
+    Vec3 center{},thrustPoint{},finCenter{};
+    double mass=0,power=0,finArea=0;
+    Vec3 diagonal{},offDiagonal{}; // inertia tensor, kg m². Off diagonal order xy, xz, yz
+    Vec3 momentum(Vec3 omega) const;
+    Vec3 acceleration(Vec3 torque,Vec3 omega) const;
+    RocketLoads loads(double thrust,double density,Vec3 airVelocity,Vec3 omega={}) const;
+};
+
 struct Rocket {
     // Bottom stage first. Each stage carries all the stages above it.
     std::vector<Stage> stages{{0,3,0,3},{1,1,1,2}};
@@ -59,6 +78,7 @@ struct Rocket {
     double stageThrust(int index) const;
     double stageExhaustSpeed(int index) const;
     double dragArea(int active=0) const;
+    RocketBody body(int active=0,double activeFill=1.) const;
     double height(int active=0) const;
     bool operator==(const Rocket&) const = default;
 };

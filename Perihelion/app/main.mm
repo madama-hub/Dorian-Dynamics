@@ -82,7 +82,7 @@ NSString* openedNotice(const Display& d) {
 - (NSString*)accessibilityLabel {
     if (display.atlas && display.atlas->atCenter()) return @"Sage Flats Space Center. W rocket hangar. A aircraft hangar. M tracking station.";
     if (display.atlas && display.atlas->flightMap) return @"Live trajectory. M returns to flight. Drag to rotate. Scroll to zoom.";
-    if (display.atlas && display.atlas->layout) return @"Place parts. Choose hardware, click to mount, X cycles symmetry. Drag a handle to move it. Delete removes a group. P finishes.";
+    if (display.atlas && display.atlas->layout) return @"Place parts. Choose hardware, click to mount, X cycles symmetry. Drag a handle to move it. C toggles centers. F previews fuel depletion. S cycles rocket stages. Delete removes a group. P finishes.";
     if (display.atlas && display.atlas->airframe) return @"Aircraft hangar. Choose parts, P for placement, then Return for runway. Command S saves the plane.";
     if (display.atlas && display.atlas->plane) return @"Aircraft. Return takes off. W S pitch, A D bank, arrows control throttle, G guidance, M map.";
     if (display.atlas && display.atlas->blueprint) return @"Build rocket. Select stages with 1 to 4, A switches staging, Command S saves the rocket, Command O opens a file, Return rolls out, Escape cancels.";
@@ -477,8 +477,8 @@ NSString* openedNotice(const Display& d) {
     Action action = Action::none;
     if (display.atlas) {
         const auto keyCode=[key characterAtIndex:0];
-        if (display.atlas->assembling() && keyCode=='p') {
-            if (!event.isARepeat) [self control:Action::placeParts];
+        if (display.atlas->assembling() && (keyCode=='p' || keyCode=='c')) {
+            if (!event.isARepeat) [self control:keyCode=='p'?Action::placeParts:Action::partBalance];
             return;
         }
         if (display.atlas->layout) {
@@ -488,7 +488,8 @@ NSString* openedNotice(const Display& d) {
                 case '1': case '2': case '3': action=Action(int(Action::partA)+keyCode-'1'); break;
                 case 'x': action=Action::partSymCycle; break;
                 case 'g': action=Action::partSnap; break;
-                case 'c': action=Action::partBalance; break;
+                case 'f': action=Action::partFuel; break;
+                case 's': action=Action::partStage; break;
                 case 'r': action=Action::fit; break;
                 case 'd': action=Action::partDuplicate; break;
                 case '\t': action=Action::partNext; break;
@@ -522,7 +523,7 @@ NSString* openedNotice(const Display& d) {
             switch(keyCode) {
                 case 27: action=Action::buildCancel; break;
                 case '\r': action=Action::buildLaunch; break;
-                case 'c': case 'r': action=Action::resetView; break;
+                case 'r': action=Action::resetView; break;
                 default: return;
             }
             [self control:action];
@@ -560,7 +561,7 @@ NSString* openedNotice(const Display& d) {
                 case 27: action=Action::buildCancel; break;
                 case '\r': action=Action::buildLaunch; break;
                 case 'a': action=Action::autoStage; break;
-                case 'c': case 'r': action=Action::resetView; break;
+                case 'r': action=Action::resetView; break;
                 case '1': case '2': case '3': case '4':
                     action=Action(int(Action::stage1)+code-'1'); break;
                 default: return;

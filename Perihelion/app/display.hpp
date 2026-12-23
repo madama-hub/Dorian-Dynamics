@@ -37,7 +37,7 @@ enum class Action {
     placeParts, partA, partB, partC, partSelect, partUndo, partRedo, partDelete, partDuplicate, partSnap,
     partSym1,partSym2,partSym3,partSym4,partSym6,partSym8,partSymCycle,
     partPrev,partNext,partForward,partBack,partLeft,partRight,partIn,partOut,partReset,partBalance,
-    partHandle, partCanvas, partCancel, partSideView, partTopView
+    partHandle, partCanvas, partCancel, partSideView, partTopView, partFuel, partConflict, partStage
 };
 
 constexpr Action follow(int number) {
@@ -79,10 +79,12 @@ struct Atlas : SolarSnapshot {
         std::optional<Revision> beforeDrag;
         std::optional<solar::Attachment> ghost;
         int selected=-1,stock=0,tool=-1,copies=2,copy=0,side=1;
-        bool snap=false,balance=true,moving=false,fromTray=false;
+        bool snap=false,emptyPreview=false,moving=false,fromTray=false;
+        int previewStage=0;
         NSPoint start{},grab{};
     };
     std::optional<LayoutEdit> layout;
+    bool showCenters=true;
     solar::Rocket design;
     solar::Aircraft planeDesign;
     std::optional<solar::Aircraft> airframe;

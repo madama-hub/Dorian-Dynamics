@@ -1,6 +1,12 @@
-# Rewinding a simulation · Perihelion 0.3 through 0.28
+# Rewinding a simulation · Perihelion 0.3 through 0.29
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+## Asymmetric flight in 0.29
+
+The [aircraft flight record](../simulation/aircraft.cpp) inside mission version 10 now uses subformat 2. It includes the three angular rates in rad/s, the applied moment in N·m and the ground strike type. Older aircraft records start with zero rates and zero recorded moment. Existing rockets store angular velocity and orientation. The [rocket solver](../simulation/ascent.cpp) reconstructs inertia and external loads from the design and remaining fuel. A new terminal reason records the rotation limit.
+
+Old airborne checkpoints reopen paused and continue under the new forces. Their future trajectories can change. Overlapping parts can still be saved, reopened and edited. New launches require clearance. Stage and fuel previews, center visibility and transient contacts in the hangar are local editor state. Keep older copies if you need to open a flight with the previous app.
 
 ## Mounted parts and tracking in 0.28
 

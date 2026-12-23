@@ -1,5 +1,6 @@
 #include "aviation.hpp"
 #include "attached.hpp"
+#include "clearance.hpp"
 #include <algorithm>
 #include <numbers>
 #include <span>
@@ -92,25 +93,39 @@ void foil(Mesh& m,V root,V tip,V normal,double chord,double taper,Color accent) 
 }
 } // namespace
 
-void airplane(Mesh& m,const solar::Aircraft& d) {
+static void standardParts(Mesh& m,const solar::Aircraft& d,clearance::detail::Solids* solids) {
+    std::size_t mark=0;
+    auto capture=[&](int id,double side=1.) {
+        if (solids) clearance::detail::capture(*solids,id,side<0,m,mark);
+    };
     const auto& wing=solar::wings[d.wing];
     const Layout layout{d};
     const double L=layout.L, y=layout.y;
     const double r=L*.054, canopy=L*.047;
     shell(m,0,fuselage(L,y),pearl,true);
     const double deck=y+r*.77;
+    mark=m.faces.size();
     shell(m,0,{{.027*L,deck,.01,.04},{.15*L,deck,.90*canopy,.78*canopy},
                {.235*L,deck,canopy,.79*canopy},{.305*L,deck,.56*canopy,.61*canopy},
                {.354*L,deck-.09,.02,.08}},glass);
     shell(m,0,{{.231*L,deck,canopy+.01,.80*canopy},{.238*L,deck,canopy+.01,.80*canopy}},navy);
+    capture(clearance::cockpit);
+    // The lower half of the glass loft is hidden inside the fuselage.
+    // Include only the raised canopy above the wing carry-through.
+    if (solids) for (auto& v:solids->back().vertices) v.y=std::max(v.y,deck-.15*r);
     auto wheel=[&](double x,double z,double size,V top) {
         const V hub{x,size,z};
+        const int id=z==0?clearance::noseGear:clearance::gear;
+        mark=m.faces.size();
         m.beam(hub,top,.061,alloy);
         m.beam(hub,top+V{.31,0,0},.034,slate);
+        capture(id,z);
         const V side{0,0,size*.38};
+        mark=m.faces.size();
         m.cylinder(hub-side,hub+side,size,size,rubber,16);
         m.cylinder(hub-1.09*side,hub+1.09*side,size*.54,size*.54,alloy,12);
         m.cylinder(hub-1.14*side,hub+1.14*side,size*.22,size*.22,navy,8);
+        capture(id,z);
     };
     const double tire=layout.tire, tail=layout.tailX;
     wheel(.32*L,0,.81*tire,{.29*L,y-.22,0});
@@ -119,42 +134,56 @@ void airplane(Mesh& m,const solar::Aircraft& d) {
     for (double s:{-1.,1.}) {
         const double span=layout.span,sweep=layout.sweep;
         const V tip{layout.wingX-span*sweep,y+.18,s*span};
+        mark=m.faces.size();
         foil(m,{layout.wingX,y-.12,0},tip,{0,1,0},wing.area/(.69*wing.span),.38,teal);
+        capture(clearance::wing,s);
         m.box(tip,{.17,.094,.086},s>0?0x37ebb1:0xff5446);
         const auto gear=layout.handle(3,s);
         const V upper{gear.x+.039*L,y-.115,s*.83};
         wheel(gear.x,gear.z,tire,upper);
         m.beam(upper,layout.spine(gear.x),.08,slate);
+        mark=m.faces.size();
         if (d.tail==1)
             foil(m,{tail+.015*L,y+.21,0},{tail-.105*L,y+1.94,s*2.02},{0,.76,-s*.65},1.63,.37,ember);
         else {
             foil(m,{tail,y+.25,0},{tail-.089*L,y+.42,s*2.35},{0,1,0},1.58,.40,teal);
             if (s>0 || d.tail==2) {
+                capture(clearance::tail,s);
+                mark=m.faces.size();
                 const double z=d.tail==2?s*1.1:0;
                 foil(m,{tail-.013*L,y+.27,z},{tail-.114*L,y+(d.tail==2?1.99:2.48),z*1.25},
                      {0,0,1},1.83,.34,ember);
             }
         }
+        capture(clearance::tail,s);
 
         // Two rear-mounted engine pods. The jet catalogue gives total thrust.
         const double size=layout.size;
         const V center=layout.handle(2,s);
         m.beam(layout.spine(center.x),center,.087,slate);
         const auto axis=[&](double x){return center+V{size*x,0,0};};
+        mark=m.faces.size();
         m.cylinder(axis(-3),axis(-1.85),.72*size,size,slate,16);
         m.cylinder(axis(-1.85),axis(1.7),size,size,pearl,16);
         m.cylinder(axis(1.7),axis(2.1),size,.96*size,ember,16);
         m.cylinder(axis(2.1),axis(2.13),.78*size,.78*size,rubber,16);
         m.cylinder(axis(2.13),axis(2.42),.34*size,.02,alloy,12);
         m.cylinder(axis(-3.03),axis(-3),.61*size,.61*size,rubber,16);
+        capture(clearance::jet,s);
         const auto [a,h,z]=layout.handle(4,s);
         const double w=d.tank==2?.233:d.tank==0?.17:.11;
         m.box({a,h+.08,z},{.81,.32,.068},slate);
         if (std::abs(d.tankStation-d.wingStation)*L>.25)
             m.beam({a,h+.19,z},layout.spine((d.tankStation-.5)*L),.079,slate);
+        mark=m.faces.size();
         shell(m,z,{{a-6*w,h,.01,.01},{a-2*w,h,w,w},{a+3*w,h,w,w},{a+5*w,h,.01,.01}},navy);
+        capture(clearance::tank,s);
         shell(m,z,{{a+2*w,h,w+.01,w+.01},{a+2.6*w,h,w+.01,w+.01}},ember);
     }
+}
+
+void airplane(Mesh& m,const solar::Aircraft& d) {
+    standardParts(m,d,nullptr);
     attached::plane(m,d);
 }
 
@@ -211,25 +240,19 @@ void airfield(Mesh& m) {
 }
 } // namespace viewer::aviation
 
+namespace viewer::clearance::detail {
+void stock(Solids& all,const solar::Aircraft& d) {
+    three::Mesh mesh;
+    aviation::standardParts(mesh,d,&all);
+}
+} // namespace viewer::clearance::detail
+
 namespace viewer::attached {
 three::V handle(const solar::Aircraft& d,int category,int side) {
     return aviation::Layout{d}.handle(category,side);
 }
 
 double radius(const solar::Aircraft& d,double station,double angle) {
-    // Intersect the mounting ray with the same interpolated elliptical
-    // cross section used by the skin. At the ends the ray can miss the
-    // swept centerline entirely. A short spar then bridges to the hull.
-    const double L=solar::airframes[d.airframe].length,x=L*(station-.5);
-    const auto body=aviation::fuselage(L,0);
-    for (auto k=body.begin()+1;k<body.end();++k) if (x<=k->x) {
-        const auto& p=k[-1];
-        const double t=std::clamp((x-p.x)/(k->x-p.x),0.,1.);
-        const double ry=std::lerp(p.ry,k->ry,t),rz=std::lerp(p.rz,k->rz,t);
-        const double c=std::lerp(p.y,k->y,t)/ry,s=std::sin(angle)/ry,h=std::cos(angle)/rz;
-        const double den=s*s+h*h;
-        return std::max(.08,(s*c+std::sqrt(std::max(0.,den-h*h*c*c)))/den);
-    }
-    return .08;
+    return solar::aircraftRadius(d,station,angle);
 }
 } // namespace viewer::attached

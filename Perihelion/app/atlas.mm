@@ -9,6 +9,7 @@
 #include "maneuver.hpp"
 #include "mission.hpp"
 #include "builder.hpp"
+#include "clearance.hpp"
 #include "aviation.hpp"
 #include "spaceport.hpp"
 #include "flight_map.hpp"
@@ -301,6 +302,14 @@ View Atlas::projection(NSSize size) const {
 }
 
 void Atlas::perform(Action action) {
+    // A pre-0.29 save can reopen directly on the pad or runway. Preserve
+    // airborne checkpoints and offer edits before a fresh launch.
+    if (action==Action::groundLaunch && !assembling()) {
+        if (ascent && ascent->phase==solar::Ascent::Phase::ready && !clearance::check(ascent->design).empty())
+            return perform(Action::buildRocket);
+        if (plane && plane->phase==solar::PlaneFlight::Phase::ready && !clearance::check(plane->design).empty())
+            return perform(Action::buildPlane);
+    }
     if (action==Action::spaceCenter) {
         if (assembling() || draft || plan || exploring) return;
         if (plane && (plane->done() || plane->phase==solar::PlaneFlight::Phase::ready)) plane.reset();
@@ -403,6 +412,7 @@ void Atlas::perform(Action action) {
     }
     if (mission()) return missionView::perform(*this,action);
     if (!plan && !draft && action==Action::orbitMission) {
+        if (!clearance::check(design).empty()) return perform(Action::buildRocket);
         chase={};
         ascent.emplace(design);
         return;

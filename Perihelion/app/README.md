@@ -1,8 +1,14 @@
-# Perihelion 0.28 · From orbital mechanics to a Mac window
+# Perihelion 0.29 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
 Open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. Click the tall rocket building, the low aircraft hangar or the tracking dishes. The same choices appear along the bottom.
+
+## Balance and clearance
+
+Press **C** in either hangar to toggle the markers. **R** fits the camera. Inside **P** placement, use **F** for empty or full tanks and **S** to cycle rocket stages. Watch the projected thrust line and read its distance from the mass center in the footer. The violet diamond marks the reference for lift on the wings or fins. Red marks identify overlaps. **Review** selects affected groups. You can save a draft with overlaps and correct it before rollout.
+
+[Compare a right-side jet with a mirrored pair](../experiments/01-solar-system/FORCES.md). In flight the aircraft displays roll, yaw and pitch moments. A rocket with mounted hardware displays separate thrust and aerodynamic moments. The controller acts in addition to those loads.
 
 ## Space center and aircraft
 
@@ -20,7 +26,7 @@ Open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. Click 
 
 ## Place parts in either hangar
 
-Press **P**. Drag from the tray or choose a part, preview it and click to mount. **X** cycles symmetry. Drag a handle to move a group. Blue handles slide the original aircraft assemblies. Switch between side and top views, try the inspector arrows, toggle snap with **G** and show the estimated mass center with **C**. Use **Delete** to remove a group and **⌘Z** to undo. **Return** finishes placement. [Complete controls, assumptions and checks](../experiments/01-solar-system/WORKSHOP.md)
+Press **P**. Drag from the tray or choose a part, preview it and click to mount. **X** cycles symmetry. Drag a handle to move a group. Blue handles slide the original aircraft assemblies. Switch between side and top views, try the inspector arrows, toggle snap with **G** and toggle mass, thrust and lift markers with **C**. Use **Delete** to remove a group and **⌘Z** to undo. **Return** finishes placement. [Complete controls, assumptions and checks](../experiments/01-solar-system/WORKSHOP.md)
 
 ## Viewing the 0.26 graphics update
 
@@ -43,7 +49,7 @@ Keep a named copy before replacing a flight. Recovery has one slot and runs on a
 | --- | --- |
 | Solar System | **W** builds a rocket. **U** visits the selected planet or Moon. **V** opens the hop range, **O** opens orbital launch, **C** opens spacecraft placement or tracking. |
 | Assembly | **1–4** select the stage. Pick engines and tanks, adjust counts and payload, and move stages up or down. **A** switches staging mode. **Return** rolls out. |
-| 3D scenes | Drag to orbit. Scroll or pinch to zoom. Right-drag or Shift-drag to lift. **C** recenters. **H** toggles the flight instruments. |
+| 3D scenes | Drag to orbit. Scroll or pinch to zoom. Right-drag or Shift-drag to lift. **C** recenters during flight. **H** toggles the flight instruments. |
 | Sage Flats | **Return** launches. **A** toggles guidance. **↑ ↓** change throttle, **← →** tilt, **Q/E** bank, **X** cuts power and **R** resets. |
 | Launch pad | **Q/E** change the plane by 5°. **W** returns to the editor. **Return** launches. |
 | Ascent | **Space** pauses. **S/F** change speed. **J** separates. **A** switches guidance. **↑/↓** throttle, **←/→** pitch, **Q/E** yaw, **Z/X** roll. **Delete** aborts. **R** resets the vehicle. |

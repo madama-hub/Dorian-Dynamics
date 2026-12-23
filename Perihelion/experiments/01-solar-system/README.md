@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.29 · Asymmetric flight
+
+[Try one extra engine, then mirror it](FORCES.md). Follow the mass, thrust and lift markers, resolve part collisions and read the moments in flight. The lab includes force checks, sample vehicles, aircraft ground strikes and a comparison at three step sizes.
+
 ## Perihelion 0.28 · Part placement and continuous tracking
 
 [Try radial symmetry, mirror a wing and follow Earth](WORKSHOP.md). Press **P** inside either hangar. In the tracking station, double-click a moving body or its row to follow it. The Earth–Moon preset now lives in the same scene as the planets. The [measured step comparison](WORKSHOP.md#repeat-the-checks) uses an aircraft with three mirrored attachment groups.

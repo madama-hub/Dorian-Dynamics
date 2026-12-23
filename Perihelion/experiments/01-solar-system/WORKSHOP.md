@@ -1,5 +1,7 @@
 # Placing parts and following planets · 0.28
 
+This page records the 0.28 controls and measurements. In [0.29](FORCES.md), **C** toggles three markers, **F** previews fuel use and **S** cycles stages during rocket placement. The new flight model includes moments from asymmetric parts. Resolve overlaps before rollout.
+
 On macOS open Perihelion from the project root.
 
 ```sh
@@ -51,7 +53,7 @@ The extra jet supplies 6 kN per copy. A fuel pod holds 170 kg. A horizontal pane
 
 A radial group has angles $\theta_k = \theta + 2\pi k/N$ for $k=0,\ldots,N-1$. Mirroring the plane changes the sign of the lateral coordinate. The editor estimates $\mathbf r_\mathrm{cm} = \sum m_i\mathbf r_i / \sum m_i$ with full tanks, approximate core centroids and attachment mass at each mounting point. A symmetric rocket ring should cancel its lateral contributions.
 
-The marker is a design estimate. The rocket dynamics approximate mounted mass as rings and omit off-axis thrust moments. The aircraft flies as a point mass. Changing engine, tank or gear location moves the model and the marker without adding a full torque model. The editor permits overlaps. It warns about some extreme angles and clearances. There is no general collision or structural solver.
+In 0.28 the marker was a design estimate. In that earlier version the rocket dynamics approximate mounted mass as rings and omit off-axis thrust moments. The aircraft flies as a point mass. Changing engine, tank or gear location moves the model and the marker without adding a full torque model. The editor permits overlaps. It warns about some extreme angles and clearances. There is no general collision or structural solver.
 
 ## Follow Earth and the Moon
 

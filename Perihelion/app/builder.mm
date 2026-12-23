@@ -1,4 +1,5 @@
 #include "builder.hpp"
+#include "clearance.hpp"
 #include "drawing.hpp"
 #include "rocket.hpp"
 
@@ -12,9 +13,10 @@ constexpr int maxStages=4, maxParts=5;
 Action item(Action first,int i) { return static_cast<Action>(int(first)+i); }
 NSString* number(double n, NSString* format) { return [NSString stringWithFormat:format,n]; }
 NSString* tonnes(double kg) { return number(kg/1000.,@"%.1f t"); }
-bool ready(const solar::Rocket& r) { return r.valid() && r.twr()>1; }
+bool ready(const solar::Rocket& r) { return r.valid() && r.twr()>1 && clearance::check(r).empty(); }
 NSString* status(const solar::Rocket& r) {
     if (!r.valid()) return @"Check the stage configuration";
+    if (!clearance::check(r).empty()) return @"Parts overlap";
     if (r.twr()<=1) return @"Too heavy for liftoff";
     if (r.deltaV()<targetDv) return @"Low ideal Δv";
     return @"Ready for the pad";
@@ -108,7 +110,8 @@ void buttons(const Atlas& a,const Layout& l,Buttons& b) {
     b(Action::morePayload,l.payloadBtn(true),@"+",r.payload<10000);
     b(Action::autoStage,l.staging(),r.automatic?@"Automatic    A":@"Manual    A");
     b(Action::buildCancel,l.cancel(),@"Cancel");
-    b(Action::buildLaunch,l.launch(),@"Launchpad    ↵",ready(r),true);
+    if (!clearance::check(r).empty()) b(Action::partConflict,l.launch(),@"Review overlaps",true,true);
+    else b(Action::buildLaunch,l.launch(),@"Launchpad    ↵",ready(r),true);
 }
 
 void selection(NSRect r,bool selected,bool hot,Color accent) {
@@ -293,7 +296,8 @@ void bars(const Atlas& a,const Layout& l) {
     dotAt(x+22,footer,9,color,.14);
     dotAt(x+22,footer,4.4,color,1);
     text(status(r),x+41,footer+9,13,color,0,false,0,true);
-    NSString* tip=!ok?@"Add thrust or remove mass until liftoff TWR exceeds 1.":
+    NSString* tip=!clearance::check(r).empty()?@"Move the highlighted parts before going to the pad.":
+        !ok?@"Add thrust or remove mass until liftoff TWR exceeds 1.":
         low?@"Aim for 10 km/s to leave room for gravity and drag losses.":
         r.automatic?@"Stages separate automatically when their fuel runs out.":
                     @"Press J in flight to separate the active stage.";

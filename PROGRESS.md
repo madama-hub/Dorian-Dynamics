@@ -1,32 +1,31 @@
 # Where we left off
 
-**Active** · Perihelion 0.28.0 · Placement and tracking · Experiment 01
+**Active** · Perihelion 0.29.0 · Asymmetric flight and part clearance · Experiment 01
 
-**On this Mac** · `open -n Perihelion/Perihelion.app`. **W** opens the rocket hangar. **A** opens the aircraft hangar. **P** enters placement. Drag a part onto the vehicle. **X** cycles symmetry and **G** toggles snapping. **Return** finishes placement, rolls out and launches on successive presses. **⌘S** saves a design or flight. **⌘O** reopens either.
+**On this Mac** · `open -n Perihelion/Perihelion.app` from the repository root. **W** for rockets, **A** for planes, **M** for tracking. Double-click Earth to follow it with the Moon. In either hangar **C** toggles the centers and **P** opens placement. **X** cycles symmetry, **F** compares fuel loads and **S** cycles rocket stages. Review red contacts before rollout. **Return** finishes placement, rolls out and launches on successive presses. **⌘S** saves a draft or flight. **⌘O** opens one.
 
-From the center press **M**. Double-click Earth to follow it with the Moon in frame. Double-click the Moon to follow it. Scroll out through solar scales. **Space** pauses physics. In flight, **M** toggles the live trajectory. **K** in orbital coast accepts the flight on the solar timeline.
+[Force lab](Perihelion/experiments/01-solar-system/FORCES.md) · [Placement and tracking](Perihelion/experiments/01-solar-system/WORKSHOP.md) · [Restart](Perihelion/app/TIMELINE.md) · [Structure](STRUCTURE.md) · [Roadmap](Perihelion/DESIGN.md#roadmap)
 
-[Controls and physics](Perihelion/experiments/01-solar-system/WORKSHOP.md) · [Restart](Perihelion/app/TIMELINE.md) · [Structure](STRUCTURE.md) · [Roadmap](Perihelion/DESIGN.md#roadmap)
-
-**Version control** · [0.26 and 0.27](https://github.com/madama-hub/Dorian-Dynamics/commit/6e3c4c2e51158a95ad43c75bda187cc16607d9ec) pushed together and verified on main under madama-hub, no coauthor trailer. This revision covers 0.28. Keep private notes, personal saves and generated output outside Git.
+**Version control** · [0.28](https://github.com/madama-hub/Dorian-Dynamics/commit/431268f27c93bd2d7d84a98a6acea50200e6c4a0) pushed and verified on main under madama-hub, no coauthor trailer. 0.29 remains local. Keep private notes, saves and generated output outside Git.
 
 ## Repeat from Dorian Dynamics
 
 ```sh
 source Perihelion/.venv/bin/activate
 cmake -S Perihelion -B Perihelion/build -DCMAKE_BUILD_TYPE=Release
-cmake --build Perihelion/build --parallel --target PerihelionApp tracking_tests center_tests aircraft_tests resume_tests render_tests spacecraft_tests
-ctest --test-dir Perihelion/build -R '^(continuous_tracking|aircraft_dynamics|space_center|resume_write|resume_reopen|solar_files|snapshot_file|spacecraft_map|spacecraft_dynamics|flight_controls|continuous_flight|solar_map|lunar_map)$' --output-on-failure
+cmake --build Perihelion/build --parallel
+ctest --test-dir Perihelion/build -R '^(rocket_forces|aircraft_forces|part_clearance|continuous_tracking|aircraft_dynamics|space_center|resume_write|resume_reopen|solar_files|snapshot_file|spacecraft_map|spacecraft_dynamics|flight_controls|continuous_flight|solar_map|lunar_map)$' --output-on-failure
+python3 Perihelion/experiments/01-solar-system/analysis/force_steps.py
 cmake --install Perihelion/build --prefix "$PWD/Perihelion"
 codesign --verify --strict Perihelion/Perihelion.app
 ```
 
 ## Evidence and limits
 
-- All 13 focused tests passed. Checked radial and mirrored layouts, stage routing, dragging, design and mid-flight saves, legacy 0.26/0.27 imports, and double-click tracking through paused and moving views. A local AppKit harness exercised the actual event handlers. Inspected full and compact renders and the added rocket fuel gauge. Metal PNGs and sample vehicles in `Perihelion/build/workshop/test/`. Installed, verified the signature and launched 0.28.0. Previous bundle in `Perihelion/build/Previous-0.27.app`.
-- Four boosters on the default rocket produced 502,000 kg, 7.8 MN and 372,000 kg first-stage propellant. Mirrored panels, jets and fuel pods on the reference aircraft reached 171.4246 m after 30 s at 120 Hz. Step halving to 240 and 480 Hz reduced successive height differences from 2.84 cm to 1.42 cm.
-- The core stack is axial. Mounted parts can overlap. Ring inertia and the displayed full-tank mass center are estimates. No off-axis thrust moments or structural solver. Aircraft retain local point-mass flight. One natural satellite. The ten-body tracking scene enlarges small markers and draws approximate orbit guides. No full regression or physical trackpad walkthrough.
+- All 16 focused checks passed. The native AppKit harness exercised center, stage and tank toggles, placement and tracking. Metal renders and example vehicles are in `Perihelion/build/forces/`. Legacy 0.26–0.28 designs and flights loaded. Installed, verified and launched 0.29.0 with `Right-jet.periplane`. Backup in `Perihelion/build/Previous-0.28.app`. No full regression.
+- Single booster at 4.37 m gave −691,092.76 N·m about body Y, with 8.1e−11 N·m residual for a pair. With one added right jet the aircraft turned 13.45° left and moved 111.28 m left at 24 s. Mirrored jets gave zero lateral motion. Halving the time step twice reduced successive lateral differences from 11.76 cm to 3.26 cm for the aircraft and from 0.294 mm to 0.151 mm for a 10 s rocket run.
+- A forward-wing layout passed clearance but struck its tail at 7.82 s. Moving the extra wings aft reached 92.78 m at 20 s. Clearance passed 696 bounded booster comparisons and 729 stock planes. Convex envelopes omit intentional joints and mounts. Aircraft strikes sample a flat ground plane. Aerodynamics, diagonal aircraft inertia and trim are approximate. Mounted rockets stop at 4 rad/s. No debris collisions or structural breakup.
 
 ## Next useful step
 
-Use the mount positions to compute force moments, first with a bench check for mirrored cancellation and asymmetric thrust. Add clearance and intersection checks before treating arbitrary layouts as flightworthy.
+Record the signed applied and controller moments together with angle of attack and body rates. Replay a short pitch disturbance at constant trim to distinguish passive stability from controller effort.

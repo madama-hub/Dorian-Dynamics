@@ -33,8 +33,14 @@ Vec3 direction(const Attitude& attitude) {
 
 // Specific force is what an onboard accelerometer measures. Gravity
 // contributes to the trajectory, but drops out of the measured g load.
-Vec3 specificForce(Vec3 r, Vec3 v, double mass, double thrust, Vec3 nose,double cdArea) {
-    return (thrust/mass)*nose+atmosphere::drag(norm(r)-earthRadius,v,mass/cdArea);
+RocketLoads bodyLoads(const RocketBody& body,const Attitude& pose,double thrust,double density,Vec3 v) {
+    return body.loads(thrust,density,pose.orientation.conjugate().rotate(v),pose.omega);
+}
+Vec3 specificForce(Vec3 r,Vec3 v,double mass,double thrust,const Attitude& pose,const RocketBody* body) {
+    const double altitude=norm(r)-earthRadius;
+    if (!body) return (thrust/mass)*direction(pose)+atmosphere::drag(altitude,v,mass/9.);
+    const auto loads=bodyLoads(*body,pose,thrust,atmosphere::density(altitude),v);
+    return (1/mass)*pose.orientation.rotate(Vec3{thrust,0,0}+loads.aeroForce);
 }
 Vec3 gravity(Vec3 position) {
     const auto r=norm(position);
@@ -104,28 +110,16 @@ void Ascent::abort() {
     if (!done() && phase!=Phase::ready) fail(Failure::aborted);
 }
 
-Vec3 Ascent::turn(double fuelUsed) {
+RocketLoads Ascent::loads() const {
+    if (!design.valid()) return {};
+    const auto body=design.body(active,stageFuel()/design.stageCapacity(active));
+    return bodyLoads(body,attitude,thrust,atmosphere::density(altitude()),state.velocity);
+}
+
+Attitude Ascent::turn(double fuelUsed,const RocketBody* body,Vec3 midV,double density) {
     constexpr int substeps=8;
     constexpr double h=dt/substeps, radius=2.2;
     const double length=design.height(active), rated=design.stageThrust(active);
-    // Approximate external hardware as rings at their actual station and
-    // standoff. Retain axial symmetry, ignoring eccentric thrust and products
-    // of inertia. Only the firing stage drains its shared propellant pool.
-    double attached=0,firstMoment=0,secondMoment=0,rollInertia=0;
-    if (!design.parts.empty()) {
-        const double fill=(stageFuel()-.5*fuelUsed)/design.stageCapacity(active);
-        for (const auto& a:design.parts) if (a.stage>=active) {
-            double station=a.station*design.stages[a.stage].height()-.5*length;
-            for (int j=active;j<a.stage;++j) station+=design.stages[j].height();
-            const double standoff=radius+a.offset;
-            const double lost=a.stage==active?(1-fill)*partFuel(a.kind):0.;
-            const double kg=a.copies*(partMass(a.kind)-lost);
-            attached+=kg;
-            firstMoment+=kg*station;
-            secondMoment+=kg*station*station;
-            rollInertia+=kg*standoff*standoff;
-        }
-    }
     // Idealized control jets remain available during coasts. Their torque
     // limits scale with the active stack. No separate jet propellant budget.
     const double axial=.02*rated*radius, lateral=.025*rated*length;
@@ -137,23 +131,45 @@ Vec3 Ascent::turn(double fuelUsed) {
               *Quaternion::fromRotation({rad*rollTarget,0,0});
     };
     auto command=target(0);
-    Vec3 mid{};
+    Attitude mid{};
     for (int i=0;i<substeps;++i) {
-        // Uniform core plus ring moments, shifted to the stack's mass center.
+        // Preserve the original uniform cylinder for bare-core flights.
         const double kg=mass()-fuelUsed*(i+.5)/substeps;
-        const double core=kg-attached;
-        const double transverse=core*(3*radius*radius+length*length)/12+
-            secondMoment+.5*rollInertia-firstMoment*firstMoment/kg;
-        const Vec3 inertia{.5*core*radius*radius+rollInertia,transverse,transverse};
+        const double transverse=kg*(3*radius*radius+length*length)/12;
+        const Vec3 inertia{.5*kg*radius*radius,transverse,transverse};
         const auto error=attitude.orientation.conjugate()*command;
         const auto next=target((i+1)*h);
         const auto refRate=(1/h)*(command.conjugate()*next).rotation();
         const auto rateError=error.rotate(refRate)-attitude.omega;
-        const auto torque=rotation::product(inertia,7.*(rateError+2.*error.rotation()));
-        attitude.advance({std::clamp(torque.x,-axial,axial),
-                          std::clamp(torque.y,-lateral,lateral),
-                          std::clamp(torque.z,-lateral,lateral)},inertia,h);
-        if (i+1==substeps/2) mid=direction(attitude);
+        const auto request=7.*(rateError+2.*error.rotation());
+        const auto torque=body?body->momentum(request):rotation::product(inertia,request);
+        const Vec3 control{std::clamp(torque.x,-axial,axial),
+                           std::clamp(torque.y,-lateral,lateral),
+                           std::clamp(torque.z,-lateral,lateral)};
+        if (!body) attitude.advance(control,inertia,h);
+        else {
+            // Only actuator torque saturates. Thrust-line errors and air
+            // loads act on the body even when guidance exhausts its authority.
+            const auto v=state.velocity+((2*i+1.)/substeps)*(midV-state.velocity);
+            auto acceleration=[&](const Attitude& pose) {
+                const auto f=bodyLoads(*body,pose,thrust,density,v);
+                return body->acceleration(control+f.thrustMoment+f.aeroMoment,pose.omega);
+            };
+            const auto q=attitude.orientation;
+            Attitude half{q*Quaternion::fromRotation((.5*h)*attitude.omega),
+                          attitude.omega+(.5*h)*acceleration(attitude),control};
+            attitude.orientation=(q*Quaternion::fromRotation(h*half.omega)).normalized();
+            attitude.omega=attitude.omega+h*acceleration(half);
+            attitude.torque=control; // snapshot schema records only the commanded torque
+            // A half-radian sweep per translation step already gives about
+            // 1% midpoint impulse error for steady rotation, 1-sinc(0.25).
+            // Stop at the last resolved tick instead of clipping the spin.
+            if (!(dt*norm(attitude.omega)<=.5)) {
+                fail(Failure::spin);
+                return {};
+            }
+        }
+        if (i+1==substeps/2) mid=attitude;
         command=next;
     }
     return mid;
@@ -168,7 +184,7 @@ bool Ascent::separate() {
     phase=Phase::upper;
     waiting=false;
     thrust=commandedThrust();
-    load=norm(specificForce(state.position,state.velocity,mass(),thrust,direction(attitude),design.dragArea(active)))/g0;
+    load=norm(Vec3{thrust,0,0}+loads().aeroForce)/(mass()*g0);
     return true;
 }
 
@@ -177,7 +193,8 @@ void Ascent::fail(Failure code) {
         "", "Ascent aborted", "Invalid stage or payload", "Too little thrust for liftoff",
         "Vehicle hit the ground", "No insertion within one hour", "Out of propellant",
         "Insufficient transverse speed", "Below 200 km at insertion", "Above 500 km at insertion",
-        "Insertion needs over 500 m/s", "Too little fuel for insertion"
+        "Insertion needs over 500 m/s", "Too little fuel for insertion",
+        "Spin exceeds the 4 rad/s solver limit"
     };
     static_assert(messages.size()==int(Failure::count));
     phase=Phase::failed;
@@ -217,13 +234,28 @@ void Ascent::step() {
     auto& [r,v]=state;
     const double m=mass();
     const double exhaust=design.stageExhaustSpeed(active);
-    const double cdArea=design.dragArea(active);
     thrust=commandedThrust();
     const double used=thrust*dt/exhaust;
+    // Freeze the geometry at mean fill for one translation step. The fuel
+    // change and any separation are reflected on the next step.
+    RocketBody model;
+    const RocketBody* body=nullptr;
+    if (!design.parts.empty()) {
+        model=design.body(active,(stageFuel()-.5*used)/design.stageCapacity(active));
+        if (model.surfaces.size()>1) body=&model;
+    }
     // Explicit midpoint for position, velocity and the decreasing burn mass.
-    const auto acceleration=gravity(r)+specificForce(r,v,m,thrust,direction(attitude),cdArea);
+    const auto acceleration=gravity(r)+specificForce(r,v,m,thrust,attitude,body);
     const auto midR=r+(.5*dt)*v, midV=v+(.5*dt)*acceleration;
-    const auto force=specificForce(midR,midV,m-.5*used,thrust,turn(used),cdArea);
+    const auto before=attitude;
+    const auto midPose=turn(used,body,midV,atmosphere::density(norm(midR)-earthRadius));
+    if (done()) {
+        attitude=before;
+        if (steps%hz) path.push_back(r);
+        load=norm(loads().aeroForce)/(mass()*g0);
+        return;
+    }
+    const auto force=specificForce(midR,midV,m-.5*used,thrust,midPose,body);
     r=r+dt*midV;
     v=v+dt*(gravity(midR)+force);
     fuel=std::max(reserve,fuel-used);
@@ -261,7 +293,8 @@ void Ascent::step() {
         phase=Phase::coast;
     }
     thrust=commandedThrust();
-    load=norm(specificForce(r,v,mass(),thrust,direction(attitude),design.dragArea(active)))/g0;
+    load=design.parts.empty()?norm(specificForce(r,v,mass(),thrust,attitude,nullptr))/g0:
+        norm(Vec3{thrust,0,0}+loads().aeroForce)/(mass()*g0);
     if (steps%hz==0 || done()) path.push_back(r);
 }
 

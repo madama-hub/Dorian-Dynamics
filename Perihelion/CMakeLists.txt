@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Perihelion VERSION 0.28.0 LANGUAGES CXX)
+project(Perihelion VERSION 0.29.0 LANGUAGES CXX)
 include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -47,6 +47,14 @@ add_executable(solar01 "${study}/solar_run.cpp")
 target_link_libraries(solar01 PRIVATE solar_session)
 
 if(BUILD_TESTING)
+  add_executable(aircraft_tests simulation/tests/aircraft.cpp)
+  target_link_libraries(aircraft_tests PRIVATE solar_session)
+  add_test(NAME aircraft_dynamics COMMAND aircraft_tests)
+  foreach(vehicle IN ITEMS rocket aircraft)
+    add_executable(${vehicle}_forces_tests simulation/tests/${vehicle}_forces.cpp)
+    target_link_libraries(${vehicle}_forces_tests PRIVATE solar_session)
+    add_test(NAME ${vehicle}_forces COMMAND ${vehicle}_forces_tests)
+  endforeach()
   add_executable(spacecraft_tests "${study}/tests/spacecraft.cpp")
   target_link_libraries(spacecraft_tests PRIVATE solar_snapshot)
   add_test(NAME spacecraft_day COMMAND "${Python3_EXECUTABLE}" "${study}/analysis/spacecraft.py"
@@ -122,7 +130,7 @@ if(APPLE)
   set(CMAKE_OBJCXX_STANDARD_REQUIRED YES)
   add_library(mac_map app/display.mm app/atlas.mm app/lunar.mm app/spacecraft.mm app/maneuver.mm
               app/ground.mm app/mission.mm app/spheres.cpp app/snapshot_file.mm app/checkpoint.mm
-              app/builder.mm app/aviation.mm app/aircraft_models.cpp app/attached.cpp app/placement.mm app/tracking.mm
+              app/builder.mm app/aviation.mm app/aircraft_models.cpp app/attached.cpp app/placement.mm app/clearance.cpp app/tracking.mm
               app/spaceport.mm app/flight_map.mm app/mesh.cpp app/models.cpp app/landscape.mm app/raster.cpp app/world.cpp app/gpu.mm
               app/effects.cpp app/weather.cpp app/lighting.cpp app/orbital_flight.mm)
   target_link_libraries(mac_map PUBLIC solar_snapshot "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework CoreGraphics" "-framework Metal")
@@ -137,9 +145,9 @@ if(APPLE)
     add_executable(tracking_tests app/tests/tracking.mm)
     target_link_libraries(tracking_tests PRIVATE mac_map)
     add_test(NAME continuous_tracking COMMAND tracking_tests)
-    add_executable(aircraft_tests simulation/tests/aircraft.cpp)
-    target_link_libraries(aircraft_tests PRIVATE solar_session)
-    add_test(NAME aircraft_dynamics COMMAND aircraft_tests)
+    add_executable(clearance_tests app/tests/clearance.cpp)
+    target_link_libraries(clearance_tests PRIVATE mac_map)
+    add_test(NAME part_clearance COMMAND clearance_tests)
     add_executable(resume_tests app/tests/resume.mm)
     target_link_libraries(resume_tests PRIVATE mac_map)
     add_test(NAME resume_write COMMAND resume_tests write)

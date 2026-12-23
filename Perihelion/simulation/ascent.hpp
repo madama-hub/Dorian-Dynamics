@@ -47,6 +47,7 @@ struct Ascent {
     double altitude() const { return std::max(0.,norm(state.position)-earthRadius); }
     double speed() const { return norm(state.velocity); }
     double radialSpeed() const;
+    RocketLoads loads() const;
     std::uint64_t worldSteps() const { return steps/stepsPerWorld; }
     // A frame that straddles insertion may still have physical time left.
     std::chrono::nanoseconds coastRemainder() const {
@@ -66,7 +67,7 @@ private:
     // Stored numerically in saved flights. Append new codes at the end.
     enum class Failure {
         none, aborted, badDesign, liftoff, impact, timeout, empty, transverse,
-        low, high, impulse, insufficientFuel, count
+        low, high, impulse, insufficientFuel, spin, count
     };
     Failure failure=Failure::none;
     int active=0;
@@ -75,7 +76,7 @@ private:
     void attach(int index);
     void fail(Failure code);
     double commandedThrust() const;
-    perihelion::Vec3 turn(double fuelUsed);
+    Attitude turn(double fuelUsed,const RocketBody* body,perihelion::Vec3 midV,double density);
     void readAngles();
     void step();
     void circularize();

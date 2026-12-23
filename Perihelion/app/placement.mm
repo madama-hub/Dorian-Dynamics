@@ -1,5 +1,7 @@
 #include "placement.hpp"
 #include "attached.hpp"
+#include "centers.hpp"
+#include "clearance.hpp"
 #include "drawing.hpp"
 #include "landscape.hpp"
 #include <numbers>
@@ -193,42 +195,88 @@ void nudge(Atlas& a,Action action) {
 }
 } // namespace
 
-// An illustrative full-tank centroid. Core stages use separate engine and
-// tank centroids. Bolt-on hardware uses its mounting point as its centroid.
-V balance(const Atlas& a) {
-    double total=0;
-    V sum{};
-    auto add=[&](double kg,V p){ sum=sum+kg*p; total+=kg; };
-    if (a.airframe) {
-        const auto& d=*a.airframe;
-        const double L=length(d),y=center(d);
-        auto at=[&](double u){return V{(u-.5)*L,y,0};};
-        add(solar::airframes[d.airframe].mass,at(.5));
-        add(solar::wings[d.wing].mass,at(d.wingStation));
-        add(solar::jets[d.engine].mass,at(d.jetStation));
-        add(solar::landingGears[d.gear].mass,at(d.gearStation));
-        add(solar::tails[d.tail].mass,at(d.tailStation));
-        const auto& tank=solar::airTanks[d.tank];
-        add(tank.mass+tank.capacity,at(d.tankStation));
-    } else {
-        const auto& r=*a.blueprint;
-        double y=0;
-        for (auto& s:r.stages) {
-            const double motors=s.engines*solar::engines[s.engine].mass;
-            add(motors,{0,y+1.5,0});
-            add(s.dryMass()+s.capacity()-motors,{0,y+3+s.tanks*solar::tanks[s.tank].height*.5,0});
-            y+=s.height();
+namespace {
+using Contacts=std::vector<clearance::Conflict>;
+constexpr Color danger=0xff8c79,violet=0xc6adff;
+
+// The candidate includes every symmetry copy of the ghost. Never mutate
+// the saved design or the undo stack in response to a hover.
+struct Inspection {
+    solar::Centers points;
+    Contacts hits;
+    double mass,metric,lever;
+    bool empty;
+    explicit Inspection(const Atlas& a):empty(a.layout && a.layout->emptyPreview) {
+        const double fill=empty?0.:1.;
+        auto candidate=[&](auto vehicle) {
+            if (a.layout && a.layout->ghost) vehicle.parts.push_back(*a.layout->ghost);
+            hits=clearance::check(vehicle);
+            return vehicle;
+        };
+        if (a.airframe) {
+            const auto d=candidate(*a.airframe);
+            points=solar::centers(d,fill);
+            mass=d.mass()-(1-fill)*d.capacity();
+            metric=d.stallSpeed()*std::sqrt(mass/d.mass());
+        } else {
+            const auto d=candidate(*a.blueprint);
+            const int active=a.layout?a.layout->previewStage:0;
+            points=solar::centers(d,active,fill);
+            mass=d.mass(active)-(1-fill)*d.stageCapacity(active);
+            metric=d.twr(active)*d.mass(active)/mass;
+            // The solver discards spent stages. The editor keeps the entire
+            // stack visible, so put the preview back into assembly coordinates.
+            for (int k=0;k<active;++k) {
+                const double h=d.stages[k].height();
+                points.mass.y+=h;
+                points.thrust.y+=h;
+                points.lift.y+=h;
+            }
         }
-        auto& m=solar::modules[r.module];
-        add(r.payload+m.addedMass,{0,y+m.height*.5,0});
+        const auto r=points.thrust-points.mass;
+        lever=std::hypot(a.airframe?r.y:r.x,r.z);
     }
-    for (const auto& part:groups(a)) for(int i=0;i<part.copies;++i)
-        add(solar::partMass(part.kind),anchor(a,part,i));
-    return (1./total)*sum;
+    bool blocked(int id,int copy) const {
+        return std::any_of(hits.begin(),hits.end(),[&](const auto& c) {
+            return (c.first==id && c.firstCopy==copy) || (c.second==id && c.secondCopy==copy);
+        });
+    }
+};
+NSString* describe(const Atlas& a,int id,int copy) {
+    if (id<=-6) return @[@"Nose gear",@"Cockpit",@"Runway"][-id-6];
+    if (id<0) return fixedName(-id);
+    const auto& g=groups(a);
+    const auto& p=id<int(g.size())?g[id]:*a.layout->ghost;
+    return [NSString stringWithFormat:@"%@ %d.%d",name(p.kind),id+1,copy+1];
 }
+bool review(Atlas& a) {
+    const auto hits=a.airframe?clearance::check(*a.airframe):clearance::check(*a.blueprint);
+    if (hits.empty()) return false;
+    if (!a.layout) a.layout.emplace();
+    auto& e=*a.layout;
+    if (e.beforeDrag) return true;
+    const int currentID=e.stock?-e.stock:e.selected>=0?e.selected:-99;
+    // Visit each editable group once, even if several copies touch.
+    std::vector<int> ids;
+    for (const auto& c:hits) for (int id:{c.first,c.second})
+        if (id>=-5 && std::find(ids.begin(),ids.end(),id)==ids.end()) ids.push_back(id);
+    if (!ids.empty()) {
+        auto i=std::find(ids.begin(),ids.end(),currentID);
+        if (i!=ids.end()) ++i;
+        const int id=i==ids.end()?ids.front():*i;
+        select(a,id<0?-1:id,id<0?-id:0);
+    }
+    return true;
+}
+} // namespace
+
+V balance(const Atlas& a) { return Inspection(a).points.mass; }
 
 bool perform(Atlas& a,Action action) {
     if (!a.assembling()) return false;
+    if (action==Action::partBalance) { a.showCenters=!a.showCenters; return true; }
+    if (action==Action::partConflict || (action==Action::buildLaunch && !a.layout))
+        return review(a);
     if (action==Action::placeParts && !a.layout) {
         a.layout.emplace();
         return true;
@@ -261,7 +309,14 @@ bool perform(Atlas& a,Action action) {
     }
     if(action==Action::partSelect) { select(a); return true; }
     if(action==Action::partSnap) { e.snap=!e.snap; return true; }
-    if(action==Action::partBalance) { e.balance=!e.balance; return true; }
+    if(action==Action::partFuel) { e.emptyPreview=!e.emptyPreview; a.showCenters=true; return true; }
+    if(action==Action::partStage) {
+        if (a.blueprint) {
+            e.previewStage=(e.previewStage+1)%int(a.blueprint->stages.size());
+            a.showCenters=true;
+        }
+        return true;
+    }
     if(action==Action::partUndo || action==Action::partRedo) {
         auto& from=action==Action::partUndo?e.undo:e.redo;
         auto& to=action==Action::partUndo?e.redo:e.undo;
@@ -393,12 +448,12 @@ struct UI {
     }
 };
 
-void controls(const Atlas& a,UI& ui) {
+void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
     const auto [w,h]=ui.size;
     if (!a.layout) {
-        const auto rect=NSMakeRect(w*.5-98,a.airframe?92:80,196,36);
-        ui.button(Action::placeParts,rect,@"Place parts     P",true,true,mint);
-        if (ui.painting) symbol(@"move.3d",NSMinX(rect)+23,NSMidY(rect),15,mint);
+        const double y=a.airframe?92:80;
+        ui.button(Action::placeParts,NSMakeRect(w*.5-121,y,133,36),@"Place parts   P",true,true,mint);
+        ui.button(Action::partBalance,NSMakeRect(w*.5+18,y,103,36),@"Centers   C",a.showCenters,true,amber);
         return;
     }
     const Area area(ui.size);
@@ -428,6 +483,12 @@ void controls(const Atlas& a,UI& ui) {
     ui.button(Action::save,NSMakeRect(w-239,h-56,87,32),@"Save   ⌘S");
     ui.button(Action::placeParts,NSMakeRect(w-146,h-56,118,32),@"Done   ↵",true,true,mint);
     const double sideWidth=(p-6)*.5;
+    if (!plane) ui.button(Action::partStage,NSMakeRect(right,t+8,sideWidth,28),
+        [NSString stringWithFormat:@"Stage %d  S",e.previewStage+1],e.previewStage>0,a.blueprint->stages.size()>1);
+    NSString* fuel=plane?(e.emptyPreview?@"Fuel  ·  Empty    F":@"Fuel  ·  Full    F"):
+        (e.emptyPreview?@"Empty  F":@"Full  F");
+    const double fuelWidth=plane?p:sideWidth;
+    ui.button(Action::partFuel,NSMakeRect(right+p-fuelWidth,t+8,fuelWidth,28),fuel,e.emptyPreview,true,amber);
     ui.button(Action::partSideView,NSMakeRect(left,t+8,sideWidth,28),@"Side view");
     ui.button(Action::partTopView,NSMakeRect(left+sideWidth+6,t+8,sideWidth,28),@"Top view");
     for(int i=0;i<3;i++) {
@@ -512,47 +573,150 @@ void controls(const Atlas& a,UI& ui) {
         ui.button(Action::partDuplicate,NSMakeRect(z,b+49,span*.5-3,29),@"Copy  D",false,selected && n<solar::maxAttachments);
         ui.button(Action::partDelete,NSMakeRect(z+span*.5+3,b+49,span*.5-3,29),@"Delete",false,selected);
     }
-    ui.button(Action::partBalance,NSMakeRect(z,b+12,span,29),@"Mass center   C",e.balance,true,amber);
-    if (!ui.painting) return;
+    ui.button(Action::partBalance,NSMakeRect(z,b+12,span,29),@"Centers   C",a.showCenters,true,amber);
+    const NSRect reviewButton=NSMakeRect(w-167,25,137,31);
+    if (!ui.painting) {
+        if (NSPointInRect(ui.location,reviewButton) &&
+            !(plane?clearance::check(*a.airframe):clearance::check(*a.blueprint)).empty())
+            ui.hit=Action::partConflict;
+        return;
+    }
+    const auto& d=*data;
     box(NSMakeRect(14,14,w-28,53),13,panel,.97,.16);
-    const auto mass=plane?a.airframe->mass():a.blueprint->mass();
-    text([NSString stringWithFormat:@"%.0f kg",mass],29,41,14,mint,0,true,0,true);
-    text(plane?[NSString stringWithFormat:@"Stall %.1f m/s",a.airframe->stallSpeed()]:
-               [NSString stringWithFormat:@"TWR %.2f",a.blueprint->twr()],144,41,13,white,0,true,0,true);
+    text([NSString stringWithFormat:@"%.0f kg",d.mass],29,41,14,mint,0,true,0,true);
+    if (!d.hits.empty()) {
+        const int focus=e.ghost?n:e.stock?-e.stock:selected?e.selected:-99;
+        const auto i=std::find_if(d.hits.begin(),d.hits.end(),[&](const auto& c) {
+            return c.first==focus || c.second==focus;
+        });
+        const auto& c=i==d.hits.end()?d.hits.front():*i;
+        text([NSString stringWithFormat:@"%@   ×   %@",describe(a,c.first,c.firstCopy),describe(a,c.second,c.secondCopy)],
+            147,50,13,danger,0,false,0,true);
+        text(@"Overlap  ·  Move apart or change symmetry before rollout",147,32,11,white);
+        ui.button(Action::partConflict,reviewButton,[NSString stringWithFormat:@"Review  ·  %zu",d.hits.size()],
+                  true,!e.ghost,danger);
+        return;
+    }
+    if (plane) text([NSString stringWithFormat:@"Stall %.1f m/s",d.metric],144,41,13,white,0,true,0,true);
+    else if (!d.empty) text([NSString stringWithFormat:@"TWR %.2f",d.metric],144,41,13,white,0,true,0,true);
+    else text(@"Burnout",144,41,13,white,0,true,0,true);
+    if (a.showCenters) {
+        const auto moment=d.points.power*d.lever;
+        NSString* status=moment<.01?@"Thrust through mass center":
+            [NSString stringWithFormat:@"Thrust offset %.1f mm",1000*d.lever];
+        text(status,304,50,12,moment<.01?mint:amber,0,false,0,true);
+        text([NSString stringWithFormat:@"Rated torque %.3f kN·m",moment*.001],304,32,11,white,0,true);
+        if (w>=1090) {
+            const auto delta=d.points.lift-d.points.mass;
+            const auto ahead=plane?delta.x:delta.y;
+            text(plane?@"Lift relative to mass":@"Fin lift relative to mass",547,50,12,violet,0,false,0,true);
+            NSString* label=d.points.hasLift?[NSString stringWithFormat:@"%.2f m %@",std::abs(ahead),
+                ahead<0?@"aft":@"forward"]:@"No fins attached";
+            text(label,547,32,11,white,0,true);
+        }
+    }
     NSString* tip=e.tool>=0?@"Click to place   ·   Esc cancels":
-                  stock?@"Drag along the fuselage   ·   ↑ ↓ fine adjustment":
+                  stock?@"Drag along fuselage   ·   ↑ ↓ adjust":
                   selected?@"Drag to move   ·   ← → rotate   ·   [ ] offset":
                   n>=solar::maxAttachments?@"32 groups reached   ·   Delete one to add more":
-                  @"Drag a part onto the vehicle   ·   X cycles symmetry";
-    if(part && plane && part->copies==2 && std::abs(std::cos(part->angle))<.035)
-        text(@"Mirrored parts overlap   ·   Rotate with ← →",w-29,41,12,amber,1);
-    else if (part && plane && anchor(a,*part,0).y+std::sin(part->angle)*
-        (part->kind==PartKind::wing?3.24:.55)<.20)
-        text(@"Check runway clearance   ·   Rotate with ← →",w-29,41,12,amber,1);
-    else text(tip,w-29,41,12,white,1);
+                  @"Drag from tray   ·   X cycles symmetry";
+    if (a.showCenters && w<905) tip=selected?@"← → rotate   ·   [ ] offset":@"X cycles symmetry";
+    text(tip,w-29,41,12,white,1);
 }
 
-void overlay(const Atlas& a,NSSize size) {
-    const auto& e=*a.layout;
+// Project the actual centers through the same lens as the hardware.
+// Separate the captions in screen space, never the force application points.
+void drawCenters(const Atlas& a,const Projection& view,const solar::Centers& c,NSRect frame) {
+    const bool plane=bool(a.airframe);
+    const auto mass=view.screen(c.mass),thrust=view.screen(c.thrust),lift=view.screen(c.lift);
+    const auto axis=plane?V{1,0,0}:V{0,1,0};
+    const auto foot=c.thrust+dot3(c.mass-c.thrust,axis)*axis;
+    const auto end=view.screen(foot+(plane?2.5:5.)*axis);
+    const auto nearest=view.screen(foot);
+    if (c.power>0 && thrust.x>=0 && end.x>=0) {
+        auto g=context();
+        CGContextSaveGState(g);
+        const CGFloat dash[]{5,5};
+        CGContextSetLineDash(g,0,dash,2);
+        line(thrust.x,thrust.y,end.x,end.y,mint,.95,1.6);
+        CGContextRestoreGState(g);
+        line(nearest.x,nearest.y,mass.x,mass.y,amber,1,2);
+        const auto theta=std::atan2(end.y-thrust.y,end.x-thrust.x);
+        if (std::hypot(end.y-thrust.y,end.x-thrust.x)>18)
+            for (double t:{theta-.48,theta+.48})
+                line(end.x,end.y,end.x-9*std::cos(t),end.y-9*std::sin(t),mint,1,2.4);
+    }
+    const double span=std::min(NSWidth(frame)*.33,plane?146.:118.);
+    const double mid=NSMidX(frame);
+    auto tag=[&](NSPoint p,NSString* title,Color color,int side,double offset) {
+        if (!NSPointInRect(p,frame)) return;
+        const double x=mid+side*span;
+        const double y=std::clamp(p.y+offset,NSMinY(frame)+16,NSMaxY(frame)-16);
+        const auto edge=x-side*36;
+        line(p.x,p.y,edge,y,panel,.76,3);
+        line(p.x,p.y,edge,y,color,1,1.35);
+        box(NSMakeRect(x-37,y-12,74,24),7,panel,.98,.25);
+        text(title,x,y,12,color,.5,false,0,true);
+    };
+    if (c.hasLift) tag(lift,plane?@"Lift":@"Fin lift",violet,1,plane?78:35);
+    tag(mass,@"Mass",amber,-1,plane?73:30);
+    if (c.power>0) {
+        // Avoid overlapping the other label on the same side in an end-on view.
+        const auto other=plane?mass:lift;
+        const double low=NSMinY(frame)+16,high=NSMaxY(frame)-16;
+        const double otherY=std::clamp(other.y+(plane?73:35),low,high);
+        double labelY=std::clamp(thrust.y-(plane?75:27),low,high);
+        if ((plane || c.hasLift) && std::abs(labelY-otherY)<30)
+            labelY=otherY+(otherY-low>=30?-30:30);
+        tag(thrust,@"Thrust",mint,plane?-1:1,labelY-thrust.y);
+        dotAt(thrust.x,thrust.y,7,panel,1);
+        dotAt(thrust.x,thrust.y,5,mint,1);
+    }
+    if (c.hasLift) {
+        auto diamond=[NSBezierPath bezierPath];
+        [diamond moveToPoint:{lift.x,lift.y+12}];
+        [diamond lineToPoint:{lift.x+12,lift.y}];
+        [diamond lineToPoint:{lift.x,lift.y-12}];
+        [diamond lineToPoint:{lift.x-12,lift.y}];
+        [diamond closePath];
+        [ink(panel) setStroke]; diamond.lineWidth=4; [diamond stroke];
+        [ink(violet) setStroke]; diamond.lineWidth=2.5; [diamond stroke];
+    }
+    const double x=mass.x,y=mass.y;
+    dotAt(x,y,7.5,panel,.95);
+    dotAt(x,y,6,amber,1);
+    dotAt(x,y,3.8,panel,1);
+    line(x-10,y,x+10,y,amber,1,1.5);
+    line(x,y-10,x,y+10,amber,1,1.5);
+}
+
+void overlay(const Atlas& a,NSSize size,const Inspection& d) {
     const Projection view(a,size);
-    const auto frame=Area(size);
+    const auto [w,h]=size;
+    const auto m=std::clamp(.016*w,12.,24.);
+    const auto inset=a.layout?Area(size).side+16:a.airframe?std::clamp(.233*w,198.,248.)+14:
+        std::clamp(.325*w-m,232.,318.)+m;
+    const double low=a.layout?77:a.airframe?132:120;
+    const auto frame=NSMakeRect(inset,low,w-2*inset,h-low-(a.layout || a.airframe?70:m+104));
     const auto g=context();
     CGContextSaveGState(g);
-    CGContextClipToRect(g,NSMakeRect(frame.side+16,77,frame.w-2*frame.side-32,frame.h-147));
-    if (e.balance) {
-        const auto p=view.screen(balance(a));
-        const double x=p.x,y=p.y;
-        dotAt(x,y,10,panel,.96);
-        dotAt(x,y,7,amber,1);
-        dotAt(x,y,4,panel,1);
-        line(x-13,y,x+13,y,amber,1,1.5);
-        line(x,y-13,x,y+13,amber,1,1.5);
+    CGContextClipToRect(g,frame);
+    if (a.showCenters) drawCenters(a,view,d.points,frame);
+    for (const auto& c:d.hits) {
+        const auto [x,y]=view.screen(c.point);
+        dotAt(x,y,14,danger,.28);
+        dotAt(x,y,9,0x621e26,.93);
+        line(x-4,y-4,x+4,y+4,danger,1,2.2);
+        line(x+4,y-4,x-4,y+4,danger,1,2.2);
     }
+    if (!a.layout) { CGContextRestoreGState(g); return; }
+    const auto& e=*a.layout;
     const auto points=handles(a,size);
     for(const auto& m:points) {
         const bool hot=m.index==e.selected && m.stock==e.stock && e.tool<0;
         const double x=m.at.x,y=m.at.y;
-        const auto c=hot?mint:m.stock?cyan:white;
+        const bool overlap=d.blocked(m.stock?-m.stock:m.index,m.stock?int(m.side<0):m.copy);
+        const auto c=overlap?danger:hot?mint:m.stock?cyan:white;
         dotAt(x,y,hot?8:6,panel,.88);
         dotAt(x,y,hot?6:4,c,hot?1:.86);
         dotAt(x,y,hot?2.8:1.75,panel,.96);
@@ -560,31 +724,18 @@ void overlay(const Atlas& a,NSSize size) {
     if (e.ghost) {
         for(int i=0;i<e.copies;++i) {
             const auto v=view.screen(anchor(a,*e.ghost,i));
-            dotAt(v.x,v.y,8,panel,.96);dotAt(v.x,v.y,6,mint,1);
+            dotAt(v.x,v.y,8,panel,.96);dotAt(v.x,v.y,6,d.blocked(int(groups(a).size()),i)?danger:mint,1);
             dotAt(v.x,v.y,3,panel,1);
-        }
-    }
-    if (e.stock || e.selected>=0 || e.ghost) {
-        const auto& group=e.ghost;
-        auto p=e.stock?attached::handle(*a.airframe,e.stock,e.side):
-            anchor(a,group?*group:groups(a)[e.selected],0);
-        const auto src=view.screen(p);
-        const auto x=src.x+(src.x<size.width*.5?-1:1)*86;
-        const auto y=src.y+(src.y<size.height*.5?1:-1)*36;
-        if (x>frame.side+80 && x<size.width-frame.side-80 && y>94 && y<size.height-100) {
-            line(src.x,src.y,x,y,mint,.95,1.2);
-            box(NSMakeRect(x-55,y-13,110,26),7,panel,.94,.18);
-            text(e.stock?fixedName(e.stock):name(group?group->kind:groups(a)[e.selected].kind),
-                 x,y,12,mint,.5,false,0,true);
         }
     }
     CGContextRestoreGState(g);
 }
 } // namespace
 void draw(const Atlas& a,NSSize s,Action hot) {
-    if (a.layout) overlay(a,s);
+    const Inspection result(a);
+    overlay(a,s,result);
     UI ui{s,hot,{},true};
-    controls(a,ui);
+    controls(a,ui,&result);
 }
 Action pick(const Atlas& a,NSPoint p,NSSize size) {
     UI ui{size,Action::none,p};

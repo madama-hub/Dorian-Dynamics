@@ -1,4 +1,5 @@
 #include "attached.hpp"
+#include "clearance.hpp"
 #include "effects.hpp"
 
 #include <algorithm>
@@ -108,22 +109,22 @@ struct Barrel {
     }
 };
 
-void radialPart(const Mount& base,const Attachment& a,double stageHeight) {
+void radialPart(const Mount& base,const Attachment& a,double stageHeight,bool solidOnly=false) {
     const Barrel part(a,stageHeight);
     const double shift=part.foot-a.station*stageHeight,h=part.height;
     const double low=std::clamp(a.station*stageHeight,2.25,stageHeight-.18)-a.station*stageHeight;
     const double brace=a.station>.55?std::max(2.1-a.station*stageHeight,-1.34):low+1.24;
-    pylon(base,base.at(low,-a.offset-.24),base.at(brace,-a.offset-.21),a.offset,.17);
+    if (!solidOnly) pylon(base,base.at(low,-a.offset-.24),base.at(brace,-a.offset-.21),a.offset,.17);
     auto b=base;
     if (a.kind==PartKind::fin) {
         b.pivot=base.at(shift+h*.5,0);
         blade(b,false);
-        base.spar(0,shift+h*.5,.04,.16,.135,carbon);
+        if (!solidOnly) base.spar(0,shift+h*.5,.04,.16,.135,carbon);
         return;
     }
     b.pivot=base.at(shift,0);
     constexpr double center=1.17;
-    for (double u:{.29,.76}) {
+    if (!solidOnly) for (double u:{.29,.76}) {
         b.spar(-shift,u*h,.02,.30,.109,steel);
         b.spar(u*h,u*h,.12,.39,.148,carbon);
     }
@@ -134,6 +135,7 @@ void radialPart(const Mount& base,const Attachment& a,double stageHeight) {
             {1.74,.98,coral},{h-2.22,.98,white},{h-2.13,.98,chrome},{h-1.80,.98,coral},
             {h-1.67,.98,carbon},{h-.99,.82,pearl},{h-.34,.49,white},{h,0,coral}
         });
+        if (solidOnly) return;
         b.stripe(2.,h-2.43,center+.99,.15,carbon);
         b.stripe(2.13,2.39,center+1.,.165,gold);
     } else {
@@ -142,21 +144,22 @@ void radialPart(const Mount& base,const Attachment& a,double stageHeight) {
             {1.37,1.,turquoise},{h-1.37,1.,white},{h-1.28,1.,turquoise},{h-1.,1.,blue},
             {h-.74,.95,chrome},{h-.28,.68,pearl},{h,0,blue}
         });
-        for (int j=0;j<3;++j) b.stripe(.5*h+.19*j,.5*h+.19*j+.11,center+1.01,.31,blue);
+        if (!solidOnly) for (int j=0;j<3;++j) b.stripe(.5*h+.19*j,.5*h+.19*j+.11,center+1.01,.31,blue);
     }
 }
 
-void planePart(const Mount& b,const Attachment& a) {
+void planePart(const Mount& b,const Attachment& a,bool solidOnly=false) {
     if (a.kind==PartKind::wing) return blade(b,true);
     const bool engine=a.kind==PartKind::jet;
     const double center=engine?.56:.41;
-    for (double x:{-.53,.49}) b.spar(0,x,0,.24,.063,steel);
+    if (!solidOnly) for (double x:{-.53,.49}) b.spar(0,x,0,.24,.063,steel);
     if (engine) {
         b.revolve(center,16,{
             {-.76,0},{-.76,.19,ink},{-1.29,.26,carbon},{-1.29,.31,copper},{-.83,.39,steel},
             {-.74,.46,carbon},{-.48,.46,coral},{.79,.46,white},{.95,.46,coral},
             {1.07,.42,chrome},{1.07,.36,pearl},{.85,.34,carbon},{.85,.092,ink},{1.02,0,chrome}
         });
+        if (solidOnly) return;
         for (int i=0;i<10;++i) {
             const auto n=b.at(.86,center);
             auto fan=[&](double u){return n+.33*(std::cos(u)*b.out+std::sin(u)*b.side);};
@@ -167,7 +170,7 @@ void planePart(const Mount& b,const Attachment& a) {
             {-1.49,0},{-1.07,.17,chrome},{-.74,.25,blue},{-.66,.25,turquoise},
             {.53,.25,pearl},{.68,.25,blue},{1.01,.20,white},{1.24,.11,white},{1.33,0,blue}
         });
-        b.stripe(-.5,.4,center+.256,.061,blue);
+        if (!solidOnly) b.stripe(-.5,.4,center+.256,.061,blue);
     }
 }
 } // namespace
@@ -220,3 +223,32 @@ void plane(Mesh& m,const solar::Aircraft& d) {
     }
 }
 } // namespace viewer::attached
+
+namespace viewer::clearance::detail {
+void mounted(Solids& all,const solar::Rocket& d) {
+    three::Mesh mesh;
+    for (int k=0;k<int(d.parts.size());++k) {
+        const auto& a=d.parts[k];
+        for (int i=0;i<a.copies;++i) {
+            mesh.clear();
+            const auto o=attached::rocketRay(a,i);
+            attached::radialPart({mesh,attached::anchor(d,a,i),{0,1,0},o,{o.z,0,-o.x}},
+                                 a,d.stages[a.stage].height(),true);
+            capture(all,k,i,mesh);
+        }
+    }
+}
+
+void mounted(Solids& all,const solar::Aircraft& d) {
+    three::Mesh mesh;
+    for (int k=0;k<int(d.parts.size());++k) {
+        const auto& a=d.parts[k];
+        for (int i=0;i<a.copies;++i) {
+            mesh.clear();
+            const auto o=attached::wingRay(a,i);
+            attached::planePart({mesh,attached::anchor(d,a,i),{1,0,0},o,{0,o.z,-o.y}},a,true);
+            capture(all,k,i,mesh);
+        }
+    }
+}
+} // namespace viewer::clearance::detail

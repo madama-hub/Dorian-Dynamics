@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.28 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.29 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -34,6 +34,8 @@
 
 **Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
 
+**Implemented in 0.29.** [The force comparison](experiments/01-solar-system/FORCES.md) links the mass, thrust and lift markers to the geometry used in flight. Mounted rockets use a fuel-dependent inertia tensor. Aircraft integrate body rates and can slip sideways. The editor checks convex part envelopes and the aircraft solver checks ground strikes. A successful clearance check permits rollout without predicting stability.
+
 **Implemented in 0.28.** [The two hangars](experiments/01-solar-system/WORKSHOP.md) share a group representation for movable attachments. Symmetry is expanded consistently in the mesh, mass and propulsion budgets. The tracking station follows any of the ten bodies through a continuous change of scale. Body selection and animated camera travel leave simulation time under the control of the same solar timeline.
 
 **Implemented in 0.27.** [Sage Flats](experiments/01-solar-system/SPACE-CENTER.md) separates rocket and aircraft assembly. A vehicle design describes the parts. A local flight owns its own clock and state. A read-only trajectory view can follow a vehicle through launch, insertion and return. The user explicitly keeps an orbit before it replaces the previous solar flight. The original gravity exercises remain outside the game.
@@ -60,7 +62,7 @@ Local inspection found an arm64 MacBook Pro with an M1 Pro, six performance and 
 
 The [solar session](simulation/solar.hpp) gives the mission-free world its own dated clock and explicit frame. The sandbox retains its original clock. The first probe has its own state alongside the massive sources. Future flight planning can use a copy and send timed commands to the live session. The [detailed design](engine/ARCHITECTURE.md) covers future resource routing, event ordering and replay.
 
-This diagram shows the target application. Version 0.28 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
+This diagram shows the target application. Version 0.29 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
 
 ```text
       Interactive map                  Batch runner
@@ -99,7 +101,7 @@ A 24 fps and a 60 fps replay should use the same trajectory file. Changing the c
 
 ### Folder map
 
-The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.28. The map below also includes future directories. The solar session handles time and checkpoints independently of the sandbox. A general mission layer is future work.
+The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.29. The map below also includes future directories. The solar session handles time and checkpoints independently of the sandbox. A general mission layer is future work.
 
 ```text
 Perihelion/
@@ -223,6 +225,7 @@ The stage 1 and 2 binary checks passed in 0.1. The stage 3 [Kepler and energy ch
 10. **Design and track vehicles · 0.27.** Compare aircraft wings, save the design, fly a guided takeoff and reopen it. Track a rocket through insertion with the map open. [Measured results](experiments/01-solar-system/SPACE-CENTER.md#reproduce-the-checks)
 
 11. **Place parts and follow planets · 0.28.** [Exercise radial and mirror symmetry](experiments/01-solar-system/WORKSHOP.md#repeat-the-checks), check the propellant budget after staging and track Earth and the Moon with one moving camera.
+12. **Load individual parts · 0.29.** [Compare signed moments and trajectories](experiments/01-solar-system/FORCES.md#repeat-the-measurements), check hangar clearance and identify a tail strike.
 
 | Stage | What we learn | Proposed evidence for advancing |
 | --- | --- | --- |

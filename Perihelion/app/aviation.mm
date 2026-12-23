@@ -1,4 +1,5 @@
 #include "aviation.hpp"
+#include "clearance.hpp"
 #include "display.hpp"
 #include "drawing.hpp"
 
@@ -62,7 +63,8 @@ void editor(const Aircraft& d,UI& ui) {
     ui.button(Action::defaultPlane,w-223,h-57,118,33,@"Restore default");
     ui.button(Action::resetView,w-97,h-57,69,33,@"Fit");
     ui.button(Action::buildCancel,w-272,26,94,37,@"Back   Esc");
-    ui.button(Action::buildLaunch,w-169,26,140,37,@"Runway    ↵",true);
+    if (!clearance::check(d).empty()) ui.button(Action::partConflict,w-169,26,140,37,@"Review overlaps",true);
+    else ui.button(Action::buildLaunch,w-169,26,140,37,@"Runway    ↵",true);
     for (int rail=0;rail<2;++rail) {
         const double x=rail?w-side-14:14;
         if (ui.painting) box(NSMakeRect(x,top-height,side,height),13,panel,.95,.18);
@@ -95,6 +97,8 @@ void editor(const Aircraft& d,UI& ui) {
 
 NSString* phase(const Flight& f) {
     if (f.phase==Flight::Phase::ready) return @"Ready for takeoff";
+    if (f.strike!=Flight::Strike::none)
+        return @[@"",@"Wing strike",@"Jet strike",@"Tank strike",@"Tail strike"][int(f.strike)];
     if (f.done()) return f.success()?@"Landed":f.onRunway()?@"Hard landing":@"Off runway";
     if (f.paused) return @"Paused";
     if (f.stalled) return @"Stall  ·  lower nose";
@@ -118,9 +122,11 @@ void hud(const Flight& f,UI& ui) {
         ui.metric(w-158,h-162,@"ANGLE OF ATTACK",number(@"%+.1f°",f.alpha),f.stalled?danger:white);
         ui.metric(w-158,h-215,@"FUEL",number(@"%.1f kg",f.fuel));
         if (active) {
-            box(NSMakeRect(w/2-156,h-114,312,35),9,panel,.9,.13);
-            text([NSString stringWithFormat:@"Course %03.0f°   ·   Runway offset %+.0f m",
+            box(NSMakeRect(w/2-172,h-139,344,60),9,panel,.9,.13);
+            text([NSString stringWithFormat:@"Heading %03.0f°   ·   Runway offset %+.0f m",
                   std::fmod(f.heading+450.,360.),f.z],w/2,h-96,12,white,.5,true);
+            text([NSString stringWithFormat:@"Roll %+.2f   Yaw %+.2f   Pitch %+.2f kN·m",
+                  f.moment.x*.001,-f.moment.y*.001,f.moment.z*.001],w/2,h-121,11,cyan,.5,true);
         }
     }
     if (ui.painting && !f.done()) {
@@ -200,7 +206,7 @@ void perform(Atlas& a,Action action) {
             d.*fields[index/3]=index%3;
         } else if (action==Action::defaultPlane) d={};
         else if (action==Action::buildCancel || action==Action::exitGround) a.airframe.reset();
-        else if (action==Action::buildLaunch && d.valid()) {
+        else if (action==Action::buildLaunch && d.valid() && clearance::check(d).empty()) {
             a.planeDesign=d;
             a.plane.emplace(d);
             a.airframe.reset();

@@ -199,8 +199,16 @@ void draw(const Atlas& a, NSSize size, Action hovered) {
          a.time.run().flight()?@"Replaces existing flight":
          a.time.currentTicks()<a.time.latestTicks()?@"Clears later history":@"Keep the insertion state"):
         p.ready?(a.ascent?@"Guided ascent":@"Guided return"):p.paused?@"Paused":@"In flight";
-    text(info,333,70,w<880?11:13,p.done?gold:white,0,false,0,true);
-    text(@"S / F   Change speed",333,49,11,dim);
+    if (a.ascent && !p.ready && !p.done && !a.ascent->design.parts.empty()) {
+        const auto loads=a.ascent->loads();
+        text([NSString stringWithFormat:@"Thrust torque  %.2f kN·m",norm(loads.thrustMoment)*.001],
+             333,70,12,cyan,0,true);
+        text([NSString stringWithFormat:@"Aero torque    %.2f kN·m",norm(loads.aeroMoment)*.001],
+             333,49,12,white,0,true);
+    } else {
+        text(info,333,70,w<880?11:13,p.done?gold:white,0,false,0,true);
+        text(@"S / F   Change speed",333,49,11,dim);
+    }
     if (w>=955 && a.ascent) {
         auto& f=*a.ascent;
         auto& s=f.design.stages[f.stage()-1];
@@ -214,7 +222,7 @@ void draw(const Atlas& a, NSSize size, Action hovered) {
         box(NSMakeRect(w-399,46,164,6),3,dim,.32);
         if (fraction>0) box(NSMakeRect(w-399,46,164*fraction,6),3,fraction>.1?mint:gold,1.);
     }
-    if (w>=1210) text(@"Drag · Scroll · C  Center · H  HUD",w*.5,60,12,dim,.5);
+    if (w>=1270) text(@"Drag · Scroll · C  Center · H  HUD",w*.5+22,60,12,dim,.5);
     for (const auto& b:buttons(a,size,p)) {
         const bool primary=b.action==Action::groundLaunch || b.action==Action::play;
         box(b.rect,8,primary?mint:b.action==hovered?0x39516c:0x18283d,1,.17);

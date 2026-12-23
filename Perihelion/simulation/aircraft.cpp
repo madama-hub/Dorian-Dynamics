@@ -18,11 +18,8 @@ bool gentleTouchdown(const PlaneFlight& f) {
            std::abs(f.vz)<=5 && std::abs(f.pitch)<=15 && std::abs(f.bank)<=10 && f.speed()<=95;
 }
 
-// Point-mass model. Paired and single panels contribute the same amount
-// per copy. Resolve the incident flow and the resulting force into the
-// lift plane, so a vertical panel adds profile drag but no vertical lift.
 struct AirLoad {
-    double dry=0,fuel=0,area=0,thrust=0,dragArea=0;
+    double dry=0,fuel=0,area=0,thrust=0;
 };
 AirLoad mounted(const Aircraft& plane) {
     AirLoad a;
@@ -33,12 +30,132 @@ AirLoad mounted(const Aircraft& plane) {
         if (p.kind==PartKind::wing) {
             const double c=std::cos(p.angle),surface=6.*p.copies;
             a.area+=surface*c*c;
-            // The projected area already receives profile drag in step().
-            a.dragArea+=.018*surface*(1-c*c)+.03*p.copies;
-        } else a.dragArea+=(p.kind==PartKind::jet?.095:.055)*p.copies;
+        }
     }
     return a;
 }
+}
+
+double aircraftRadius(const Aircraft& d,double station,double angle) {
+    // Interpolate the same elliptical sections as the hull loft. The aft
+    // centerline rises above the mounting axis, so some rays miss the hull.
+    const double r=.054*airframes[d.airframe].length;
+    struct Section { double x,y,ry,rz; };
+    const Section skin[]{
+        {-.50,.31,.01,.01},{-.44,.24,.29*r,.23*r},{-.25,.11,.72*r,.69*r},
+        {-.07,0,r,r},{.19,0,r,r},{.29,0,.88*r,.90*r},
+        {.39,-.035,.65*r,.61*r},{.47,-.12,.23*r,.22*r},{.50,-.14,.005,.005}
+    };
+    const double x=station-.5;
+    for (size_t i=1;i<std::size(skin);++i) if (x<=skin[i].x) {
+        const auto& a=skin[i-1];
+        const auto& b=skin[i];
+        const double t=std::clamp((x-a.x)/(b.x-a.x),0.,1.);
+        const double ry=std::lerp(a.ry,b.ry,t),rz=std::lerp(a.rz,b.rz,t);
+        const double c=std::lerp(a.y,b.y,t)/ry,s=std::sin(angle)/ry,h=std::cos(angle)/rz;
+        const double den=s*s+h*h;
+        return std::max(.08,(s*c+std::sqrt(std::max(0.,den-h*h*c*c)))/den);
+    }
+    return .08;
+}
+
+namespace {
+using V=perihelion::Vec3;
+double dot(V a,V b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
+V cross(V a,V b) { return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}; }
+V square(V r) { return {r.x*r.x,r.y*r.y,r.z*r.z}; }
+double limit(double x,double m) { return std::clamp(x,-m,m); }
+
+// For chord c(u)=root*(1-(1-taper)*u), integrate u*c(u) and c(u)^2
+// over the semispan. The aerodynamic center is a quarter chord ahead
+// of the mass centroid (the model's +X direction is forward).
+constexpr double centroid(double taper) { return (1+2*taper)/(3*(1+taper)); }
+constexpr double quarter(double root,double taper) {
+    return root*(1+taper+taper*taper)/(6*(1+taper));
+}
+struct Mount {
+    PartKind kind;
+    V at,span;
+};
+struct Geometry {
+    Centers c;
+    V inertia{},wing{},tail{},gear{},body{};
+    std::array<Mount,2*maxAttachments> mounts;
+    int count=0;
+
+    Geometry(const Aircraft& d,double fill) {
+        const auto& hull=airframes[d.airframe];
+        const auto& main=wings[d.wing];
+        const auto& wheels=landingGears[d.gear];
+        const auto& tank=airTanks[d.tank];
+        const double h=wheels.height+.1,L=hull.length,b=.5*main.span;
+        const double sweep=d.wing==2?.45:d.wing==1?.075:.21;
+        const double jetRadius=d.engine==2?.46:d.engine==1?.32:.38;
+        const double tire=d.gear==2?.31:d.gear==0?.24:.19;
+        auto x=[&](double station){return (station-.5)*L;};
+        V second{};
+        double mass=0,area=main.area;
+        // A diagonal inertia estimate from symmetric distributed stock parts
+        // and mounted point masses. The final shift uses the parallel-axis law.
+        auto add=[&](double m,V at,V variance=V{}) {
+            mass+=m;
+            c.mass=c.mass+m*at;
+            second=second+m*(square(at)+variance);
+        };
+        body={.045*L,h,0};
+        add(hull.mass,body,{L*L/12,.00073*L*L,.00073*L*L});
+        constexpr double u=centroid(.38);
+        const double chord=main.area/(.69*main.span);
+        wing={x(d.wingStation)-b*sweep*u,h-.12+.30*u,0};
+        add(main.mass,wing,{chord*chord/12,0,b*b*(1+3*.38)/(6*(1+.38))});
+        wing.x+=quarter(chord,.38);
+        c.lift=area*wing;
+        c.hasLift=true;
+        c.power=jets[d.engine].thrust;
+        const V jet{x(d.jetStation),h+.21,0};
+        const double spread=.63*L*.054+jetRadius;
+        add(jets[d.engine].mass,jet,{.25,0,spread*spread});
+        c.thrust=c.power*jet;
+        gear={x(d.gearStation),tire,0};
+        const double axle=1.16+.11*d.gear;
+        add(.8*wheels.mass,gear,{0,0,axle*axle});
+        add(.2*wheels.mass,{.32*L,.81*tire,0});
+        add(tank.mass+fill*tank.capacity,{x(d.tankStation)-.57*b*sweep,h-.24,0},
+            {.25,0,.57*.57*b*b});
+        tail={x(d.tailStation)-.04*L,h+(d.tail==1?.96:.44),0};
+        add(tails[d.tail].mass,tail,{.2,.25,1.3});
+        for (const auto& a:d.parts) {
+            const double radius=aircraftRadius(d,a.station,a.angle)+a.offset;
+            const bool panel=a.kind==PartKind::wing;
+            const double reach=panel?centroid(1.1/2.6)*12/3.7:a.kind==PartKind::jet?.56:.41;
+            for (int i=0;i<a.copies;++i) {
+                const V ray{0,std::sin(a.angle),(i?-1:1)*std::cos(a.angle)};
+                V at=V{x(a.station),h,0}+(radius+reach)*ray;
+                if (panel) at.x-=1.12*centroid(1.1/2.6);
+                add(partMass(a.kind)-(1-fill)*partFuel(a.kind),at);
+                if (panel) {
+                    at.x+=quarter(2.6,1.1/2.6);
+                    const double verticalArea=6*ray.z*ray.z;
+                    c.lift=c.lift+verticalArea*at;
+                    area+=verticalArea;
+                }
+                c.power+=partThrust(a.kind);
+                c.thrust=c.thrust+partThrust(a.kind)*at;
+                mounts[count++]={a.kind,at,i?-1.*ray:ray};
+            }
+        }
+        c.mass=(1/mass)*c.mass;
+        c.lift=(1/area)*c.lift;
+        c.thrust=(1/c.power)*c.thrust;
+        second=second-mass*square(c.mass);
+        inertia={second.y+second.z,second.x+second.z,second.x+second.y};
+    }
+};
+} // namespace
+
+Centers centers(const Aircraft& d,double fill) {
+    if (!d.valid() || !std::isfinite(fill)) throw std::invalid_argument("Invalid aircraft layout.");
+    return Geometry(d,std::clamp(fill,0.,1.)).c;
 }
 
 bool Aircraft::valid() const {
@@ -77,8 +194,8 @@ void PlaneFlight::launch() {
 void PlaneFlight::setAutopilot(bool enabled) {
     if (done() || enabled==automatic) return;
     automatic=enabled;
-    pitchTarget=pitch;
-    bankTarget=bank;
+    pitchTarget=std::clamp(pitch,-30.,35.);
+    bankTarget=std::clamp(bank,-70.,70.);
     if (enabled) guide();
 }
 
@@ -113,53 +230,219 @@ void PlaneFlight::guide() {
     throttle=std::clamp(needed/design.thrust()+.035*(target-v),0.,1.);
 }
 
+namespace {
+// Body axes match the mesh: +X forward, +Y up, +Z right. The velocity
+// direction need not follow the nose. Use it for incidence and drag.
+struct Axes {
+    V x,y,z;
+    explicit Axes(const PlaneFlight& f) {
+        const double yaw=f.heading*rad,p=f.pitch*rad,b=f.bank*rad;
+        const V front{std::cos(yaw),0,std::sin(yaw)},right{-std::sin(yaw),0,std::cos(yaw)};
+        const V up{0,1,0},vertical=std::cos(p)*up-std::sin(p)*front;
+        x=std::cos(p)*front+std::sin(p)*up;
+        y=std::cos(b)*vertical+std::sin(b)*right;
+        z=std::cos(b)*right-std::sin(b)*vertical;
+    }
+    V body(V v) const { return {dot(v,x),dot(v,y),dot(v,z)}; }
+    V world(V v) const { return v.x*x+v.y*y+v.z*z; }
+};
+
+// Test exposed parts against the flat runway and surrounding ground.
+// Relative to the gear-height pivot the lowest point on a ring is its
+// projected center minus its radius projected onto the local vertical.
+// For linearly tapered surfaces it suffices to check root and tip sections.
+using Strike=PlaneFlight::Strike;
+Strike groundStrike(const PlaneFlight& f) {
+    if (f.y>18.) return Strike::none; // outside even the longest mount's reach
+    const auto& d=f.design;
+    const V up=Axes(f).body({0,1,0});
+    const double pivot=landingGears[d.gear].height+.1;
+    const double length=airframes[d.airframe].length;
+    const auto station=[&](double u){return (u-.5)*length;};
+    const double scale=std::hypot(up.y,up.z);
+    auto touches=[&](V at,double radius=0.) {
+        return f.y+pivot+dot(up,at)-radius*scale<=0;
+    };
+    auto foil=[&](V p,V normal,double width) {
+        const double thick=std::abs(dot(up,normal))*width;
+        const auto h=f.y+pivot+dot(up,p);
+        return h-.50*std::abs(up.x)*width<=.008*thick ||
+               h-.29*up.x*width<=.033*thick || h+.18*up.x*width<=.053*thick ||
+               h+.43*up.x*width<=.035*thick;
+    };
+    const double b=.5*wings[d.wing].span, sweep=d.wing==2?.45:d.wing==1?.075:.21;
+    const double root=station(d.wingStation),chord=wings[d.wing].area/(1.38*b);
+    const double engine=d.engine==2?.46:d.engine==1?.32:.38;
+    const double tank=d.tank==2?.233:d.tank==0?.17:.11;
+    for (double s:{-1.,1.}) {
+        if (foil({root,-.12,0},{0,1,0},chord) ||
+            foil({root-b*sweep,.18,s*b},{0,1,0},.38*chord)) return Strike::wing;
+        const double tail=station(d.tailStation);
+        if (d.tail==1 ? foil({tail-.105*length,1.94,s*2.02},{0,.76,-s*.65},1.63*.37) :
+            foil({tail-.089*length,.42,s*2.35},{0,1,0},1.58*.4)) return Strike::tail;
+        const double jet=station(d.jetStation),z=s*(.63*length*.054+engine);
+        if (touches({jet-1.85*engine,.21,z},engine) || touches({jet+2.1*engine,.21,z},engine) ||
+            touches({jet-3*engine,.21,z},.72*engine)) return Strike::jet;
+        const double x=station(d.tankStation)-.57*b*sweep;
+        if (touches({x-2*tank,-.24,s*.57*b},tank) ||
+            touches({x+3*tank,-.24,s*.57*b},tank)) return Strike::tank;
+    }
+    for (const auto& a:d.parts) {
+        const double r=aircraftRadius(d,a.station,a.angle)+a.offset;
+        for (int i=0;i<a.copies;++i) {
+            const V ray{0,std::sin(a.angle),(i?-1:1)*std::cos(a.angle)};
+            const V origin=V{station(a.station),0,0}+r*ray;
+            if (a.kind==PartKind::wing) {
+                const V normal{0,ray.z,-ray.y};
+                if (foil(origin,normal,2.6) ||
+                    foil(origin+V{-1.12,0,0}+(12/3.7)*ray,normal,1.1)) return Strike::wing;
+            } else if (a.kind==PartKind::jet) {
+                const V p=origin+.56*ray;
+                if (touches(p+V{-1.29,0,0},.31) || touches(p+V{-.74,0,0},.46) ||
+                    touches(p+V{.95,0,0},.46)) return Strike::jet;
+            } else {
+                const V p=origin+.41*ray;
+                if (touches(p+V{-.74,0,0},.25) || touches(p+V{.68,0,0},.25) ||
+                    touches(p+V{-1.49,0,0}) || touches(p+V{1.33,0,0})) return Strike::tank;
+            }
+        }
+    }
+    return Strike::none;
+}
+
+struct Loads {
+    V force{},torque{};
+    double lift=0,drag=0;
+    bool stalled=false;
+    Loads(const Aircraft& d,const Geometry& g,double q,V wind,double thrust) {
+        const auto& wing=wings[d.wing];
+        auto apply=[&](V at,V f) {
+            force=force+f;
+            torque=torque+cross(at-g.c.mass,f);
+        };
+        auto resistance=[&](V at,double dragArea) {
+            drag+=q*dragArea;
+            apply(at,(-q*dragArea)*wind);
+        };
+        apply(g.c.thrust,{thrust,0,0});
+        resistance(g.body,airframes[d.airframe].dragArea);
+        resistance(g.gear,landingGears[d.gear].dragArea);
+        resistance(g.tail,tails[d.tail].dragArea);
+        // The fin opposes lateral flow. Its restoring yaw moment depends
+        // on which side of the mass center the pilot placed the tail.
+        apply(g.tail,{0,0,-6.8*q*wind.z});
+        auto panel=[&](V at,V span,double area) {
+            const auto normal=cross(span,wind);
+            const auto alpha=std::atan2(normal.x,wind.x);
+            const auto linear=zeroLiftBias*span.z+wing.slope*alpha;
+            const double excess=std::max(0.,std::abs(linear)-wing.maxLift);
+            const double cl=limit(linear,wing.maxLift)/(1.+.8*excess);
+            const double induced=wing.area/(std::numbers::pi*.8*wing.span*wing.span);
+            const double cd=.018+induced*cl*cl+.16*std::min(excess,5.);
+            // |span × wind|² accounts for the velocity component across
+            // the span. The lift vector stays perpendicular to the flow.
+            const auto f=(q*area*cl*norm(normal))*normal;
+            apply(at,f);
+            lift+=dot(f,cross({0,0,1},wind));
+            resistance(at,area*cd);
+            stalled|=excess>0;
+        };
+        panel(g.wing,{0,0,1},wing.area);
+        for (int i=0;i<g.count;++i) {
+            const auto& p=g.mounts[i];
+            if (p.kind==PartKind::wing) panel(p.at,p.span,6.);
+            resistance(p.at,p.kind==PartKind::wing?.03:p.kind==PartKind::jet?.095:.055);
+        }
+    }
+};
+
+void rotate(PlaneFlight& f,const Geometry& g,double q,V wind,double fill,double h) {
+    const auto& d=f.design;
+    const auto& wing=wings[d.wing];
+    const auto I=g.inertia;
+    const double arm=std::abs(g.c.mass.x-g.tail.x),speed=std::max(8.,f.speed());
+    const double b=f.bank*rad,p=f.pitch*rad;
+    // The catalog airplane is trimmed for its unmoved parts at this fuel
+    // fraction, airflow and engine setting. The same trim schedule remains
+    // after edits. The autopilot also compensates 60% of the difference
+    // from stock. Its final authority is subject to the same actuator limit.
+    Aircraft stock;
+    stock.airframe=d.airframe; stock.wing=d.wing; stock.engine=d.engine;
+    stock.gear=d.gear; stock.tank=d.tank; stock.tail=d.tail;
+    const Geometry ref(stock,fill);
+    const double trim=Loads(stock,ref,q,wind,f.thrust*ref.c.power/g.c.power).torque.z;
+    const double correction=f.automatic?std::lerp(trim,f.moment.z,.6):trim;
+    const double pitchCmd=limit(5*(f.pitchTarget-f.pitch)*rad,tails[d.tail].pitchRate*rad);
+    const double bankCmd=limit(4*(f.bankTarget-f.bank)*rad,35*rad);
+    const double turn=limit(f.lift*std::sin(b)/(f.mass()*speed),.8);
+    // Euler angle commands converted to body rates. The controller applies
+    // couples, bounded by q times an effective control area and lever arm.
+    // Illustrative effective areas (surface area × available force
+    // coefficient): 1.15 m² rudder and 10 m² elevator. Rate feedback gains
+    // are in 1/s. This reduced model omits products of inertia and flex.
+    const V goal{bankCmd-turn*std::sin(p),
+                 pitchCmd*std::sin(b)-turn*std::cos(p)*std::cos(b),
+                 pitchCmd*std::cos(b)+turn*std::cos(p)*std::sin(b)};
+    const V w{f.rollRate,-f.yawRate,f.pitchRate};
+    const V control{limit(7*I.x*(goal.x-w.x),q*.028*wing.area*wing.span),
+                    limit(5*I.y*(goal.y-w.y),q*1.15*arm),
+                    limit(10*I.z*(goal.z-w.z)-correction,q*10*arm)};
+    // Diagonal Euler equations. Passive aerodynamic damping, proportional
+    // to the local rate-induced incidence, is integrated implicitly.
+    const auto torque=f.moment+control-cross(w,{I.x*w.x,I.y*w.y,I.z*w.z});
+    const double tailDamping=q*arm*arm/speed;
+    const double rollDamping=q*wing.slope*wing.area*wing.span*wing.span/(16*speed);
+    const V next{(I.x*w.x+h*torque.x)/(I.x+h*rollDamping),
+                 (I.y*w.y+h*torque.y)/(I.y+h*6.8*tailDamping),
+                 (I.z*w.z+h*torque.z)/(I.z+h*16*tailDamping)};
+    const V mean=.5*(w+next);
+    const double headingRate=(mean.z*std::sin(b)-mean.y*std::cos(b))/std::cos(p);
+    f.heading=std::remainder(f.heading+h*headingRate/rad,360.);
+    f.bank=std::remainder(f.bank+h*(mean.x+headingRate*std::sin(p))/rad,360.);
+    // This small-aircraft approximation excludes the Euler pole.
+    f.pitch=limit(f.pitch+h*(mean.z*std::cos(b)+mean.y*std::sin(b))/rad,80.);
+    f.rollRate=next.x; f.pitchRate=next.z; f.yawRate=-next.y;
+}
+} // namespace
+
 void PlaneFlight::step() {
     if (automatic) guide();
-    const auto& wing=wings[design.wing];
     const auto& gear=landingGears[design.gear];
     const auto& engine=jets[design.engine];
     const auto& tail=tails[design.tail];
     const auto extra=mounted(design);
-    // Approximate pitch authority by the tail arm relative to the wing.
-    // No rigid-body yaw or ground-wheel moments in this model.
-    const auto arm=std::clamp((design.wingStation-design.tailStation)/(.485-.143),.25,2.);
-    pitch=moveToward(pitch,pitchTarget,tail.pitchRate*arm*dt);
-    bank=moveToward(bank,phase==Phase::flying?bankTarget:0.,35.*dt);
+    // The wheel constraint holds roll and yaw during the takeoff run.
+    if (phase==Phase::roll) pitch=moveToward(pitch,pitchTarget,tail.pitchRate*dt);
     const double rated=engine.thrust+extra.thrust;
     const double rate=extra.thrust>0?
         (engine.thrust*engine.fuelRate+extra.thrust*2.8e-5)/rated:engine.fuelRate;
     const double spent=std::min(fuel,throttle*rated*rate*dt);
+    const double fill=(fuel-.5*spent)/(airTanks[design.tank].capacity+extra.fuel);
     const double m=mass()-.5*spent;
     thrust=spent/(dt*rate);
     fuel-=spent;
 
-    // In a coordinated turn the horizontal track defines the forward axis.
-    // Lift is perpendicular to velocity, tilted toward the lowered wing.
-    const double v=speed(),gamma=std::atan2(vy,std::hypot(vx,vz));
-    alpha=pitch-gamma/rad;
-    const double linear=zeroLiftBias+wing.slope*alpha*rad;
-    const double excess=std::max(0.,std::abs(linear)-wing.maxLift);
-    stalled=excess>0 && phase==Phase::flying;
-    // Continuous post-stall loss of lift and additional separated-flow drag.
-    const double cl=std::clamp(linear,-wing.maxLift,wing.maxLift)/(1.+.8*excess);
-    const double induced=wing.area/(std::numbers::pi*.8*wing.span*wing.span);
-    const double cd=.018+induced*cl*cl+.16*std::min(excess,5.);
-    const double q=atmosphere::pressure(y,v);
-    const double area=wing.area+extra.area;
-    lift=q*area*cl;
-    drag=q*(airframes[design.airframe].dragArea+gear.dragArea+tail.dragArea+extra.dragArea+area*cd);
-    const double verticalLift=lift*std::cos(bank*rad);
-    const double side=lift*std::sin(bank*rad);
-    const double vertical=thrust*std::sin(pitch*rad)+verticalLift*std::cos(gamma)-drag*std::sin(gamma);
-    double forward=thrust*std::cos(pitch*rad)-drag*std::cos(gamma)-verticalLift*std::sin(gamma);
+    const double v=speed(),q=atmosphere::pressure(y,v);
+    const Geometry geometry(design,fill);
+    const Axes axes(*this);
+    const V wind=v>0?axes.body((1/v)*V{vx,vy,vz}):V{1,0,0};
+    const Loads loads(design,geometry,q,wind,thrust);
+    alpha=std::atan2(-wind.y,wind.x)/rad;
+    stalled=loads.stalled && phase==Phase::flying;
+    moment=loads.torque;
+    lift=loads.lift;
+    drag=loads.drag;
+    auto force=axes.world(loads.force);
     if (phase==Phase::roll) {
-        const double normal=m*gravity-vertical;
+        const double normal=m*gravity-force.y;
         if (normal<0) phase=Phase::flying;
-        else forward=std::max(-m*v/dt,forward-gear.rolling*normal);
+        else {
+            force.x=std::max(-m*v/dt,force.x-gear.rolling*normal);
+            force.z=0;
+        }
     }
-    const double c=std::cos(heading*rad),s=std::sin(heading*rad);
-    const double ax=(forward*c-side*s)/m,az=(forward*s+side*c)/m;
-    const double ay=phase==Phase::roll?0.:vertical/m-gravity;
+    const double ax=force.x/m,az=force.z/m;
+    const double ay=phase==Phase::roll?0.:force.y/m-gravity;
     // Constant force over one short step. Resolve the first ground crossing
     // on that same segment so touchdown velocity excludes time underground.
     double h=dt;
@@ -174,13 +457,16 @@ void PlaneFlight::step() {
         h=hi;
         fuel+=(1-h/dt)*spent;
     }
+    if (phase==Phase::flying) rotate(*this,geometry,q,wind,fill,h);
     x+=h*(vx+.5*h*ax); y+=h*(vy+.5*h*ay); z+=h*(vz+.5*h*az);
     vx+=h*ax; vy+=h*ay; vz+=h*az;
     if (phase==Phase::roll) vx=std::max(0.,vx);
-    if (std::hypot(vx,vz)>1e-8) heading=std::atan2(vz,vx)/rad;
     ++steps;
-    if (contact) {
-        y=0;
+    if (contact) y=0;
+    strike=groundStrike(*this);
+    if (strike!=Strike::none) {
+        phase=Phase::crashed;
+    } else if (contact) {
         phase=gentleTouchdown(*this)?Phase::landed:Phase::crashed;
     } else if (phase==Phase::roll && (!onRunway() || (fuel==0 && speed()<.01))) {
         phase=Phase::crashed;
@@ -201,7 +487,7 @@ void PlaneFlight::advance(std::chrono::nanoseconds elapsed) {
 
 namespace aircraftState {
 namespace {
-constexpr std::uint64_t designVersion=2,flightVersion=1;
+constexpr std::uint64_t designVersion=2,flightVersion=2;
 void require(bool ok) {
     if (!ok) throw std::invalid_argument("Invalid aircraft or flight record.");
 }
@@ -244,11 +530,14 @@ void write(StateWriter& w,const PlaneFlight& f) {
     w.number(f.pitchTarget); w.number(f.bankTarget);
     w.number(f.throttle); w.number(f.fuel); w.number(f.thrust);
     w.number(f.lift); w.number(f.drag); w.number(f.alpha);
+    w.vector({f.rollRate,f.pitchRate,f.yawRate});
+    w.vector(f.moment);
+    w.word(int(f.strike));
 }
 
 PlaneFlight readFlight(StateReader& r) {
     using Phase=PlaneFlight::Phase;
-    require(r.word()==flightVersion);
+    const int version=r.integer(1,flightVersion);
     PlaneFlight f(readAircraft(r));
     f.phase=Phase(r.integer(0,int(Phase::crashed)));
     f.rate=r.integer(0,int(f.rates.size())-1);
@@ -259,18 +548,32 @@ PlaneFlight readFlight(StateReader& r) {
     const auto p=r.vector(),v=r.vector();
     require(norm(p)<1e8 && p.y>=0 && p.y<2e5 && norm(v)<2000);
     f.x=p.x; f.y=p.y; f.z=p.z; f.vx=v.x; f.vy=v.y; f.vz=v.z;
-    f.pitch=bounded(r,-30,35); f.bank=bounded(r,-70,70); f.heading=bounded(r,-180,180);
+    f.pitch=bounded(r,version==1?-30:-80,version==1?35:80);
+    f.bank=bounded(r,version==1?-70:-180,version==1?70:180);
+    f.heading=bounded(r,-180,180);
     f.pitchTarget=bounded(r,-30,35); f.bankTarget=bounded(r,-70,70);
     f.throttle=bounded(r,0,1); f.fuel=bounded(r,0,f.design.capacity());
     f.thrust=bounded(r,0,f.design.thrust()+1e-6);
-    f.lift=bounded(r,-1e9,1e9); f.drag=bounded(r,0,1e9); f.alpha=bounded(r,-120,125);
+    f.lift=bounded(r,-1e9,1e9); f.drag=bounded(r,0,1e9);
+    f.alpha=bounded(r,version==1?-120:-180,version==1?125:180);
+    if (version>=2) {
+        f.rollRate=bounded(r,-100,100);
+        f.pitchRate=bounded(r,-100,100);
+        f.yawRate=bounded(r,-100,100);
+        f.moment=r.vector();
+        f.strike=Strike(r.integer(0,int(Strike::tail)));
+        require(norm(f.moment)<1e10);
+        if (f.phase==Phase::ready || f.phase==Phase::roll)
+            require(!f.rollRate && !f.pitchRate && !f.yawRate);
+    }
     if (f.phase==Phase::ready) require(!f.steps && !f.fraction && f.thrust==0);
     if (!f.steps) require(p==perihelion::Vec3{} && v==perihelion::Vec3{} && f.fuel==f.design.capacity());
     if (f.phase==Phase::roll)
         require(f.onRunway() && f.z==0 && f.vx>=0 && f.vy==0 && f.vz==0 && f.bank==0 && f.heading==0);
-    if (std::hypot(f.vx,f.vz)>1e-8)
+    if (version==1 && std::hypot(f.vx,f.vz)>1e-8)
         require(std::abs(f.heading-std::atan2(f.vz,f.vx)/rad)<1e-8);
-    require((f.phase==Phase::flying)==(f.y>0));
+    if (f.strike!=Strike::none) require(f.phase==Phase::crashed && groundStrike(f)==f.strike);
+    else require((f.phase==Phase::flying)==(f.y>0));
     if (f.done()) require(f.steps && !f.fraction && f.thrust==0 && f.throttle==0);
     if (f.success()) require(gentleTouchdown(f));
     return f;
