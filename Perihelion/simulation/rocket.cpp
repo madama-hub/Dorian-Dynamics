@@ -18,14 +18,14 @@ double Stage::exhaustSpeed() const { return valid() ? solar::engines[engine].exh
 double Stage::height() const { return valid() ? 3.+tanks*solar::tanks[tank].height+.8 : 0; }
 
 bool Rocket::valid() const {
-    return !stages.empty() && stages.size()<=4 && payload>=500 && payload<=10000 &&
+    return module>=0 && module<int(modules.size()) && !stages.empty() && stages.size()<=4 && payload>=500 && payload<=10000 &&
         std::fmod(payload,500.)==0 &&
         std::all_of(stages.begin(),stages.end(),[](const Stage& s){ return s.valid(); });
 }
 
 double Rocket::mass(int active) const {
     if (active<0 || active>int(stages.size()) || !valid()) return 0;
-    double kg=payload;
+    double kg=payload+modules[module].addedMass;
     for (int i=active;i<int(stages.size());++i) kg+=stages[i].dryMass()+stages[i].capacity();
     return kg;
 }
@@ -60,7 +60,7 @@ double Rocket::deltaV(int active) const {
 
 double Rocket::height(int active) const {
     if (active<0 || active>int(stages.size()) || !valid()) return 0;
-    double meters=5.; // capsule
+    double meters=modules[module].height;
     for (int i=active;i<int(stages.size());++i) meters+=stages[i].height();
     return meters;
 }

@@ -9,7 +9,7 @@ namespace {
 struct Air { Color sky,horizon; double opacity; };
 constexpr Air presets[]{
     {0,0,0},{0x030615,0x101324,0},{0xab5930,0xffd692,1.},
-    {0x1053a2,0xc0e4fc,1.},{0x915043,0xf5b382,.68},
+    {0x064893,0xd4eafa,1.},{0x915043,0xf5b382,.68},
     {0x8c5344,0xfbd3ae,1},{0x977154,0xf4dfb8,1},
     {0x397d91,0xaddeea,1},{0x1d437f,0x6ab4e4,1},{0x030615,0x101324,0}
 };
@@ -40,8 +40,16 @@ Sky atmosphere(const world::Location& loc,V sun) {
     const auto vacuum=1-p.opacity*(1-smooth((transmission(h)-.37)/.625));
     const auto twilight=fade(0x14182f,p.sky,daylight);
     const auto rim=fade(fade(0x101832,p.horizon,daylight),0xff9766,.83*dusk);
-    return {fade(twilight,0x020616,vacuum),fade(rim,0x030717,vacuum),
-            fade(rim,0x759cce,vacuum),std::max(vacuum,1-daylight),
-            3100+std::max(0.,h)*3.,sun,h,r,p.opacity,daylight};
+    Sky sky{fade(twilight,0x010207,vacuum),fade(rim,0x010208,vacuum),
+            fade(rim,loc.body==3?0x759cce:p.horizon,vacuum),std::max(vacuum,1-daylight)*(.98-.68*daylight),
+            1800+std::max(0.,h)*3.,sun,h,r,p.opacity,daylight};
+    // Project in body-fixed coordinates. Reduce the planet-sized offset
+    // in double precision before narrowing to floats on the GPU.
+    sky.east=loc.east;
+    sky.up=loc.up;
+    sky.south=loc.south;
+    sky.textureOrigin={std::remainder(r*loc.up.x,32768.),std::remainder(r*loc.up.y,32768.),
+                       std::remainder(r*loc.up.z,32768.)};
+    return sky;
 }
 } // namespace viewer::three

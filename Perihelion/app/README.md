@@ -1,8 +1,37 @@
-# Perihelion 0.25 · From orbital mechanics to a Mac window
+# Perihelion 0.27 · From orbital mechanics to a Mac window
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
-In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. The orbit starts automatically. The application is self-contained on this Mac.
+Open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. Click the tall rocket building, the low aircraft hangar or the tracking dishes. The same choices appear along the bottom.
+
+## Space center and aircraft
+
+| At Sage Flats | Try this |
+| --- | --- |
+| **W** | Rocket hangar. Select Crew, Survey or Cargo above the vehicle, then configure the stack. |
+| **A** | Aircraft hangar. Choose a fuselage, wing, jet, landing gear, tank and tail. **⌘S** saves a `.periplane` design. |
+| **M** | Tracking station. Explore the planets or follow a spacecraft. **Esc** brings you home. |
+| Aircraft hangar | **Return** rolls out. Drag to rotate and scroll to zoom. **Esc** cancels the draft. |
+| Runway | **Return** takes off. Guidance climbs toward 250 m. **G** switches guidance. |
+| Airborne | **W/S** adjust pitch, **A/D** bank, **↑/↓** adjust throttle, **X** cuts power. A manual adjustment takes over from guidance. **−/+** change time rate. **Space** pauses. **R** resets. |
+| During a flight | **M** switches between the live Earth map and the vehicle. Use **C** to fit the camera. **Esc** closes the live map first. Save before exiting the flight itself. |
+
+[First flight and the physics of the parts](../experiments/01-solar-system/SPACE-CENTER.md)
+
+## Viewing the 0.26 graphics update
+
+Start from the project root with `open -n Perihelion/Perihelion.app --args --flight`. Press **Return** to launch, **H** to toggle the instruments and **F** to accelerate. The [render checks](../experiments/01-solar-system/CONTINUOUS-FLIGHT.md#026-graphics-pass) also create `Low-Earth-orbit.perihelion`. Open that sample with **⌘O** to inspect the clouds at 284 km without flying the ascent. Press **Space** to continue.
+
+## Saving a rocket or flight
+
+| In the app | What happens |
+| --- | --- |
+| **W** then **⌘S** | Save the current stack as a `.perirocket` design, including drafts with too little thrust to launch. |
+| **⌘S** on the pad, in flight or at touchdown | Choose a named `.perihelion` checkpoint. The file panel suspends the clock. |
+| **⌘O** or open from Finder | A rocket opens in the builder. **Esc** returns to the parked mission. Rolling out a new rocket replaces the current launch. Opening a flight replaces the solar session. |
+| **File → Resume Last Flight** | Return to the most recently saved or opened flight, including the recovery copy from normal quit or window close. **Space** continues a paused flight. **Return** launches from a ready pad. |
+
+Keep a named copy before replacing a flight. Recovery has one slot and runs on a normal exit from an active flight. Save designs, ready pads and finished flights explicitly. Close maneuver or placement previews and the surface explorer before using file controls. The app does not recover from a crash or force quit. [See the restart check](TIMELINE.md#saving-rockets-and-resuming-flights-in-026).
 
 ## Launch, maneuver and return
 
@@ -14,13 +43,13 @@ In Finder, open **Documents → Dorian Dynamics → Perihelion → Perihelion.ap
 | Sage Flats | **Return** launches. **A** toggles guidance. **↑ ↓** change throttle, **← →** tilt, **Q/E** bank, **X** cuts power and **R** resets. |
 | Launch pad | **Q/E** change the plane by 5°. **W** returns to the editor. **Return** launches. |
 | Ascent | **Space** pauses. **S/F** change speed. **J** separates. **A** switches guidance. **↑/↓** throttle, **←/→** pitch, **Q/E** yaw, **Z/X** roll. **Delete** aborts. **R** resets the vehicle. |
-| 3D orbital coast | **D** previews deorbit. **M** or **Return** keeps the flight and opens the map. **B** keeps it and opens the planner. **Esc** discards the provisional launch. |
-| Orbital map | **Z** resumes external flight when the spacecraft is in orbit. **J** rewinds on the map. |
+| 3D orbital coast | **D** previews deorbit. **M** toggles the live flight map. **K** or **Return** keeps the flight on the solar timeline. **B** keeps it and opens the planner. **Esc** discards the provisional launch. |
+| Orbital map | **M** or **Z** resumes external flight when the spacecraft is in orbit. **J** rewinds on the map. |
 | Spacecraft | **B** opens the maneuver planner. **D** opens return. **N** replaces the orbit. |
 | Planner | **1 / 2 / 3** raise, lower or tilt. **← →** move ignition. **↑ ↓** change transverse speed. **A / P** plan circularization at apogee or perigee. **Return** commits and pauses. |
 | Return | **Return** starts deorbit. At touchdown **Return** retires the spacecraft. **Esc** restores the pre-return orbit. |
 
-[Continuous flight](../experiments/01-solar-system/CONTINUOUS-FLIGHT.md) covers assembly, telemetry, controls and terrain. [The flight lesson](../experiments/01-solar-system/FLIGHT.md) explains the two burns and the simplified vehicle models. Save on the orbital map before a new mission or a change to earlier history. File controls are unavailable in the editors and local surface exercises.
+[Continuous flight](../experiments/01-solar-system/CONTINUOUS-FLIGHT.md) covers assembly, telemetry, controls and terrain. [The flight lesson](../experiments/01-solar-system/FLIGHT.md) explains the two burns and the simplified vehicle models. Save on the orbital map before a new mission or a change to earlier history. The solar timeline retains rewind and branching. Local exercises resume from the chosen instant.
 
 ## Fly the first spacecraft
 
@@ -34,7 +63,7 @@ Press **C** in the Solar System to open the preview, or to return to an existing
 | Place or replace a spacecraft at the current complete step | Return in preview |
 | Cancel and restore the old camera | Escape in preview |
 | Pause at placement | Return in flight or To insertion |
-| Follow Earth and the Moon while the probe coasts | M, then C to return |
+| Follow Earth and the Moon while the probe coasts | Click Moon, then press C to return |
 | Discard the probe and keep the planetary timeline | Remove probe |
 
 **Placement replaces any previous probe and clears later history.** Use ⌘S before editing to preserve the previous flight. The new flight starts at 168.75 simulated seconds per second. With a flight present, the slowest rate is 84.375×. Use J to rewind past insertion. The panel switches to Pending, shows planned values and draws the guide without the spacecraft. The probe returns at the original step. Use ⌘O to reopen a saved flight paused.
@@ -45,7 +74,7 @@ The local map shows the orbit and Earth at a shared scale. The illustrative sate
 
 The [Earth and Moon](../experiments/01-solar-system/LUNAR.md) move around a common center of mass. Watch the blue dot orbit the Sun in the left panel. The main view travels with that dot. The numbers give the true center-to-center distance and relative speed. The markers are enlarged and use illustrative surface colors. The main view draws the Sun when it lies within the camera frame. In wide windows a gold arrow indicates its projected direction when it is off screen. The scale bar applies at the depth of the pair’s center.
 
-Try **M**, then **E**. The components describe how the Moon moves relative to Earth. Press **H** to see its much faster motion relative to the Sun. Both measurements use the same inertial axes. Press **G** to bring back the overview.
+Click **Moon**, then press **E**. The components describe how the Moon moves relative to Earth. Press **H** to see its much faster motion relative to the Sun. Both measurements use the same inertial axes. Press **G** to bring back the overview.
 
 | Action | Solar System control |
 | --- | --- |
@@ -59,18 +88,20 @@ Try **M**, then **E**. The components describe how the Moon moves relative to Ea
 | Step backward or forward | , / . |
 | Clear the solar timeline and restart at noon on 1 January 2000 | Return |
 | Select | Click a marker or list entry, or use 1–9 |
-| Frame Earth and select Moon, fit inner planets or full system | M / I / 0 |
+| Frame Earth and select Moon, fit inner planets or full system | Click Moon / I / 0 |
 | Open or close live position and velocity | G |
 | Set vector origin to the Solar System barycenter, Sun or Earth (in Moon view) | B / H / E |
 | Toggle orbital guides and past arcs | T |
 | Rotate, zoom, pan or reset the camera | Drag, scroll, Shift-drag or R |
-| Switch to the sandbox | P or Escape |
+| Return to the space center | Escape |
 
-The clock starts at 2 simulated days per wall second. Switching views preserves time and rate. Return restarts at 2 d/s in Moon view or 8 d/s in Inner and Full. Without a flight, rates range from 0.125 to 512 d/s. The timeline spans the period from the epoch to the furthest time reached. Its handle stays at the right edge while history grows. The two runs have separate cameras and clocks. [Solar snapshots](TIMELINE.md#solar-system-snapshots-in-09) preserve the full recorded interval. Use ⌘S before quitting. After reopening, press **J** to rewind, drag the timeline to any earlier time or choose **Latest**. Opening replaces the saved file’s kind of run and keeps the other world in memory.
+The clock starts at 2 simulated days per wall second. Switching views preserves time and rate. Return restarts at 2 d/s in Moon view or 8 d/s in Inner and Full. Without a flight, rates range from 0.125 to 512 d/s. The timeline spans the period from the epoch to the furthest time reached. Its handle stays at the right edge while history grows. [Solar snapshots](TIMELINE.md#solar-system-snapshots-in-09) preserve the full recorded interval. Use ⌘S before quitting. After reopening, press **J** to rewind, drag the timeline to any earlier time or choose **Latest**. Opening a flight replaces the current flight.
 
-For a slow crossing, pause, press **K**, slow to 0.125 d/s with **S**, then resume. The Moon starts exactly behind Earth. The camera holds this orientation as the orbit evolves. Earth fades only when the projected disks overlap and the Moon is farther from the camera. The label follows the Moon and a line connects it to the marker. Click the label to select it. Press **L** to follow the Sun’s direction, or **M** for the usual tilted view.
+For a slow crossing, pause, press **K**, slow to 0.125 d/s with **S**, then resume. The Moon starts exactly behind Earth. The camera holds this orientation as the orbit evolves. Earth fades only when the projected disks overlap and the Moon is farther from the camera. The label follows the Moon and a line connects it to the marker. Click the label to select it. Press **L** to follow the Sun’s direction, or click **Moon** for the usual tilted view.
 
-The rest of this guide describes the synthetic sandbox. Press **P** there to resume the Solar System.
+## Historical gravity exercises
+
+The following controls document earlier builds and retained test fixtures. The spaceflight app no longer exposes the synthetic editor or loads its snapshots. Those exercises are reserved for future missions.
 
 ## Add a body
 

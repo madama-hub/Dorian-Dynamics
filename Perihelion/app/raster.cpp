@@ -1,4 +1,5 @@
 #include "raster.hpp"
+#include "weather.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -38,11 +39,6 @@ void Raster::start(int w,int h,Lens camera,Sky atmosphere) {
         const double y=lens.forward.y+(lens.cy-j)*lens.up.y/lens.focal;
         const double t=std::sqrt(std::clamp(y*1.25,0.,1.));
         auto color=fade(sky.horizon,sky.zenith,t);
-        if (sky.altitude>5000 && sky.air>0 && sky.light>0) {
-            const double tangent=std::sqrt(1-std::pow(sky.radius/(sky.radius+sky.altitude),2));
-            const double ring=std::exp(-std::abs(y/std::hypot(1.,(lens.cy-j)/lens.focal)+tangent)*39.);
-            color=fade(color,0x5698ff,sky.air*sky.light*ring*.88*std::min(1.,sky.altitude/80000.));
-        }
         std::fill_n(pixels.data()+j*w,w,color|0xff000000);
     }
     // Deterministic directions on a distant sphere stay fixed when zooming.
@@ -97,6 +93,13 @@ void Raster::triangle(V a,V b,V c,Color color,Paint mode) {
             auto* out=pixels.data()+y*width;
             for (int x=begin;x<finish;++x,z+=dz) {
                 if (float(z)<=row[x]) continue;
+                if (mode==Paint::exhaust) {
+                    const auto prev=out[x];
+                    const double a=(color>>24)/255.;
+                    out[x]=0xff000000|rgb(((prev>>16)&255)+a*((color>>16)&255),
+                        ((prev>>8)&255)+a*((color>>8)&255),(prev&255)+a*(color&255));
+                    continue;
+                }
                 if (shadow) {
                     const unsigned orig=out[x];
                     out[x]=((orig&0xfefefe)>>1)+0xff0a1220;
@@ -148,6 +151,10 @@ void Raster::paint(const Face& f,Paint mode) {
         last=v;
     }
     for (int i=2;i<count;++i) triangle(vertices[0],vertices[i-1],vertices[i],lit,mode);
+}
+
+void Raster::weather(const Weather& layer) {
+    layer.over(pixels.data(),width,height);
 }
 
 void Raster::draw(const Mesh& mesh,const Transform& pose,Paint mode) {

@@ -1,10 +1,42 @@
-# Rewinding a simulation · Perihelion 0.3 through 0.15
+# Rewinding a simulation · Perihelion 0.3 through 0.27
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
+## Aircraft and map state in 0.27
+
+**⌘S** in the aircraft hangar saves the six chosen components as a `.periplane` design. Rocket design version 2 includes the module. Version 1 defaults to Crew. Mission version 9 adds the aircraft design, local flight state and a flag for the live map. It still reads version 8. Flight files reopen paused. Map camera orientation resets on load. The [live map](flight_map.mm) reads the running solver. **M** toggles the view and **K** accepts an orbital coast onto the rewindable timeline. The old synthetic study loader is enabled only in the study fixtures.
+
+## Saving rockets and resuming flights in 0.26
+
+**A design answers what you built.** In assembly, **⌘S** writes a `.perirocket` file. The parts list is ordered from the first stage to fire upwards. It records counts, payload mass in kg, staging mode, part names and their physical properties. A catalogue change that would alter the vehicle causes an error on load. Opening a design with **⌘O** returns to the builder with full tanks. **Esc** restores the previous mission and camera.
+
+**A checkpoint answers what happens next.** During ascent the next acceleration depends on the thrust direction and remaining mass. Two vehicles at the same position and velocity can follow different paths. The [simulation records](../simulation/flight_state.cpp) include fuel, active stage, attitude quaternion, angular velocity, guidance commands, time and the unfinished fraction of a step. Reentry also needs the accumulated heat and parachute deployment time. The app binds terrain queries back to the world when loading.
+
+For example, ascent uses one 0.125 s step at a time. At 8×, 12 ms of wall time contributes 96 ms of simulated time. Another 4 ms contributes 32 ms. Starting on a step boundary, that gives one complete step and 3 ms to carry forward. Losing the first 96 ms when saving would skip the step that should follow manual separation. File dialogs suspend the clock. Active flights reopen paused, so your time away contributes zero to the simulation.
+
+[Format 8](checkpoint.mm) nests the existing map record and, during 3D orbital flight, a second solar timeline. This preserves the choice between accepting a provisional launch with **K** in the current app and returning to the earlier world with **Esc**. Orbital flight still uses the ten-body model with idealized impulses. The assembly and active stage identify the visible vehicle. They do not add a propellant budget for those impulses. The solar map supports rewind and branching. Local hop, ascent and entry records are checkpoints at a single instant.
+
+The [file layer](snapshot_file.mm) uses atomic writes. Reads check the version, size, checksum and state constraints before replacing the current session. A rocket is limited to 4 KiB, a solar history to 64 MiB and a combined mission to 129 MiB. The checksum detects accidental damage. Earlier sandbox and solar formats are still readable. Old saves lacking a vehicle use the generic spacecraft.
+
+**File → Resume Last Flight** follows the latest successful flight save or open. On a normal quit or window close in active flight, Perihelion writes one separate recovery file under `~/Library/Application Support/com.doriandynamics.perihelion/`. A later flight can replace that copy. Keep named files for permanent saves. If you move a named file, locate it with **⌘O**. Save designs, ready pads and results explicitly. A forced exit can lose changes since the last save.
+
+### Reproduce the restart check
+
+Run from the root of Dorian Dynamics after configuring the Mac build.
+
+```sh
+source Perihelion/.venv/bin/activate
+cmake --build Perihelion/build --parallel --target resume_tests
+ctest --test-dir Perihelion/build -R '^resume_' --output-on-failure
+```
+
+[The writer and reader](tests/resume.mm) are separate processes. The reader opens the files under `Perihelion/build/ResumeChecks/` and runs a fresh reference with the same commands and elapsed times. The checks use exact comparisons for stored position and velocity, timing, stage and other selected values. The test pauses first, then applies identical controls and compares again. It covers a low-thrust draft, a custom launch, hop, manual staging, orbital coast, the map and its vehicle, reentry and a partially open canopy through landing. Two impulses share a day boundary. A save taken one step earlier retains both future impulses and accepts a new branch. An isolated recovery slot preserves the earlier named save. Three damaged or incomplete files must leave the current run intact.
+
+These checks passed on the local Mac. They test continuity of the same solver on this build. Independent trajectory accuracy and portability across processor families need separate evidence.
+
 ## Maneuver and launch records in 0.11 through 0.15
 
-[The solar codec](solar_snapshot.cpp) retains formats 4 and 5 for unchanged runs. Format 6 appends ordered impulses. Each record contains the absolute world step and the resolved velocity change in the ICRF axes. Format 7 starts from the actual ascent checkpoint and can also contain impulses. A checkpoint records the state before any burn at its step. The current state includes all impulses at that step, in execution order. Reopening and rewinding these new file formats still need snapshot tests.
+[The solar codec](solar_snapshot.cpp) retains formats 4 and 5 for unchanged runs. Format 6 appends ordered impulses. Each record contains the absolute world step and the resolved velocity change in the ICRF axes. Format 7 starts from the actual ascent checkpoint and can also contain impulses. A checkpoint records the state before any burn at its step. The current state includes all impulses at that step, in execution order. The 0.26 tests reopen and replay these records.
 
 The [planner](maneuver.mm) operates on temporary states. Execute advances to the chosen whole step, applies the change, discards later history from the planning point and pauses. The range, launch and capsule descent are provisional local simulations. There is no save or seek inside them. Accepting ascent transfers the achieved state onto the orbital clock. Finishing return clears the current flight. Use Escape to leave the underlying solar run unchanged.
 
@@ -20,7 +52,7 @@ Press **C**, then **Return**. Follow the spacecraft for a few seconds. Save with
 
 ## Solar System snapshots in 0.9
 
-**Try a save while rewinding.** Let the Solar System run for a few days. Press **J**, then **J** again to stop before the latest date. Press **⌘S** and save outside the build folder. Quit, relaunch and press **⌘O**, or open the file in Finder. The snapshot opens paused at the earlier date. Press **J** to travel further back. Click **Latest** to reach the original endpoint. Press **Space** to continue beyond it. Saving is explicit. Closing the app does not create an automatic save.
+**Try a save while rewinding.** Let the Solar System run for a few days. Press **J**, then **J** again to stop before the latest date. Press **⌘S** and save outside the build folder. Quit, relaunch and press **⌘O**, or open the file in Finder. The snapshot opens paused at the earlier date. Press **J** to travel further back. Click **Latest** to reach the original endpoint. Press **Space** to continue beyond it. Use a named save for a solar map with no spacecraft.
 
 ### What survives a restart
 
@@ -30,7 +62,7 @@ For playhead $t$ in ticks, the current step is $s=\lfloor t/10^9\rfloor$. The la
 
 [Format 4](solar_snapshot.cpp) starts with a text header for the Solar System, SSB origin, ICRF axes, SI units, TDB and velocity Verlet. Fields after the header are little-endian 64-bit integers or binary64 values. The file records the epoch, time step, tick scale, ordered IDs and GM values, both clock positions, requested rate, camera pose, selected ID, view mode, tracking, vector origin and guides. It stores a separate copy of the current whole-step state and one checkpoint per day through the latest date, including day zero. Each checkpoint costs $10\times6\times8=480$ bytes.
 
-[The Mac file layer](snapshot_file.mm) uses an atomic write and a 64 MiB input cap. It dispatches by the header, so a sandbox file can open in the Solar System and vice versa. A new session replaces the old one only after successful decoding. The loader checks a corruption checksum, dimensions, clock bounds, model identifiers, camera, finite values, initial state and checkpoint plausibility. It replays the saved partial day and requires every final position and velocity to match. It does not integrate every day to audit the entire trajectory. Changing numerical conventions or using a different build may prevent exact replay.
+[The Mac file layer](snapshot_file.mm) uses an atomic write and a 64 MiB cap per solar history. It dispatches by the header, so a sandbox file can open in the Solar System and vice versa. A new session replaces the old one only after successful decoding. The loader checks a corruption checksum, dimensions, clock bounds, model identifiers, camera, finite values, initial state and checkpoint plausibility. It replays the saved partial day and requires every final position and velocity to match. It does not integrate every day to audit the entire trajectory. Changing numerical conventions or using a different build may prevent exact replay.
 
 ### Evidence
 

@@ -31,6 +31,7 @@ struct Sky {
     double stars=0, fogRange=2900;
     V sun{.58,.74,.34};
     double altitude=0,radius=6378137,air=1,light=1;
+    V east{},up{},south{},textureOrigin{};
 };
 
 struct Transform {
@@ -38,7 +39,8 @@ struct Transform {
     V apply(V p) const { return base+p.x*x+p.y*y+p.z*z; }
 };
 
-enum class Paint { solid, terrain, glow, shadow };
+enum class Paint { solid, terrain, glow, shadow, exhaust };
+struct Weather;
 class Raster {
     int width{},height{};
     std::vector<float> depth;
@@ -49,6 +51,7 @@ class Raster {
     void triangle(V a,V b,V c,Color color,Paint mode);
 public:
     void start(int w,int h,Lens camera,Sky atmosphere);
+    void weather(const Weather&);
     void draw(const Mesh&,const Transform& pose={},Paint mode=Paint::solid);
     const unsigned* data() const { return pixels.data(); }
 };

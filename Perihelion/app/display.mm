@@ -600,9 +600,9 @@ void Display::draw(NSSize size) const {
     if (atlas) {
         atlas->draw(size,hovered);
         if (notice) {
-            const double x=(size.width+270)*.5;
-            box(NSMakeRect(x-114,143,228,29),10,0x0d1724,.98,.18);
-            text(notice,x,157,12,cyan,.5,false,0,true);
+            const double x=size.width*.5,y=atlas->surface()?131:244;
+            box(NSMakeRect(x-200,y-15,400,30),10,0x0d1724,.98,.18);
+            text(notice,x,y,12,cyan,.5,false,0,true);
         }
         return;
     }
@@ -741,7 +741,8 @@ void Display::perform(Action action) {
     if (atlas) {
         if (atlas->editing() && (action==Action::cancel || action==Action::atlas))
             atlas->perform(atlas->surface() ? Action::exitGround : atlas->plan ? Action::cancelBurn : Action::abortCraft);
-        else if (action==Action::atlas || action==Action::cancel) atlas.swap(parkedAtlas);
+        else if (action==Action::atlas) atlas.swap(parkedAtlas);
+        else if (action==Action::cancel) atlas->perform(Action::spaceCenter);
         else atlas->perform(action);
         return;
     }

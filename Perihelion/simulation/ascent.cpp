@@ -103,7 +103,7 @@ void Ascent::adjust(double power,double pitchDegrees,double yawDegrees,double ro
 }
 
 void Ascent::abort() {
-    if (!done() && phase!=Phase::ready) fail("Ascent aborted");
+    if (!done() && phase!=Phase::ready) fail(Failure::aborted);
 }
 
 Vec3 Ascent::turn(double fuelUsed) {
@@ -154,11 +154,19 @@ bool Ascent::separate() {
     return true;
 }
 
-void Ascent::fail(const char* explanation) {
+void Ascent::fail(Failure code) {
+    static constexpr std::array messages{
+        "", "Ascent aborted", "Invalid stage or payload", "Too little thrust for liftoff",
+        "Vehicle hit the ground", "No insertion within one hour", "Out of propellant",
+        "Insufficient transverse speed", "Below 200 km at insertion", "Above 500 km at insertion",
+        "Insertion needs over 500 m/s", "Too little fuel for insertion"
+    };
+    static_assert(messages.size()==int(Failure::count));
     phase=Phase::failed;
     thrust=0;
     waiting=false;
-    reason=explanation;
+    failure=code;
+    reason=messages[int(code)];
 }
 
 double Ascent::radialSpeed() const {
@@ -167,8 +175,8 @@ double Ascent::radialSpeed() const {
 
 void Ascent::launch() {
     if (phase!=Phase::ready) return;
-    if (!design.valid()) return fail("Invalid stage or payload");
-    if (throttle*design.twr()<=1) return fail("Too little thrust for liftoff");
+    if (!design.valid()) return fail(Failure::badDesign);
+    if (throttle*design.twr()<=1) return fail(Failure::liftoff);
     attach(0);
     phase=Phase::booster;
     paused=false;
@@ -217,12 +225,12 @@ void Ascent::step() {
         terrain(launchFrame((1/radius)*r,planeDegrees)):0;
     if (altitude()<=elevation) {
         r=((earthRadius+elevation)/radius)*r;
-        fail("Vehicle hit the ground");
+        fail(Failure::impact);
     }
-    else if (seconds()>=3600) fail("No insertion within one hour");
+    else if (seconds()>=3600) fail(Failure::timeout);
     else if (!waiting && stageFuel()<1e-8) {
         fuel=reserve;
-        if (active+1==int(design.stages.size())) fail("Out of propellant");
+        if (active+1==int(design.stages.size())) fail(Failure::empty);
         else if (design.automatic) separate();
         else waiting=true; // ballistic flight until manual separation
     } else if (phase==Phase::coast && steps%stepsPerWorld==0) {
@@ -241,15 +249,15 @@ void Ascent::step() {
 void Ascent::circularize() {
     const auto radius=norm(state.position);
     const auto tangent=state.velocity-(radialSpeed()/radius)*state.position;
-    if (norm(tangent)<1) return fail("Insufficient transverse speed");
+    if (norm(tangent)<1) return fail(Failure::transverse);
     const auto target=(std::sqrt(initial[earthIndex].state.mu/radius)/norm(tangent))*tangent;
     const auto impulse=target-state.velocity;
     const auto dv=norm(impulse);
     const auto needed=-mass()*std::expm1(-dv/design.stages[active].exhaustSpeed());
-    if (altitude()<200000) return fail("Below 200 km at insertion");
-    if (altitude()>500000) return fail("Above 500 km at insertion");
-    if (dv>500) return fail("Insertion needs over 500 m/s");
-    if (needed>stageFuel()) return fail("Too little fuel for insertion");
+    if (altitude()<200000) return fail(Failure::low);
+    if (altitude()>500000) return fail(Failure::high);
+    if (dv>500) return fail(Failure::impulse);
+    if (needed>stageFuel()) return fail(Failure::insufficientFuel);
     fuel-=needed;
     insertionDv=dv;
     state.velocity=state.velocity+impulse;

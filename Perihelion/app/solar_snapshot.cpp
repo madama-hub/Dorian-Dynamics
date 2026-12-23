@@ -57,6 +57,10 @@ struct Reader {
 } // namespace
 
 std::string SolarSnapshot::encode() const {
+    return encodeTimeline(time);
+}
+
+std::string SolarSnapshot::encodeTimeline(const Timeline& time) const {
     Writer out;
     const auto count=1+time.latestTicks()/Timeline::ticksPerStep/Timeline::perDay;
     const auto& flight=time.run().flight();

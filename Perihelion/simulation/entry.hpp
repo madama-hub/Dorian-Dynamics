@@ -5,6 +5,7 @@
 #include <chrono>
 
 namespace solar {
+namespace flightState { struct Private; }
 // A separate Earth-relative exercise, starting at an instantaneous impulse
 // from a low Earth orbit. SI units throughout, except for load in standard g.
 struct EntryFlight {
@@ -37,6 +38,7 @@ struct EntryFlight {
     }
 
 private:
+    friend struct flightState::Private;
     std::int64_t fraction=0;
     double t=0, deployedAt=-1;
     void step();

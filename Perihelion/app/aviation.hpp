@@ -1,0 +1,24 @@
+#pragma once
+
+#include "aircraft.hpp"
+#include "mesh.hpp"
+
+#ifdef __OBJC__
+#import <AppKit/AppKit.h>
+#endif
+
+namespace viewer {
+struct Atlas;
+enum class Action;
+
+namespace aviation {
+void airplane(three::Mesh&,const solar::Aircraft&);
+void airfield(three::Mesh&);
+void perform(Atlas&,Action);
+#ifdef __OBJC__
+void draw(const Atlas&,NSSize,Action);
+Action pick(const Atlas&,NSPoint,NSSize);
+NSString* description(const Atlas&);
+#endif
+}
+} // namespace viewer

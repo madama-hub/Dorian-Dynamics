@@ -1,4 +1,5 @@
 #include "gpu.hpp"
+#include "weather.hpp"
 #include "gpuShaders.hpp"
 
 #import <Metal/Metal.h>
@@ -11,15 +12,15 @@ namespace {
 // Keep the C++ and Metal layouts explicit. In particular packed_float3 in a
 // device buffer is 12 bytes, unlike a SIMD float3 or a constant float4.
 struct Point { float x,y,z; };
-struct Triangle { Point a,b,c; std::array<Color,3> colors; };
+struct Triangle { Point a,b,c; std::array<Color,3> colors,normals; };
 struct alignas(16) Four { float x,y,z,w; };
 struct Scene {
     Four right,up,forward,projection,screen;
-    Four sun,zenith,horizon,haze,atmosphere;
+    Four sun,zenith,horizon,haze,atmosphere,east,vertical,south;
 };
 struct Object { Four origin,x,y,z,world; };
-static_assert(sizeof(Triangle)==48 && sizeof(Scene)==160 && sizeof(Object)==80);
-static_assert(int(Paint::solid)==0 && int(Paint::terrain)==1 && int(Paint::glow)==2 && int(Paint::shadow)==3);
+static_assert(sizeof(Triangle)==60 && sizeof(Scene)==208 && sizeof(Object)==80);
+static_assert(int(Paint::exhaust)==4 && int(Paint::solid)==0 && int(Paint::terrain)==1 && int(Paint::glow)==2 && int(Paint::shadow)==3);
 constexpr auto colorFormat=MTLPixelFormatBGRA8Unorm;
 constexpr auto depthFormat=MTLPixelFormatDepth32Float_Stencil8;
 
@@ -40,7 +41,8 @@ Scene uniforms(int w,int h,const Lens& lens,const Sky& sky) {
         {float(2*lens.focal/w),float(2*lens.focal/h),float(2*lens.cx/w-1),float(1-2*lens.cy/h)},
         {float(lens.cx),float(lens.cy),float(1/lens.focal),float(std::clamp(sky.stars,0.,1.))},
         four(sun,std::clamp(sky.light,0.,1.)),rgb(sky.zenith),rgb(sky.horizon,limb),rgb(sky.haze),
-        {float(altitude),float(radius),float(std::clamp(sky.air,0.,1.)),float(std::max(1.,sky.fogRange))}
+        {float(altitude),float(radius),float(std::clamp(sky.air,0.,1.)),float(std::max(1.,sky.fogRange))},
+        four(sky.east,sky.textureOrigin.x),four(sky.up,sky.textureOrigin.y),four(sky.south,sky.textureOrigin.z)
     };
 }
 
@@ -60,12 +62,13 @@ std::vector<Four> makeStars() {
 struct GPU::Impl {
     id<MTLDevice> device=nil;
     id<MTLCommandQueue> queue=nil;
-    id<MTLRenderPipelineState> background=nil,stars=nil,surface=nil;
-    id<MTLDepthStencilState> skyDepth=nil,solidDepth=nil,terrainDepth=nil,shadowDepth=nil;
-    id<MTLTexture> color=nil,depth=nil;
+    id<MTLRenderPipelineState> background=nil,stars=nil,surface=nil,weatherPass=nil,flame=nil;
+    id<MTLDepthStencilState> skyDepth=nil,solidDepth=nil,terrainDepth=nil,shadowDepth=nil,emissionDepth=nil;
+    id<MTLTexture> color=nil,depth=nil,clouds=nil,material=nil,multisample=nil;
     id<MTLBuffer> triangles=nil,points=nil,pixels=nil;
     id<MTLCommandBuffer> command=nil;
     id<MTLRenderCommandEncoder> encoder=nil;
+    NSUInteger samples=1;
     NSUInteger width=0,height=0,rowBytes=0,offset=0;
     Lens lens{};
     Scene scene{};
@@ -79,7 +82,7 @@ struct GPU::Impl {
     }
 
     id<MTLRenderPipelineState> pipeline(id<MTLLibrary> library,NSString* vertex,NSString* fragment,
-                                        bool blend) {
+                                        bool blend,bool premultiplied=false,bool emissive=false) {
         auto desc=[MTLRenderPipelineDescriptor new];
         desc.label=vertex;
         desc.vertexFunction=[library newFunctionWithName:vertex];
@@ -88,14 +91,15 @@ struct GPU::Impl {
             fail(vertex);
             return nil;
         }
+        desc.rasterSampleCount=samples;
         desc.depthAttachmentPixelFormat=depthFormat;
         desc.stencilAttachmentPixelFormat=depthFormat;
         auto attachment=desc.colorAttachments[0];
         attachment.pixelFormat=colorFormat;
         attachment.blendingEnabled=blend;
         if (blend) {
-            attachment.sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;
-            attachment.destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+            attachment.sourceRGBBlendFactor=premultiplied?MTLBlendFactorOne:MTLBlendFactorSourceAlpha;
+            attachment.destinationRGBBlendFactor=emissive?MTLBlendFactorOne:MTLBlendFactorOneMinusSourceAlpha;
             attachment.sourceAlphaBlendFactor=MTLBlendFactorOne;
             attachment.destinationAlphaBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
         }
@@ -124,6 +128,7 @@ struct GPU::Impl {
     bool initialize() {
         device=MTLCreateSystemDefaultDevice();
         if (!device) return fail(@"no Metal device");
+        samples=[device supportsTextureSampleCount:4]?4:1;
         queue=[device newCommandQueue];
         if (!queue) return fail(@"command queue");
         NSError* error=nil;
@@ -132,13 +137,29 @@ struct GPU::Impl {
         if (!library) return fail(@"shader compilation",error);
         background=pipeline(library,@"skyVertex",@"skyFragment",false);
         stars=pipeline(library,@"starVertex",@"starFragment",true);
+        weatherPass=pipeline(library,@"skyVertex",@"weatherFragment",true,true);
+        flame=pipeline(library,@"faceVertex",@"faceFragment",true,false,true);
         surface=pipeline(library,@"faceVertex",@"faceFragment",true);
         if (failed) return false;
         skyDepth=depthState(false,false);
         solidDepth=depthState(true,true);
         terrainDepth=depthState(true,true,true);
         shadowDepth=depthState(true,false,false,true);
-        if (!skyDepth || !solidDepth || !terrainDepth || !shadowDepth) return fail(@"depth or stencil state");
+        emissionDepth=depthState(true,false);
+        if (!emissionDepth || !skyDepth || !solidDepth || !terrainDepth || !shadowDepth) return fail(@"depth or stencil state");
+        constexpr int side=Weather::tileSide;
+        auto desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                width:side height:side mipmapped:YES];
+        desc.usage=MTLTextureUsageShaderRead;
+        material=[device newTextureWithDescriptor:desc];
+        if (!material) return fail(@"terrain detail texture");
+        [material replaceRegion:MTLRegionMake2D(0,0,side,side) mipmapLevel:0
+                      withBytes:Weather::surfaceTile().data() bytesPerRow:4*side];
+        auto upload=[queue commandBuffer];
+        auto blit=[upload blitCommandEncoder];
+        [blit generateMipmapsForTexture:material];
+        [blit endEncoding];
+        [upload commit];
         const auto directions=makeStars();
         points=[device newBufferWithBytes:directions.data() length:directions.size()*sizeof(Four)
                                   options:MTLResourceStorageModeShared];
@@ -156,6 +177,16 @@ struct GPU::Impl {
         desc.storageMode=MTLStorageModePrivate;
         desc.usage=MTLTextureUsageRenderTarget;
         color=[device newTextureWithDescriptor:desc];
+        if (samples>1) {
+            desc.textureType=MTLTextureType2DMultisample;
+            desc.sampleCount=samples;
+            // Color resolves into the ordinary target. No samples need to
+            // survive this pass on a tile-based Apple GPU.
+            if ([device supportsFamily:MTLGPUFamilyApple1])
+                desc.storageMode=MTLStorageModeMemoryless;
+            multisample=[device newTextureWithDescriptor:desc];
+            if (!multisample) return fail(@"multisample target");
+        }
         desc.pixelFormat=depthFormat;
         depth=[device newTextureWithDescriptor:desc];
         pixels=[device newBufferWithLength:rowBytes*h options:MTLResourceStorageModeShared];
@@ -172,9 +203,10 @@ struct GPU::Impl {
         scene=uniforms(w,h,camera,atmosphere);
         offset=0;
         auto pass=[MTLRenderPassDescriptor renderPassDescriptor];
-        pass.colorAttachments[0].texture=color;
+        pass.colorAttachments[0].texture=samples>1?multisample:color;
+        if (samples>1) pass.colorAttachments[0].resolveTexture=color;
         pass.colorAttachments[0].loadAction=MTLLoadActionDontCare;
-        pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+        pass.colorAttachments[0].storeAction=samples>1?MTLStoreActionMultisampleResolve:MTLStoreActionStore;
         pass.depthAttachment.texture=depth;
         pass.depthAttachment.loadAction=MTLLoadActionClear;
         pass.depthAttachment.clearDepth=0;
@@ -198,6 +230,7 @@ struct GPU::Impl {
             [encoder drawPrimitives:MTLPrimitiveTypePoint vertexStart:0 vertexCount:points.length/sizeof(Four)];
         }
         [encoder setRenderPipelineState:surface];
+        [encoder setFragmentTexture:material atIndex:1];
         [encoder setStencilReferenceValue:1];
         return true;
     }
@@ -223,16 +256,39 @@ struct GPU::Impl {
         for (std::size_t k=0;k<mesh.faces.size();++k) {
             const auto& f=mesh.faces[k];
             const auto colors=corners?mesh.colors[k]:std::array{f.color,f.color,f.color};
-            out[k]={point(f.a),point(f.b),point(f.c),colors};
+            const auto normals=k<mesh.normals.size()?mesh.normals[k]:std::array<Color,3>{};
+            out[k]={point(f.a),point(f.b),point(f.c),colors,normals};
         }
 
         const Object obj{four(pose.base-lens.eye),four(pose.x),four(pose.y),four(pose.z),
                          four(pose.base,int(mode))};
-        [encoder setDepthStencilState:mode==Paint::shadow?shadowDepth:mode==Paint::terrain?terrainDepth:solidDepth];
+        [encoder setRenderPipelineState:mode==Paint::exhaust?flame:surface];
+        [encoder setDepthStencilState:mode==Paint::exhaust?emissionDepth:mode==Paint::shadow?shadowDepth:
+            mode==Paint::terrain?terrainDepth:solidDepth];
         [encoder setVertexBytes:&obj length:sizeof(obj) atIndex:1];
         [encoder setVertexBuffer:triangles offset:offset atIndex:2];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3*mesh.faces.size()];
         offset+=(bytes+255)&~NSUInteger(255);
+    }
+
+    void weather(const Weather& layer) {
+        if (!encoder || failed || !layer.width) return;
+        if (clouds.width!=NSUInteger(layer.width) || clouds.height!=NSUInteger(layer.height)) {
+            auto desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:colorFormat
+                width:layer.width height:layer.height mipmapped:NO];
+            desc.usage=MTLTextureUsageShaderRead;
+            clouds=[device newTextureWithDescriptor:desc];
+            if (!clouds) { fail(@"weather layer"); return; }
+        }
+        [clouds replaceRegion:MTLRegionMake2D(0,0,layer.width,layer.height) mipmapLevel:0
+                   withBytes:layer.pixels.data() bytesPerRow:4*layer.width];
+        const float inverseSize[]={1.f/width,1.f/height};
+        [encoder setRenderPipelineState:weatherPass];
+        [encoder setDepthStencilState:skyDepth];
+        [encoder setFragmentTexture:clouds atIndex:0];
+        [encoder setFragmentBytes:inverseSize length:sizeof(inverseSize) atIndex:1];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [encoder setRenderPipelineState:surface];
     }
 
     bool finish() {
@@ -272,6 +328,8 @@ bool GPU::start(int w,int h,Lens camera,Sky atmosphere) {
 void GPU::draw(const Mesh& mesh,const Transform& pose,Paint mode) {
     impl->draw(mesh,pose,mode);
 }
+
+void GPU::weather(const Weather& layer) { impl->weather(layer); }
 
 bool GPU::finish() {
     @autoreleasepool { return impl->finish(); }

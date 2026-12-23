@@ -304,7 +304,7 @@ void perform(Atlas& a, Action action) {
         }
     } else if (p.done && a.ascent) {
         if (!p.success) { a.ascent.emplace(a.design); return; }
-        if (orbitalFlight::insert(a)) orbitalFlight::perform(a,Action::orbitalMap);
+        if (orbitalFlight::insert(a)) orbitalFlight::perform(a,Action::keepOrbit);
     } else if (p.done && a.entry) {
         auto& world=a.orbital?a.orbital->time:a.time;
         if (!world.finishReturn(p.seconds)) return;

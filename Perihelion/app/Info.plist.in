@@ -20,6 +20,20 @@
             <key>LSItemContentTypes</key>
             <array><string>com.doriandynamics.perihelion.snapshot</string></array>
         </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Perihelion Rocket Design</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Owner</string>
+            <key>LSItemContentTypes</key>
+            <array><string>com.doriandynamics.perihelion.rocket</string></array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Perihelion Aircraft Design</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Owner</string>
+            <key>LSItemContentTypes</key>
+            <array><string>com.doriandynamics.perihelion.plane</string></array>
+        </dict>
     </array>
     <key>UTExportedTypeDeclarations</key>
     <array>
@@ -30,6 +44,24 @@
             <key>UTTypeTagSpecification</key>
             <dict>
                 <key>public.filename-extension</key><array><string>perihelion</string></array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.doriandynamics.perihelion.rocket</string>
+            <key>UTTypeDescription</key><string>Perihelion Rocket Design</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key><array><string>perirocket</string></array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.doriandynamics.perihelion.plane</string>
+            <key>UTTypeDescription</key><string>Perihelion Aircraft Design</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key><array><string>periplane</string></array>
             </dict>
         </dict>
     </array>

@@ -2,13 +2,25 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.27 · Space center
+
+[Build a plane or rocket, fly and inspect the trajectory](SPACE-CENTER.md). **W** opens rocket assembly, **A** opens the aircraft hangar and **M** opens tracking. During flight **M** toggles the live trajectory. **K** keeps a newly inserted orbit. The versions below document earlier controls. Use the tracking station for planetary exercises. The synthetic gravity editors are retired from the app.
+
+## 0.26 graphics pass
+
+The [3D flight renderer](CONTINUOUS-FLIGHT.md#026-graphics-pass) now shows clouds at a separate altitude, a curved atmospheric limb, textured relief, smoother vehicle shading and expanding exhaust. The same test reaches 284.263 km after 956.25 s.
+
+## Perihelion 0.26 · Save and resume
+
+**W → ⌘S** saves a stack. **⌘S** during launch saves the mission. Quit in flight, reopen the app, choose **File → Resume Last Flight** and press **Space**. [The restart study](../../app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) compares separate writer and reader processes with an uninterrupted flight through staging, orbital coast and terrain contact.
+
 ## Perihelion 0.25 · Build and fly in 3D
 
 [Continuous flight](CONTINUOUS-FLIGHT.md) covers versions 0.16–0.25, including rocket assembly, the Metal renderer, a shared terrain model and the transition between powered ascent and ten-body orbital coast. The default flight reached 284.263 km. On a direct return after an orbital coast, the capsule landed at 7.84 m/s on terrain 1,428.15 m above the reference sphere. The separate transfer exercise reached 640.29 km and returned at 7.33 m/s.
 
 ## Perihelion 0.11 through 0.15 · Launch, maneuver and return
 
-[Follow a two-burn transfer](FLIGHT.md) from Sage Flats or press **C** to choose the starting orbit. The connected flight check reached 284.27 km, circularized near 640.3 km after two burns and returned under a parachute. Snapshot testing and convergence studies for the new phases remain open.
+[Follow a two-burn transfer](FLIGHT.md) from Sage Flats or press **C** to choose the starting orbit. The connected flight check reached 284.27 km, circularized near 640.3 km after two burns and returned under a parachute. The 0.26 restart study checks file replay. Flight convergence remains a separate question.
 
 ## Perihelion 0.10 · Place a spacecraft in Earth orbit
 
@@ -28,7 +40,7 @@ The 0.7 app opened on the inner planets at 8 days per second. Press **0** for th
 
 ## Perihelion 0.6 · The first JPL epoch
 
-Click **Start** to return to the [starting epoch](EPOCH.md) at JD 2451545.0 TDB. The largest relative round-trip difference across all positions, velocities and GM was 8.63 × 10⁻¹⁷. The tests rejected 20 altered or incomplete catalogues. Press **P** to switch to the sandbox for the exercises below.
+Click **Start** to return to the [starting epoch](EPOCH.md) at JD 2451545.0 TDB. The largest relative round-trip difference across all positions, velocities and GM was 8.63 × 10⁻¹⁷. The tests rejected 20 altered or incomplete catalogues. The exercises below document the original gravity studies.
 
 ## Perihelion 0.5 · Mutual gravity
 

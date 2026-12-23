@@ -1,0 +1,91 @@
+#pragma once
+
+#include "state_io.hpp"
+#include <array>
+#include <chrono>
+
+namespace solar {
+// Fictional components. Masses include pilot and systems in the airframe.
+// SI units, dragArea = Cd A, fuelRate in kg per N of thrust per second.
+struct Airframe { const char* name; double length,mass,dragArea; };
+struct Wing { const char* name; double span,area,mass,maxLift,slope; };
+struct Jet { const char* name; double thrust,mass,fuelRate; };
+struct LandingGear { const char* name; double height,mass,rolling,maxSink,dragArea; };
+struct AirTank { const char* name; double capacity,mass; };
+struct Tail { const char* name; double mass,pitchRate,dragArea; };
+
+inline constexpr std::array airframes{
+    Airframe{"Swift",11,1450,.32}, Airframe{"Arrow",8.5,1020,.23}, Airframe{"Courier",13,1960,.48}
+};
+inline constexpr std::array wings{
+    Wing{"Gull",12,24,460,1.45,4.9}, Wing{"Soarer",15,32,610,1.6,5.2},
+    Wing{"Dart",9,18,370,1.25,4.3}
+};
+inline constexpr std::array jets{
+    Jet{"Breeze",14500,440,2.4e-5}, Jet{"Whisper",10500,320,1.9e-5},
+    Jet{"Torrent",22000,690,3.2e-5}
+};
+inline constexpr std::array landingGears{
+    LandingGear{"Field",1.15,190,.025,4,.09}, LandingGear{"Sprint",.85,140,.016,2.5,.065},
+    LandingGear{"Rugged",1.4,280,.038,6,.16}
+};
+inline constexpr std::array airTanks{
+    AirTank{"Standard",500,75}, AirTank{"Light",250,48}, AirTank{"Range",900,130}
+};
+inline constexpr std::array tails{
+    Tail{"Fin",145,10,.065}, Tail{"V-tail",115,8,.045}, Tail{"Twin",190,15,.095}
+};
+
+struct Aircraft {
+    int airframe=0,wing=0,engine=0,gear=0,tank=0,tail=0;
+    bool operator==(const Aircraft&) const = default;
+    bool valid() const;
+    double dryMass() const;
+    double mass() const { return dryMass()+capacity(); }
+    double capacity() const;
+    double area() const;
+    double thrust() const;
+    double stallSpeed() const; // sea level, full fuel, wings level
+};
+
+// Local, flat and windless. Forward is +X, up +Y and right +Z at launch.
+// Degrees: pitch nose up, bank right wing down, heading from +X toward +Z.
+struct PlaneFlight {
+    enum class Phase { ready, roll, flying, landed, crashed };
+    static constexpr double runwayStart=-100,runwayEnd=2100,runwayHalfWidth=30;
+    static constexpr int hz=120;
+    static constexpr std::array rates{.25,.5,1.,2.,4.,8.};
+    PlaneFlight() : PlaneFlight(Aircraft{}) {}
+    explicit PlaneFlight(Aircraft aircraft);
+
+    Aircraft design;
+    Phase phase=Phase::ready;
+    bool paused=false,automatic=true,stalled=false;
+    int rate=2;
+    double x=0,y=0,z=0,vx=0,vy=0,vz=0;
+    double pitch=0,bank=0,heading=0,pitchTarget=0,bankTarget=0;
+    double throttle=1,fuel=0,thrust=0,lift=0,drag=0,alpha=0; // kg, N, degrees
+    std::uint64_t steps=0,fraction=0;
+    double seconds() const { return double(steps)/hz; }
+    double speed() const { return std::hypot(vx,vy,vz); }
+    double mass() const { return design.dryMass()+fuel; }
+    bool done() const { return phase==Phase::landed || phase==Phase::crashed; }
+    bool success() const { return phase==Phase::landed; }
+    bool onRunway() const { return x>=runwayStart && x<=runwayEnd && std::abs(z)<=runwayHalfWidth; }
+
+    void launch();
+    void adjust(double power,double pitchDegrees,double bankDegrees=0);
+    void setAutopilot(bool enabled);
+    void advance(std::chrono::nanoseconds elapsed);
+private:
+    void guide();
+    void step();
+};
+
+namespace aircraftState {
+void write(StateWriter&,const Aircraft&);
+void write(StateWriter&,const PlaneFlight&);
+Aircraft readAircraft(StateReader&);
+PlaneFlight readFlight(StateReader&);
+}
+} // namespace solar

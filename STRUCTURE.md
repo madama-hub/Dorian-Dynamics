@@ -2,9 +2,18 @@
 
 **Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
 
+## The space center in 0.27
+
+- [main.mm](Perihelion/app/main.mm) opens the window and translates keyboard input into actions. [atlas.mm](Perihelion/app/atlas.mm) decides which scene owns each action. [spaceport.mm](Perihelion/app/spaceport.mm) draws the campus, workshop interiors and airfield. The campus shares one camera between drawing and click detection.
+- [builder.mm](Perihelion/app/builder.mm) and [aviation.mm](Perihelion/app/aviation.mm) edit temporary designs. [rocket.hpp](Perihelion/simulation/rocket.hpp) and [aircraft.hpp](Perihelion/simulation/aircraft.hpp) hold the physical parts. Rolling out creates a flight. Canceling restores the previous scene.
+- [aircraft.cpp](Perihelion/simulation/aircraft.cpp) computes runway and airborne dynamics. [aircraft_models.cpp](Perihelion/app/aircraft_models.cpp) builds the geometry. [landscape.mm](Perihelion/app/landscape.mm) positions the vehicle from its simulated pose.
+- [flight_map.mm](Perihelion/app/flight_map.mm) reads position and velocity and draws the instantaneous Earth orbit. [checkpoint.mm](Perihelion/app/checkpoint.mm) handles designs and flight checkpoints. [The walkthrough](Perihelion/experiments/01-solar-system/SPACE-CENTER.md) links each choice to a measurement.
+
+The synthetic examples further down explain the foundational code. They run in separate experiments and fixtures. The spaceflight app has no binary editor or sandbox switch.
+
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.25 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.27 belong to episode 01.
 
 ```text
 Dorian Dynamics/
@@ -53,7 +62,7 @@ Perihelion/
 └── .venv/                    Local Python environment, CMake and plotting tools
 ```
 
-Saved `.perihelion` snapshots are personal simulation data. Put them wherever you choose outside generated folders. They are excluded from Git. Open them in Finder or from the application's File menu.
+Saved `.perihelion` snapshots and `.perirocket` designs are personal simulation data. Put them wherever you choose outside generated folders. They are excluded from Git. Open them in Finder or from the application's File menu.
 
 The installed `Perihelion.app` is a macOS application bundle. Finder presents it as one icon. Inside it, `Contents/MacOS/Perihelion` is the compiled executable, `Contents/Resources` contains the icon and `Info.plist` describes the app to macOS. You can run it without Python or a Terminal window. The separate `build/Perihelion.app` is a build product. Running the install command copies the latest version into the project folder. Quit an older running copy before opening an updated one.
 
@@ -75,7 +84,7 @@ A `.hpp` header tells other files what types and operations exist. A `.cpp` file
 
 - [Continuous flight](Perihelion/experiments/01-solar-system/CONTINUOUS-FLIGHT.md) follows the default rocket through the whole application.
 - [Rocket data](Perihelion/simulation/rocket.hpp) and [mass calculations](Perihelion/simulation/rocket.cpp) serve both the [editor](Perihelion/app/builder.mm) and the flight solver. The editor holds a draft until rollout.
-- [World](Perihelion/app/world.cpp) provides the terrain and height query. [Landscape](Perihelion/app/landscape.mm) transforms the globe, vehicle and port into the chase camera frame. [Models](Perihelion/app/models.cpp), [effects](Perihelion/app/effects.cpp) and [lighting](Perihelion/app/lighting.cpp) feed [Metal](Perihelion/app/gpu.mm) or the [CPU fallback](Perihelion/app/raster.cpp).
+- [World](Perihelion/app/world.cpp) provides the terrain and height query. [Landscape](Perihelion/app/landscape.mm) transforms the globe, vehicle and port into the chase camera frame. [Models](Perihelion/app/models.cpp), [effects](Perihelion/app/effects.cpp) and [lighting](Perihelion/app/lighting.cpp) feed [Metal](Perihelion/app/gpu.mm) or the [CPU fallback](Perihelion/app/raster.cpp). [Weather](Perihelion/app/weather.cpp) generates the spherical cloud and haze layer and surface detail tile. [Metal shaders](Perihelion/app/gpuShaders.hpp) interpolate normals and blend the terrain texture according to slope.
 - [Attitude](Perihelion/simulation/attitude.hpp) advances a rigid body's spin. [Atmosphere](Perihelion/simulation/atmosphere.hpp) supplies density, drag and heating. [Orbital flight](Perihelion/app/orbital_flight.mm) owns the temporary solar timeline during 3D coast.
 
 - [`ground.cpp`](Perihelion/simulation/ground.cpp) advances the small hop vehicle and defines the terrain. [`ground.mm`](Perihelion/app/ground.mm) draws the site and handles flight controls.
@@ -111,6 +120,7 @@ To trace a result independently, start with [the derivation](Perihelion/experime
 
 - [`main.mm`](Perihelion/app/main.mm) is the desktop entry point. It opens the window, installs the menu and routes timer ticks, keys, drags and gestures. `.mm` means Objective-C++. The same file can call Apple's AppKit methods and C++ objects directly.
 - [`scene.hpp`](Perihelion/app/scene.hpp) and [`scene.cpp`](Perihelion/app/scene.cpp) contain `Insertion`, `Playback`, `Camera` and `View`. Playback decides how many fixed steps are due. Camera stores where you are looking. View projects world positions into screen coordinates for this frame. These classes are plain C++ and can be tested without opening a Mac window.
+- [`checkpoint.mm`](Perihelion/app/checkpoint.mm) packages designs and format 8 mission saves. [`flight_state.cpp`](Perihelion/simulation/flight_state.cpp) restores flight phases and solver clocks. [`state_io.hpp`](Perihelion/simulation/state_io.hpp) reads and writes bounded fields in little-endian order. [`resume.mm`](Perihelion/app/tests/resume.mm) verifies resumption in a separate process.
 - [`solar_snapshot.hpp`](Perihelion/app/solar_snapshot.hpp) and [`solar_snapshot.cpp`](Perihelion/app/solar_snapshot.cpp) save the map and solar clock as format 4, format 5 for simple probe flights, format 6 with impulses and format 7 for launch handoffs. [`Timeline::restore`](Perihelion/simulation/solar.cpp) validates the daily history and replays the current partial day. [`Info.plist.in`](Perihelion/app/Info.plist.in) declares the Finder file type.
 - [`snapshot.hpp`](Perihelion/app/snapshot.hpp) and [`snapshot.cpp`](Perihelion/app/snapshot.cpp) store and validate sandbox snapshots as versioned text. [`snapshot_file.mm`](Perihelion/app/snapshot_file.mm) handles atomic writes and file loading with macOS Foundation. The file picker stays in `main.mm`.
 - [`display.hpp`](Perihelion/app/display.hpp) and [`display.mm`](Perihelion/app/display.mm) define the on-screen controls, convert clicks into actions and draw the map. The same button rectangles drive drawing and hit detection.
@@ -161,7 +171,7 @@ Each path creates its own simulation from the same starting data. The live app d
 | Change gravity or the integrator | `engine/src/binary.cpp` | Force and Verlet tests, then circular accuracy |
 | Create a different physical scenario | A new fixture beside `circle.hpp` | Derive a new independent reference |
 | Change playback speeds | `app/scene.hpp` | Timeline and snapshot tests |
-| Change the saved data format | `app/solar_snapshot.cpp` or `app/snapshot.cpp` | Round-trip, version and corruption checks |
+| Change the saved data format | `app/checkpoint.mm`, `simulation/flight_state.cpp`, `app/solar_snapshot.cpp` or `app/snapshot.cpp` | Round-trip, version and corruption checks |
 | Change zoom sensitivity or viewing angle | `app/scene.cpp` and `app/main.mm` | Camera tests, pause and drag |
 | Change the planet colors | `app/spheres.cpp` | Render the system and close-up views |
 | Change labels and overlay placement | `app/display.mm` | Inspect the small-window and default views |

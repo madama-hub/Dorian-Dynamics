@@ -7,6 +7,7 @@
 #include <chrono>
 
 namespace solar {
+namespace flightState { struct Private; }
 // Hypothetical staged vehicle on a nonrotating spherical Earth. The pad is
 // on +x. Local up follows the radius, and downrange initially points along +y.
 struct Ascent {
@@ -61,11 +62,18 @@ struct Ascent {
     void advance(std::chrono::nanoseconds wallTime);
 
 private:
+    friend struct flightState::Private;
+    // Stored numerically in saved flights. Append new codes at the end.
+    enum class Failure {
+        none, aborted, badDesign, liftoff, impact, timeout, empty, transverse,
+        low, high, impulse, insufficientFuel, count
+    };
+    Failure failure=Failure::none;
     int active=0;
     double dry=0, reserve=0; // attached dry mass and propellant above this stage
     std::uint64_t steps=0, fraction=0;
     void attach(int index);
-    void fail(const char* explanation);
+    void fail(Failure code);
     double commandedThrust() const;
     perihelion::Vec3 turn(double fuelUsed);
     void readAngles();

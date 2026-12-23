@@ -3,6 +3,9 @@
 #include "gpu.hpp"
 #include "effects.hpp"
 #include "lighting.hpp"
+#include "weather.hpp"
+#include "aviation.hpp"
+#include "spaceport.hpp"
 #include "drawing.hpp"
 
 #include <cstdlib>
@@ -43,6 +46,29 @@ struct Frame {
 
 Frame frame(const Atlas& a) {
     Frame f;
+    if (a.atCenter()) {
+        f.size=f.framing=130;
+        return f;
+    }
+    if (a.airframe || a.plane) {
+        const auto& design=a.airframe?*a.airframe:a.plane->design;
+        f.framing=f.size=std::max(solar::airframes[design.airframe].length,solar::wings[design.wing].span);
+        if (!a.airframe) {
+            const auto& s=*a.plane;
+            f.time=s.seconds();
+            f.place.altitude=s.y;
+            const double yaw=s.heading*rad,p=s.pitch*rad,b=s.bank*rad;
+            const V forward{std::cos(yaw),0,std::sin(yaw)},right{-std::sin(yaw),0,std::cos(yaw)};
+            const V up{0,1,0};
+            const auto vertical=std::cos(p)*up-std::sin(p)*forward;
+            f.pose.x=std::cos(p)*forward+std::sin(p)*up;
+            f.pose.y=std::cos(b)*vertical+std::sin(b)*right;
+            f.pose.z=std::cos(b)*right-std::sin(b)*vertical;
+            const double pivot=solar::landingGears[design.gear].height+.1;
+            f.pose.base=V{s.x,s.y,s.z}+pivot*(up-f.pose.y);
+        }
+        return f;
+    }
     if (a.blueprint) {
         f.rocket=&*a.blueprint;
     } else if (a.exploring) {
@@ -115,20 +141,27 @@ Frame frame(const Atlas& a) {
 
 Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     const auto& chase=a.chase;
-    const bool centered=a.blueprint || a.exploring || a.cinematic;
+    if (a.atCenter()) return spaceport::camera(width,height);
+    const bool aircraft=a.airframe || a.plane;
+    const bool centered=a.assembling() || aircraft || a.exploring || a.cinematic;
     const double cx=width*.5+(centered?0:105*scale);
     const double cy=height*.5+(centered?0:15*scale);
-    const double focus=height*1.11;
-    const V target=f.pose.base+(f.size-.51*f.framing)*f.pose.y+V{0,f.size*chase.lift,0};
-    const double span=std::max(80.,height-(centered?215:322)*scale);
+    const double focus=height*1.035;
+    const V target=f.pose.base+(aircraft?1.5:f.size-.51*f.framing)*f.pose.y+V{0,f.size*chase.lift,0};
+    double span=std::max(80.,height-(a.blueprint?253:centered?215:322)*scale);
+    if (a.airframe) span=std::min(span,width-2*std::clamp(width*.248,198*scale,248*scale)-45*scale);
     const double zoom=a.exploring?std::min(2.,chase.zoom):chase.zoom;
-    const double distance=zoom*f.framing*focus/(span*(a.blueprint?.90:.85));
-    const double yaw=chase.yaw;
+    double distance=zoom*f.framing*focus/(std::max(80.,span)*(a.airframe?.98:aircraft?.73:a.blueprint?.90:.85));
+    if (a.assembling()) distance=std::min(distance,a.airframe?88.:std::max(115.,2.55*f.size));
+    const double yaw=chase.yaw-(a.plane && !a.airframe?a.plane->heading*rad:0.);
     // Keep the horizon in the upper half of the frame as the limb drops.
-    const double pitch=std::clamp(chase.elevation+.26*std::clamp(f.place.altitude/250000.,0.,1.),-1.49,1.52);
+    const double pitch=std::clamp(chase.elevation+.38*std::clamp(f.place.altitude/250000.,0.,1.),-1.49,1.52);
     const V back={std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch)};
     V eye=target+distance*back;
-    if (f.place.altitude<8000) {
+    if (a.assembling() || aircraft) {
+        eye.y=std::max(.4,eye.y);
+        if (a.airframe) eye.y=std::min(eye.y,55.);
+    } else if (f.place.altitude<8000) {
         const auto& p=f.place;
         const V foot=normalized(world::radius(p.body)*p.up+eye.x*p.east+eye.z*p.south);
         eye.y=std::max(eye.y,1.4+world::height(p.body,foot));
@@ -160,9 +193,9 @@ struct Site {
         if (height==h && simple==low) return;
         height=h;
         simple=low;
-        launch.faces.clear();
-        landing.faces.clear();
-        buildings.faces.clear();
+        launch.clear();
+        landing.clear();
+        buildings.clear();
         pad(launch,h,false,low);
         pad(landing,0,true,low);
         port(buildings,low);
@@ -175,7 +208,7 @@ struct Stack {
     int index=-1,highlight=-1;
     const Mesh& get(const solar::Rocket& r,int active,int selected) {
         if (design!=r || index!=active || highlight!=selected) {
-            mesh.faces.clear();
+            mesh.clear();
             rocket(mesh,r,active,selected);
             design=r;
             index=active;
@@ -189,7 +222,7 @@ template<class Renderer>
 void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
     const auto& pose=f.pose;
     const Mesh* ship;
-    Mesh exhaust,smoke;
+    Mesh exhaust,smoke,flash;
     if (f.rocket) {
         static thread_local Stack cache;
         ship=&cache.get(*f.rocket,f.active,a.blueprint?a.selectedStage:-1);
@@ -208,7 +241,7 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
                 falling.y=std::cos(.07*dt)*pose.y+std::sin(.07*dt)*pose.x;
                 falling.x=cross3(falling.y,pose.z);
                 buffer.draw(debris,falling);
-                separation(exhaust,dt);
+                separation(flash,dt);
             }
         }
     } else if (f.hopper) {
@@ -229,18 +262,73 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
             fabric.base=pose.base+(4.7*(1-extend))*pose.y;
             buffer.draw(recovery,fabric);
         }
-        plasma(exhaust,f.heat,f.time);
+        plasma(flash,f.heat,f.time);
     }
     padSmoke(smoke,pose.base,f.time,f.power);
     if (!smoke.faces.empty()) buffer.draw(smoke);
     if (f.place.altitude<110) buffer.draw(*ship,pose,Paint::shadow);
     buffer.draw(*ship,pose);
-    if (!exhaust.faces.empty()) buffer.draw(exhaust,pose,Paint::glow);
+    if (!exhaust.faces.empty()) buffer.draw(exhaust,pose,Paint::exhaust);
+    if (!flash.faces.empty()) buffer.draw(flash,pose,Paint::glow);
 }
 
 template<class Renderer>
-void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,const Mesh& ground) {
+void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,const Mesh& ground,const Weather& air) {
+    if (a.atCenter()) {
+        // The campus is a diorama. Grade its apron without altering the
+        // survey mesh used by the flight and ground contact models.
+        static const Mesh meadow=[&] {
+            Mesh m=ground;
+            auto grade=[](V& v) {
+                const double r=std::max(std::abs(v.x)/135.,std::abs(v.z)/82.);
+                const double t=std::clamp((r-1.)*.95,0.,1.);
+                v.y=-.12+(v.y+.12)*t*t*(3.-2.*t);
+            };
+            for (auto& f:m.faces) { grade(f.a); grade(f.b); grade(f.c); }
+            m.box({0,-.25,0},{269,.40,160},0x678050);
+            m.box({0,-.05,0},{244,.10,133},0x657583);
+            return m;
+        }();
+        static const Mesh buildings=[] {Mesh m; spaceport::campus(m); return m;}();
+        buffer.weather(air);
+        buffer.draw(meadow,{},Paint::terrain);
+        buffer.draw(buildings,{},Paint::shadow);
+        buffer.draw(buildings);
+        return;
+    }
+    if (a.assembling()) {
+        struct Room { Mesh walls,lights; explicit Room(bool plane) {spaceport::hangar(walls,lights,plane);} };
+        static const Room rocketBay(false),aircraftBay(true);
+        const auto& room=a.airframe?aircraftBay:rocketBay;
+        const auto scale=a.airframe?1.:std::max(1.25,f.size/38.);
+        const Transform t{{0,-.17*scale,0},{scale,0,0},{0,scale,0},{0,0,scale}};
+        buffer.draw(room.walls,t);
+        buffer.draw(room.lights,t,Paint::glow);
+        if (a.blueprint) return vehicle(buffer,a,f);
+    }
+    if (a.airframe || a.plane) {
+        if (!a.airframe) {
+            buffer.weather(air);
+            static const Mesh runway=[] { Mesh m; spaceport::field(m); return m; }();
+            buffer.draw(runway,{},Paint::terrain);
+        }
+        const auto& design=a.airframe?*a.airframe:a.plane->design;
+        static thread_local std::optional<solar::Aircraft> cached;
+        static thread_local Mesh airplane;
+        if(cached!=design) {
+            airplane.clear();
+            aviation::airplane(airplane,design);
+            cached=design;
+        }
+        if (f.place.altitude<500) buffer.draw(airplane,f.pose,Paint::shadow);
+        buffer.draw(airplane,f.pose);
+        return;
+    }
+    // From below the cloud deck, mountains must occlude the clouds.
+    const bool below=lens.eye.y<Weather::deckHeight;
+    if (below) buffer.weather(air);
     buffer.draw(ground,{},Paint::terrain);
+    if (!below) buffer.weather(air);
     if (f.place.body==3) {
         const auto pose=f.site();
         const double diameter=24*lens.focal/std::max(1.,norm(lens.eye-pose.base));
@@ -274,14 +362,19 @@ void draw(const Atlas& a,NSSize size) {
     const auto lens=camera(a,f,w,h,scale);
     const auto& bodies=a.orbital?a.orbital->time.run().state().bodies():a.bodies();
     const V solarDirection=normalized(bodies[0].position-bodies[f.place.body].position);
-    const auto sky=atmosphere(f.place,f.local(solarDirection));
-    const auto& field=world::terrain(f.place);
+    const bool studio=a.assembling() || a.atCenter() || a.plane;
+    auto sky=atmosphere(f.place,studio?normalized({-.5,.81,.38}):f.local(solarDirection));
+    if (a.assembling()) { sky.air=0; sky.stars=0; }
+    static const Mesh empty;
+    const auto& field=a.assembling() || a.plane?empty:world::terrain(f.place);
+    static thread_local Weather air;
+    air.update(w,h,f.place,lens,sky);
     static thread_local GPU gpu;
     static thread_local bool metal=std::getenv("PERIHELION_CPU")==nullptr;
     usedGPU=false;
     const unsigned* pixels=nullptr;
     if (metal && gpu.start(w,h,lens,sky)) {
-        render(gpu,a,f,lens,field);
+        render(gpu,a,f,lens,field,air);
         if (gpu.finish()) {
             pixels=gpu.data();
             usedGPU=true;
@@ -291,7 +384,7 @@ void draw(const Atlas& a,NSSize size) {
         metal=false;
         static thread_local Raster buffer;
         buffer.start(w,h,lens,sky);
-        render(buffer,a,f,lens,field);
+        render(buffer,a,f,lens,field,air);
         pixels=buffer.data();
     }
 

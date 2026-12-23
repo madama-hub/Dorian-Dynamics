@@ -6,6 +6,7 @@
 #include "../simulation/ground.hpp"
 #include "ascent.hpp"
 #include "entry.hpp"
+#include "aircraft.hpp"
 #include <optional>
 
 namespace viewer {
@@ -28,7 +29,11 @@ enum class Action {
     tank1,tank2,tank3,tank4,tank5,tank6,tank7,tank8,
     moreEngines,lessEngines,moreTanks,lessTanks,morePayload,lessPayload,autoStage,defaultRocket,
     separate, surfaceView, bankLeft, bankRight, resetView, rollLeft, rollRight,
-    followFlight, orbitalMap, abortAscent
+    followFlight, orbitalMap, abortAscent, resumeLast, spaceCenter, buildPlane, defaultPlane, pitchUp, pitchDown, keepOrbit,
+    aircraftPart1, aircraftPart2, aircraftPart3, aircraftPart4, aircraftPart5, aircraftPart6,
+    aircraftPart7, aircraftPart8, aircraftPart9, aircraftPart10, aircraftPart11, aircraftPart12,
+    aircraftPart13, aircraftPart14, aircraftPart15, aircraftPart16, aircraftPart17, aircraftPart18,
+    crewModule, surveyModule, cargoModule
 };
 
 constexpr Action follow(int number) {
@@ -49,8 +54,17 @@ struct Atlas : SolarSnapshot {
         }
         void scale(double delta,bool explore=false) { zoom=std::clamp(zoom*std::exp(delta),.17,explore?50000.:45.); }
     } chase;
+    std::optional<ChaseCamera> parkedChase;
     std::optional<solar::Rocket> blueprint;
     solar::Rocket design;
+    solar::Aircraft planeDesign;
+    std::optional<solar::Aircraft> airframe;
+    std::optional<solar::PlaneFlight> plane;
+    bool centerOpen=false, flightMap=false;
+    Camera flightCamera;
+    bool atCenter() const { return centerOpen && !editing(); }
+    bool assembling() const { return airframe || blueprint; }
+    bool flyingView() const { return !assembling() && (mission() || plane || ground); }
     int selectedStage=0;
     int launchInclination=0;
     bool exploring=false, cinematic=false;
@@ -62,7 +76,7 @@ struct Atlas : SolarSnapshot {
     std::optional<solar::Ascent> ascent;
     std::optional<solar::EntryFlight> entry;
     // A provisional launch keeps the old solar history intact until the
-    // player opens the map or completes the recovery.
+    // player accepts the orbit or completes the recovery.
     struct OrbitalView {
         solar::Timeline time;
         std::optional<solar::Rocket> vehicle;
@@ -73,13 +87,13 @@ struct Atlas : SolarSnapshot {
         static constexpr std::array rates{1,2,4,8,16,32,64,128,256,512,1024};
         int rate() const { return rates[rateIndex]; }
         double seconds() const { return time.flightSeconds()-startTime; }
-        explicit OrbitalView(const solar::Timeline& source) : time(source) {}
+        explicit OrbitalView(solar::Timeline source) : time(std::move(source)) {}
     };
     std::optional<OrbitalView> orbital;
     std::optional<solar::Rocket> mapVehicle;
     int mapStage=0;
     bool mission() const { return ascent || entry || orbital; }
-    bool surface() const { return mission() || ground || blueprint || exploring; }
+    bool surface() const { return mission() || ground || assembling() || plane || exploring; }
     bool editing() const { return draft || plan || surface(); }
     Camera previousCamera;
     bool local() const { return draft.has_value() || craftView; }

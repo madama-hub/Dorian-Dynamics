@@ -13,3 +13,5 @@ __pycache__/
 
 # User-created simulation snapshots
 *.perihelion
+*.perirocket
+*.periplane

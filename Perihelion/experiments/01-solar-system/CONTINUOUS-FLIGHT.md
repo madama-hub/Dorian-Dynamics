@@ -14,7 +14,7 @@ open -n Perihelion/Perihelion.app --args --flight
 2. **F** accelerates time, **S** slows it and **Space** pauses. The default 4× speed takes just under four minutes to reach orbit. Stay at 4× around T+150 s to see the booster drop, then try 32× for the coast.
 3. At insertion the camera continues following the upper stage. The orbital altitude readout now includes perigee and apogee. Equal values indicate a circular orbit at that instant. Accelerate time to watch sunrise and sunset.
 4. **D** previews deorbit from the current state. **Return** fires the impulse, separates the capsule visually and starts guided descent. The simulation reduces time acceleration during entry and landing. The parachute deploys when both height and speed permit. **Return** at touchdown finishes the mission and retires the flight.
-5. For a transfer instead, **M** or **Return** in orbit commits the flight and opens the orbital map. **B** commits and opens the maneuver planner. **Z** in the spacecraft map resumes the external view. Before accepting a launch, **Esc** in orbit discards the new flight. **Esc** during descent cancels descent first. Keeping a new launch or finishing a return replaces the previous spacecraft and later timeline history.
+5. For a transfer instead, **M** toggles the [live trajectory](SPACE-CENTER.md) throughout flight. **K** or **Return** in orbit commits the flight to the solar timeline. **B** commits and opens the maneuver planner. **Z** in the spacecraft map resumes the external view. Before accepting a launch, **Esc** in orbit discards the new flight. **Esc** during descent cancels descent first. Keeping a new launch or finishing a return replaces the previous spacecraft and later timeline history.
 
 **W** opens the assembly editor. Alternatively, start with `--builder`. **O** on the map goes directly to the configured rocket. **V** opens the separate 90 m landing-range exercise. **U** on a selected planet or the Moon inspects its surface. Only Earth hosts flight missions.
 
@@ -102,4 +102,42 @@ On the development Mac, the reference rocket reached **284.263 km** at **7,734.8
 
 The free symmetric top's angular velocity error after one second fell from 6.51 × 10⁻⁴ to 1.63 × 10⁻⁴ and 4.07 × 10⁻⁵ rad/s as steps shrank from 1/16 to 1/32 and 1/64 s. The roughly fourfold reduction is consistent with second-order integration. This isolates rotational integration. Independent validation of a complete ascent and reentry is still open.
 
-At 1280 × 800, the first 32-frame moving ascent sample after two warmup frames gave median/p95 times of 17.87/18.82 ms on Metal and 19.35/23.88 ms with `PERIHELION_CPU=1`. This offscreen test includes drawing and readback. It does not measure sustained window refresh. New launch designs and active local scenes live in memory. The existing orbital snapshot format stores the accepted orbital state and burns. A reopened orbital snapshot uses a generic spacecraft for 3D viewing.
+At 1280 × 800, the first 32-frame moving ascent sample after two warmup frames gave median/p95 times of 17.87/18.82 ms on Metal and 19.35/23.88 ms with `PERIHELION_CPU=1`. This offscreen test includes drawing and readback. It does not measure sustained window refresh. In 0.25 launch designs and local scenes lived in memory. Earlier orbital files store the state and burns and show a generic spacecraft after reopening.
+
+## 0.26 · Resume the same mission
+
+In assembly, **⌘S** records the chosen parts. In flight, **⌘S** records the state of the complete mission, including the active stage and current camera. Choose **File → Resume Last Flight** after a normal quit in flight or **⌘O** for a named checkpoint. At the orbital handoff a saved provisional launch still has its original map underneath it. Accept with **M** or discard with **Esc**. [Inspect the file format and restart checks](../../app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026).
+
+## 0.26 graphics pass
+
+The visual reference was the Earth horizon and lunar terrain in the [Spaceflight Simulator 2 Graphics Demo](https://store.steampowered.com/app/4818830/Spaceflight_Simulator_2_Graphics_Demo/). Perihelion generates its own surfaces, clouds and vehicle lighting. The app uses no files or code from that installation.
+
+**Why the horizon curves.** [Weather](../../app/weather.cpp) casts a normalized ray $d$ from the camera. For a spherical datum of radius $R$ and an eye at distance $r$ from the center, the tangent ray has vertical component $-\sqrt{1-(R/r)^2}$. The normalized direction changes with both pixel coordinates. Using only the screen row would give a straight band across the curved planet. Two falloff rates around the tangent give the bright inner edge and outer haze. They approximate appearance and do not enter the density model used for drag.
+
+**Why the clouds move relative to the ground.** We intersect each camera ray with a second sphere at $R+5700$ m. A camera inside this shell sees the exit point. A camera above it sees the near intersection. A fixed turbulence field, generated from integer hashes with seed offset 73191, is sampled in planet coordinates. Looking down, a second query traces from the spherical ground toward the Sun for the shadow. The field is static and illustrative. The shadow ignores local relief. Samples are computed at half width and half height, then interpolated. The orbital chart keeps a cheaper cloud tint.
+
+**How the materials work.** [World geometry](../../app/world.cpp) shares normals at neighboring vertices. [The shader](../../app/gpuShaders.hpp) blends three projections of a procedural tile according to surface slope. This keeps lunar cliffs from stretching a single texture. [The vehicle](../../app/models.cpp) uses radial normals for smooth tanks and sharp changes at seams. [Exhaust](../../app/effects.cpp) uses luminous, nested shells driven by the flight clock, throttle and altitude. Metal uses four coverage samples per pixel on supported GPUs. The CPU fallback draws the same cloud layer and exhaust geometry with simpler shading. Water remains solid. The terrain is synthetic and the clouds have no weather dynamics or physical mass.
+
+### Repeat on the Mac
+
+Run from the root after configuring CMake. Use an unused movie name for each export.
+
+```sh
+source Perihelion/.venv/bin/activate
+cmake --build Perihelion/build --parallel --target PerihelionApp render_tests flight_film
+mkdir -p Perihelion/build/metal-look
+cd Perihelion/build/metal-look
+../render_tests continuous
+../render_tests flight
+../flight_film Perihelion-0.26-Flight.mp4
+```
+
+The first command-line flight saves `orbit-clean.png` and `Low-Earth-orbit.perihelion`. The second saves the pad, the Moon, staging, entry and other views. The silent movie contains 696 simulator frames at 24 fps. Playback compresses flight time across 29 seconds.
+
+| Offscreen ascent at 1280 × 800 | Median | 95th percentile |
+| --- | ---: | ---: |
+| 0.25 Metal, earlier run | 17.87 ms | 18.82 ms |
+| 0.26 Metal, graphics pass | 23.56 ms | 24.90 ms |
+| 0.26 CPU fallback, graphics pass | 34.89 ms | 47.69 ms |
+
+Each row covers 32 moving frames after two warmup frames and includes drawing and readback. The CPU sample overlapped the tail of a film export. Treat the values as individual observations. Window refresh, sustained thermal performance and orbital-view timings remain unmeasured. Both renderers passed the continuous flight and controls checks. The orbital state was unchanged by rendering. The direct return reached the same 1,428.15 m terrain at 7.84 m/s.

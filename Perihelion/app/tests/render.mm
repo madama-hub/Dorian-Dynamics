@@ -68,7 +68,7 @@ static void fileTest() {
     NSURL* url = [NSURL fileURLWithPath:@"roundtrip.perihelion"];
     saveFile(url,source);
     Display session;
-    openFile(url,session);
+    openFile(url,session,true);
     if (!session.playback.paused() ||
         Snapshot::encode(session.playback,session.camera)!=Snapshot::encode(p,c))
         throw std::runtime_error("File round trip");
@@ -206,7 +206,7 @@ static void addBodies() {
             auto url=[NSURL fileURLWithPath:@"multibody.perihelion"];
             saveFile(url,d);
             Display opened;
-            openFile(url,opened);
+            openFile(url,opened,true);
             if (opened.playback.simulation().bodies()!=d.playback.simulation().bodies())
                 throw std::runtime_error("Mac save with added bodies");
         }
@@ -428,13 +428,17 @@ static void solarFiles() {
     opened.atlas->time.advance(std::chrono::seconds(2));
     opened.perform(Action::latest);
     if (opened.atlas->bodies()!=end) throw std::runtime_error("Lost later history");
-    opened.perform(Action::cancel);
+    opened.perform(Action::atlas);
     if (Snapshot::encode(opened.playback,opened.camera)!=sandbox)
         throw std::runtime_error("Solar load affected sandbox");
     auto old=[NSURL fileURLWithPath:@"sandbox-control.perihelion"];
     saveFile(old,opened);
     openFile(url,opened);
-    openFile(old,opened);
+    rejected=false;
+    try { openFile(old,opened); } catch (const std::invalid_argument&) { rejected=true; }
+    if (!rejected || !opened.atlas || opened.atlas->encode()!=saved)
+        throw std::runtime_error("Historical study opened in spaceflight mode");
+    openFile(old,opened,true);
     if (opened.atlas || !opened.parkedAtlas || opened.parkedAtlas->encode()!=saved)
         throw std::runtime_error("Mixed session loading");
     std::cout << "Atomic file round trip, detached worlds and failed load recovery passed\n";
@@ -511,9 +515,9 @@ static void solarAtlas() {
     d.perform(follow(7));
     if (d.atlas->inner || d.atlas->selected!=6) throw std::runtime_error("Outer selection");
     click(130,46);
-    if (d.atlas || saved!=Snapshot::encode(d.playback,d.camera) || !d.playback.reversing() ||
+    if (!d.atlas || !d.atlas->atCenter() || saved!=Snapshot::encode(d.playback,d.camera) || !d.playback.reversing() ||
         solar::initialState()!=original) throw std::runtime_error("Reference changed run");
-    d.perform(Action::atlas);
+    d.perform(Action::inner);
     if (!d.atlas->time.paused() || d.atlas->bodies()!=current) throw std::runtime_error("Lost solar run");
     d.perform(Action::reset);
     if (d.atlas->bodies()!=original || d.atlas->time.paused()) throw std::runtime_error("Solar restart");
@@ -641,6 +645,14 @@ static void continuousFlight() {
     d.perform(Action::faster);
     missionView::advance(a,seconds(350));
     capture(d,@"coast.png",1280,800);
+    // Keep an inspectable, directly reopenable frame of the same orbit.
+    const auto atCoast=a.orbital->time.displayCraft();
+    saveFile([NSURL fileURLWithPath:@"Low-Earth-orbit.perihelion"],d);
+    d.perform(Action::hide);
+    capture(d,@"orbit-clean.png",1600,960);
+    d.perform(Action::hide);
+    if (a.orbital->time.displayCraft()!=atCoast)
+        throw std::runtime_error("Drawing the atmosphere changed the orbit");
     d.perform(Action::returnMission);
     if (!a.entry || !a.entry->valid) throw std::runtime_error("Default return unavailable");
     d.perform(Action::groundLaunch);
@@ -744,7 +756,7 @@ static void flightControls() {
     d.perform(Action::exitGround);
     if (!a.orbital || a.orbital->time.displayCraft()!=moving) throw std::runtime_error("Cancel descent");
     d.perform(Action::insertionTime);
-    d.perform(Action::orbitalMap);
+    d.perform(Action::keepOrbit);
     if (!a.craftView || a.orbital || a.time.displayCraft()!=handoff) throw std::runtime_error("Map handoff");
     d.perform(Action::followFlight);
     if (!a.orbital || !a.orbital->vehicle) throw std::runtime_error("Return to 3D flight");

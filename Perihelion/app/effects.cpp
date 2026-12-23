@@ -25,18 +25,38 @@ void puff(Mesh& m,V p,double r,Color color) {
 // randomness or particle system feeds forces back to the integrator.
 void plume(Mesh& m,V nozzle,double radius,double t,double power,double h) {
     if (power<=0) return;
-    const double length=radius*(6+12*power)*(.94+.06*std::sin(t*31+nozzle.x));
+    // A family of nested translucent shells approximates an emissive
+    // volume. Both faces contribute and the solid depth buffer occludes
+    // them. The cone broadens at altitude as ambient pressure falls.
     const double expansion=1-std::exp(-std::max(0.,h)/22000.);
-    auto at=[&](double u){return nozzle+V{0,-length*u,0};};
-    m.cylinder(at(0),at(.16),radius*.91,radius*1.12,0xbdf1ff);
-    m.cylinder(at(.16),at(.38),radius*1.12,radius*.84,0xfff9cb);
-    m.cylinder(at(.38),at(.88),radius*.84,.01,0xffc054);
-    for (int k=0;k<13;++k) {
-        double angle=tau*k/13;
-        const double flicker=.86+.14*std::sin(t*19+k*53);
-        const auto tip=at(1.05*flicker)+radial(radius*(.16+1.6*expansion),0,angle);
-        m.tri(at(.28)+radial(radius,0,angle),at(.28)+radial(radius,0,angle+.36),tip,
-              fade(0xff8531,0x71b9ff,expansion));
+    const double length=radius*(9+19*power)*(.97+.03*std::sin(t*31+nozzle.x));
+    const Color warm=fade(0xff7629,0x829eff,expansion);
+    constexpr int sides=10,bands=9;
+    for (int layer=0;layer<5;++layer) {
+        const double q=layer*.25,spread=.55+q*(2.5+expansion*3.);
+        auto point=[&](int side,int band) {
+            const double a=tau*side/sides,u=double(band)/bands;
+            const double noise=1+u*(.13*std::sin(3*a+t*21+band)+.09*std::cos(a-t*15+layer));
+            const double width=radius*(.75*(1-u)+spread*(.17+.77*std::sin(u*2.6)))*noise;
+            return nozzle+radial(width,-u*length*(1+.28*q)*noise,a);
+        };
+        auto color=[&](int i) {
+            const double u=double(i)/bands;
+            const auto c=fade(0x90dfff,warm,std::clamp(2.6*u+.65*q,0.,1.));
+            const double shock=1+.13*std::cos(24*u-t*12);
+            const double intensity=(1-u)*(1-u)*std::exp(-2.95*q)*power*shock;
+            return c|(unsigned(std::clamp(156*intensity,0.,255.))<<24);
+        };
+        for(int i=0;i<bands;++i) {
+            const Color bottom=color(i+1),top=color(i);
+            for (int j=0;j<sides;++j) {
+                const auto a=point(j,i),b=point(j+1,i),c=point(j+1,i+1),d=point(j,i+1);
+                m.faces.push_back({a,b,c,top});
+                m.colors.push_back({top,top,bottom});
+                m.faces.push_back({a,c,d,bottom});
+                m.colors.push_back({top,bottom,bottom});
+            }
+        }
     }
 }
 

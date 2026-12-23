@@ -22,6 +22,7 @@ struct SolarSnapshot {
     static constexpr std::string_view launchHeader =
         "Perihelion 7 | solar + ascent state + impulses | SSB ICRF SI | JD TDB | velocity Verlet + RK4 | LE64\n";
     std::string encode() const;
+    std::string encodeTimeline(const solar::Timeline& clock) const;
     static SolarSnapshot decode(std::string_view data);
 };
 } // namespace viewer

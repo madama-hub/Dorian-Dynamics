@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.25 · 23 December 2026 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.27 · [Measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -30,7 +30,13 @@
 
 **Implemented in 0.11 through 0.15.** [The connected exercise](experiments/01-solar-system/FLIGHT.md) joins a two-stage launch, orbital transfer and capsule return. The small landing-range vehicle has separate manual and automatic controls. The orbital planner predicts one ideal impulse at a time, records executed Cartesian changes and can locate the next apsis to plan circularization. Launch and descent use separate nonrotating Earth models with illustrative atmosphere and drag. Local scenes hold the world clock until the user accepts the result. The launch handoff transfers full position and velocity at a whole solar step. The orbital probe still uses gravity alone between ideal impulses.
 
-**Implemented in 0.16 through 0.25.** [Continuous flight](experiments/01-solar-system/CONTINUOUS-FLIGHT.md) adds configurable rockets, an adaptive globe, native Metal rendering, shared atmospheric equations, torque-controlled 3D ascent, automatic orbital handoff and terrain-aware return. The solar timeline used in the chase view is provisional. Opening the map or planner accepts the result. Orbital snapshots currently store the achieved state and impulses, without the vehicle design.
+**Implemented in 0.16 through 0.25.** [Continuous flight](experiments/01-solar-system/CONTINUOUS-FLIGHT.md) adds configurable rockets, an adaptive globe, native Metal rendering, shared atmospheric equations, torque-controlled 3D ascent, automatic orbital handoff and terrain-aware return. The solar timeline used in the chase view is provisional. Opening the map or planner accepts the result. Format 7 stores the achieved state and impulses.
+
+**Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
+
+**Implemented in 0.27.** [Sage Flats](experiments/01-solar-system/SPACE-CENTER.md) separates rocket and aircraft assembly. A vehicle design describes the parts. A local flight owns its own clock and state. A read-only trajectory view can follow a vehicle through launch, insertion and return. The user explicitly keeps an orbit before it replaces the previous solar flight. The original gravity exercises remain outside the game.
+
+**0.26 graphics pass.** [The chase view](experiments/01-solar-system/CONTINUOUS-FLIGHT.md#026-graphics-pass) computes the atmospheric limb and cloud layer in C++ from the camera and planet. Terrain, cloud shadows, surface material and emissive exhaust are generated locally. Metal handles multisampling, lighting and texture filtering. The software renderer keeps a simpler material model. Flight dynamics and checkpoint formats are unchanged by this pass.
 
 **Camera geometry.** [The Moon view](app/lunar.mm) projects the Sun from the same ten-body state using the [IAU nominal solar radius](https://www.iau.org/common/Uploaded%20files/IAUGA2015-Resolution-B3-recommended-nominal-conversion.pdf#page=2) of $6.957\times10^8$ m with a minimum marker size. **L** follows the Sun with an angular offset so the disk clears Earth. **K** places the camera along the current Earth-to-Moon vector and rolls it to make relative motion horizontal. It then holds that orientation. The Moon label uses its own projected center as anchor. If the Moon is farther away and the projected marker disks overlap, Earth smoothly fades to 45% opacity at full overlap. This makes the Moon visible through the enlarged Earth marker. It is a display aid, with no eclipse or shadow model.
 
@@ -52,7 +58,7 @@ Local inspection found an arm64 MacBook Pro with an M1 Pro, six performance and 
 
 The [solar session](simulation/solar.hpp) gives the mission-free world its own dated clock and explicit frame. The sandbox retains its original clock. The first probe has its own state alongside the massive sources. Future flight planning can use a copy and send timed commands to the live session. The [detailed design](engine/ARCHITECTURE.md) covers future resource routing, event ordering and replay.
 
-This diagram shows the target application. Version 0.25 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
+This diagram shows the target application. Version 0.27 uses the same engine for the interactive map and the command-line binary benchmark, with independent analysis of recorded states. No graphics library enters the solver.
 
 ```text
       Interactive map                  Batch runner
@@ -91,7 +97,7 @@ A 24 fps and a 60 fps replay should use the same trajectory file. Changing the c
 
 ### Folder map
 
-The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.25. The map below also includes future directories. The solar session handles time and checkpoints independently of the sandbox. A general mission layer is future work.
+The [current folder tour](../STRUCTURE.md) describes the source and build products in 0.27. The map below also includes future directories. The solar session handles time and checkpoints independently of the sandbox. A general mission layer is future work.
 
 ```text
 Perihelion/
@@ -208,7 +214,11 @@ The stage 1 and 2 binary checks passed in 0.1. The stage 3 [Kepler and energy ch
 
 7. **Fly and maneuver · milestones 0.11–0.15.** The focused exercise covered launch, a delayed burn, rewind across ignition, a second burn at apogee, entry and parachute landing. The reported values are observations for synthetic vehicles. Independent physical validation remains open.
 
-8. **Build and fly continuously · 0.16–0.25.** A reference vehicle goes from its pad into orbit, coasts using all ten bodies and returns without opening the map. The next verification priorities are snapshot replay and independent trajectory validation.
+8. **Build and fly continuously · 0.16–0.25.** A reference vehicle goes from its pad into orbit, coasts using all ten bodies and returns without opening the map. Independent trajectory validation remains open.
+
+9. **Resume a mission · 0.26.** Reopen a named checkpoint or a quit recovery copy, resume from the same physics step and compare the result with an uninterrupted flight.
+
+10. **Design and track vehicles · 0.27.** Compare aircraft wings, save the design, fly a guided takeoff and reopen it. Track a rocket through insertion with the map open. [Measured results](experiments/01-solar-system/SPACE-CENTER.md#reproduce-the-checks)
 
 | Stage | What we learn | Proposed evidence for advancing |
 | --- | --- | --- |
@@ -234,7 +244,7 @@ The nine-body catalogue is complete for the declared Sun-plus-eight-system model
 
 ### How missions should play
 
-These are design goals for future missions. The synthetic sandbox and the Solar System both run independently in 0.25.
+These are design goals for future missions. Synthetic studies have their own tests. The app opens at the space center.
 
 Consider a player trying to reach Mars. They choose a vehicle and departure date, then drag a planned burn along the orbit. As they adjust its direction and duration, the map updates the predicted closest approach, arrival speed and propellant remaining. A flyby and an arrival with enough fuel to enter orbit are different achievements.
 

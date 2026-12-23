@@ -28,8 +28,13 @@ void turn(Mesh& m,V origin,int n,std::initializer_list<Ring> rings) {
             const V lo=origin+V{0,previous.y,0},hi=origin+V{0,k->y,0};
             const auto p=lo+previous.r*a,q=lo+previous.r*b;
             const auto r=hi+k->r*b,s=hi+k->r*a;
-            if (previous.r>0) m.tri(p,q,r,k->color);
-            if (k->r>0) m.tri(p,r,s,k->color);
+            // Normals follow the slope of each revolved strip. Preserve
+            // hard breaks at the tank bands, engine lip and heat shield.
+            const V rise{0,previous.r-k->r,0};
+            const auto na=packNormal((k->y-previous.y)*a+rise);
+            const auto nb=packNormal((k->y-previous.y)*b+rise);
+            if (previous.r>0) m.smoothTri(p,q,r,k->color,na,nb,nb);
+            if (k->r>0) m.smoothTri(p,r,s,k->color,na,nb,na);
             previous=*k;
         }
     }
@@ -63,7 +68,7 @@ void stencil(Mesh& m,V center,V right,V up,int digit,Color c) {
 
 void hullMark(Mesh& m,double r,double y,double h,int sides,int number,Color trim) {
     // Keep digits just above two adjacent flat facets of the cylinder.
-    const double inset=r*std::cos(tau/(2*sides))+.009;
+    const double inset=r+.012;
     const double width=std::min(h*.58,1.54*r*std::sin(tau/(2*sides)));
     for (int j=0;j<4;++j) for (int i=0;i<2;++i) {
         const double a=tau*(j*.25+(i+.5)/sides);
@@ -105,7 +110,7 @@ void stageMesh(Mesh& m,const solar::Stage& stage,double y,bool topMounted,bool s
     for (int i=0;i<stage.tanks;++i) {
         const V foot{0,y+3+i*h,0};
         const double band=std::min(.67,h*.12);
-        turn(m,foot,16,{
+        turn(m,foot,32,{
             {0,2.20},{band,2.2,trim},{band+.09,2.2,basalt},
             {h-.32,2.20,selected?0xd4fff5:i%2?enamel:porcelain},{h-.23,2.2,nickel},
             {h-.12,2.20,alloy},{h,2.20,carbon}
@@ -120,8 +125,8 @@ void stageMesh(Mesh& m,const solar::Stage& stage,double y,bool topMounted,bool s
             panel(m,socket+V{0,.14,0},a,2.24,.052,.25,coral);
             // Alternating access plates and recessed slotted vents.
             const double b=tau*(j+.625)/4;
-            panel(m,socket,b,2.166,.52,.45,weld);
-            for (int k=0;k<4;++k) panel(m,socket+V{0,.075+k*.11,0},b,2.179,.053,.35,carbon);
+            panel(m,socket,b,2.207,.52,.45,weld);
+            for (int k=0;k<4;++k) panel(m,socket+V{0,.075+k*.11,0},b,2.218,.053,.35,carbon);
         }
         if (number && i==stage.tanks-1)
             hullMark(m,2.2,foot.y+h*.36,std::min(1.22,h*.27),16,number,trim);
@@ -133,7 +138,7 @@ void stageMesh(Mesh& m,const solar::Stage& stage,double y,bool topMounted,bool s
         for (int i=0;i<stage.tanks;++i)
             m.box({offset*1.018,y+3+i*h+.22,0},{.24,.16,.34},basalt);
     }
-    turn(m,{0,collar,0},16,{
+    turn(m,{0,collar,0},32,{
         {0,2.2},{.46,2.2,basalt},{.66,2.2,selected?mint:frost},
         {.77,2.2,steel},{.80,2.2,nickel},{.80,0,carbon}
     });
@@ -205,7 +210,23 @@ void rocket(Mesh& m,const solar::Rocket& design,int active,int selected) {
         stageMesh(m,stage,y,i>active,i==selected,i+1);
         y+=stage.height();
     }
-    capsule(m,{0,y,0});
+    if (design.module==0) capsule(m,{0,y,0});
+    else if (design.module==1) {
+        turn(m,{0,y,0},32,{{0,0},{0,2.2,carbon},{.36,2.2,steel},{.52,2.2,mint},
+            {2.6,2.2,frost},{2.74,2.18,alloy},{3.92,1.81,glass},{4.12,1.7,steel},
+            {5.4,.58,porcelain},{5.62,.31,carbon},{5.80,0,mint}});
+        for(int i=0;i<6;++i) {
+            double a=tau*i/6;
+            panel(m,{0,y+.87,0},a,2.23,1.35,1.25,steel);
+            for(int j=0;j<4;++j) panel(m,{0,y+.92+j*.315,0},a,2.24,.27,1.10,glass);
+        }
+    } else {
+        turn(m,{0,y,0},32,{{0,0},{0,2.2,carbon},{.3,2.2,basalt},{1.25,2.66,alloy},
+            {1.5,2.66,amber},{4.45,2.66,enamel},{4.66,2.66,amber},{5.5,2.35,porcelain},
+            {6.85,.85,frost},{7.2,0,steel}});
+        for (double a:{0.,tau*.5})
+            panel(m,{0,y+1.5,0},a,2.67,2.95,.12,basalt);
+    }
 }
 
 void returnCapsule(Mesh& m) { capsule(m,{}); }

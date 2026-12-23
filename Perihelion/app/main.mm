@@ -6,12 +6,59 @@
 #include "ground.hpp"
 #include "mission.hpp"
 #include <numbers>
+#include <stdexcept>
 
 using namespace viewer;
 using Clock = std::chrono::steady_clock;
 
+namespace {
+NSString* const recoveryKey=@"PrivateRecoveryID";
+
+NSString* suggestedName(const Display& d) {
+    if (d.atlas) {
+        const auto& a=*d.atlas;
+        if (a.airframe) return [NSString stringWithFormat:@"%s.periplane",solar::airframes[a.airframe->airframe].name];
+        if (a.plane) return [NSString stringWithFormat:@"Runway - T+%.1f s.perihelion",a.plane->seconds()];
+        if (a.blueprint) return [NSString stringWithFormat:@"Rocket - %zu stage%@.perirocket",
+            a.blueprint->stages.size(),a.blueprint->stages.size()==1?@"":@"s"];
+        if (a.mission() || a.ground) {
+            NSString* name=a.entry?@"Return":a.ascent?@"Launch":a.orbital?@"Orbit":@"Hop";
+            const double seconds=a.entry?a.entry->seconds():a.ascent?a.ascent->seconds():
+                                 a.orbital?a.orbital->seconds():a.ground->seconds();
+            return [NSString stringWithFormat:@"%@ - T+%.1f s.perihelion",name,seconds];
+        }
+    }
+    NSString* name=d.atlas?@"Solar System":d.playback.multi()?
+        [NSString stringWithFormat:@"%d bodies",d.playback.count()]:@"Binary orbit";
+    const auto step=d.atlas?d.atlas->time.run().state().steps():d.playback.simulation().steps();
+    return [NSString stringWithFormat:@"%@ - Step %llu.perihelion",name,(unsigned long long)step];
+}
+
+NSString* openedNotice(const Display& d) {
+    if (d.atlas) {
+        const auto& a=*d.atlas;
+        if (a.airframe) return @"Aircraft loaded  ·  Return for runway";
+        if (a.plane && a.plane->phase==solar::PlaneFlight::Phase::ready) return @"Runway ready  ·  Return for takeoff";
+        if (a.plane && a.plane->done()) return @"Aircraft result opened";
+        if (a.blueprint) return @"Rocket loaded  ·  Esc to cancel";
+        if (a.entry && a.entry->phase==solar::EntryFlight::Phase::ready)
+            return a.entry->valid?@"Return to start deorbit":@"Deorbit unavailable";
+        if ((a.ascent && a.ascent->phase==solar::Ascent::Phase::ready) ||
+            (!a.mission() && a.ground && a.ground->phase==solar::Ground::Phase::ready))
+            return @"On pad  ·  Return to launch";
+        if ((a.entry && a.entry->done()) || (a.ascent && a.ascent->done()) ||
+            (!a.mission() && a.ground && a.ground->done())) return @"Flight result opened";
+    }
+    return @"Paused  ·  Space to resume";
+}
+
+} // namespace
+
 @interface OrbitView : NSView
 - (void)control:(Action)action;
+- (BOOL)validateFileItem:(NSMenuItem*)item;
+- (BOOL)recoverBeforeQuit;
+- (BOOL)openSnapshot:(NSURL*)url;
 @end
 
 @implementation OrbitView {
@@ -31,15 +78,19 @@ using Clock = std::chrono::steady_clock;
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString*)accessibilityRole { return NSAccessibilityGroupRole; }
 - (NSString*)accessibilityLabel {
-    if (display.atlas && display.atlas->blueprint) return @"Build rocket. Select stages with 1 to 4, A switches staging, Return rolls out, Escape cancels.";
+    if (display.atlas && display.atlas->atCenter()) return @"Sage Flats Space Center. W rocket hangar. A aircraft hangar. M tracking station.";
+    if (display.atlas && display.atlas->flightMap) return @"Live trajectory. M returns to flight. Drag to rotate. Scroll to zoom.";
+    if (display.atlas && display.atlas->airframe) return @"Aircraft hangar. Choose parts, then Return for runway. Command S saves the plane.";
+    if (display.atlas && display.atlas->plane) return @"Aircraft. Return takes off. W S pitch, A D bank, arrows control throttle, G guidance, M map.";
+    if (display.atlas && display.atlas->blueprint) return @"Build rocket. Select stages with 1 to 4, A switches staging, Command S saves the rocket, Command O opens a file, Return rolls out, Escape cancels.";
     if (display.atlas && display.atlas->exploring) return @"Surface explorer. Drag to rotate. Scroll to zoom. Escape returns.";
-    if (display.atlas && display.atlas->orbital && !display.atlas->entry) return @"3D orbital coast. M keeps flight on map. B plans a maneuver. D prepares descent. Space pauses. F and S change speed.";
+    if (display.atlas && display.atlas->orbital && !display.atlas->entry) return @"3D orbital coast. M toggles the map. K keeps the flight. B plans a maneuver. D prepares descent. Space pauses. F and S change speed.";
     if (display.atlas && display.atlas->mission()) return @"Mission. W builds a rocket on the pad. J separates a stage. Return starts or accepts the flight. Space pauses. F and S change speed. Escape cancels.";
     if (display.atlas && display.atlas->ground) return @"Launch site. Return launches, A toggles automatic control, arrows control throttle and steering, X cuts power, R resets, Escape returns.";
     if (display.atlas && display.atlas->plan) return @"Maneuver planner. Left and right change delay, up and down change prograde speed. Return executes and Escape cancels.";
     if (display.atlas && display.atlas->draft) return @"Earth orbit preview. Up and down change altitude. Left and right change inclination. Return places the probe, Escape cancels.";
-    if (display.atlas && display.atlas->craftView) return @"Earth orbit. Space pauses or plays. J rewinds. Return jumps to placement. B plans a maneuver. N edits the orbit. M shows Earth and Moon. V opens the launch site.";
-    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, C for spacecraft, W to build a rocket, U for surface, V for launch site, M for Earth and Moon, L to face the Sun, K for edge-on, I for inner, 0 for full, G for vectors. Command S saves and Command O opens a snapshot. P opens the sandbox.";
+    if (display.atlas && display.atlas->craftView) return @"Earth orbit. Space pauses or plays. J rewinds. Return jumps to placement. B plans a maneuver. N edits the orbit. M returns to the flight. V opens the launch site.";
+    if (display.atlas) return @"Solar System. Space pauses, F speeds up, S slows down, J rewinds. Select with 1 through 9, C for spacecraft, W to build a rocket, U for surface, V for launch site, M for orbit map, L to face the Sun, K for edge-on, I for inner, 0 for full, G for vectors. Command S saves and Command O opens a snapshot. Escape opens the space center.";
     if (display.insertion) return @"Add body preview. Up and down select a field. Left and right adjust. Return adds and runs, Escape cancels.";
     return display.preview ? @"Orbit preview. Left and right change eccentricity, up and down change inclination. Return starts a new timeline, Escape cancels." :
                              @"Press B to add a body, E to configure a binary, G for gravity arrows or question mark for controls"; }
@@ -88,7 +139,14 @@ using Clock = std::chrono::steady_clock;
     if (elapsed > std::chrono::seconds(2)) return;
     if (display.atlas) {
         auto& time=display.atlas->time;
-        if (display.atlas->blueprint || display.atlas->exploring) return;
+        if (display.atlas->atCenter() || display.atlas->assembling() || display.atlas->exploring) return;
+        if (display.atlas->plane) {
+            auto& p=*display.atlas->plane;
+            if (p.done() || p.paused || p.phase==solar::PlaneFlight::Phase::ready) return;
+            p.advance(elapsed);
+            self.needsDisplay=YES;
+            return;
+        }
         if (display.atlas->mission()) {
             const auto& a=*display.atlas;
             if (a.ascent ? a.ascent->done() || a.ascent->phase==solar::Ascent::Phase::ready || a.ascent->paused :
@@ -118,44 +176,114 @@ using Clock = std::chrono::steady_clock;
     if (self.bounds.size.width>0 && self.bounds.size.height>0) display.draw(self.bounds.size);
 }
 
+- (BOOL)validateFileItem:(NSMenuItem*)item {
+    const auto action=static_cast<Action>(item.tag);
+    if (action==Action::save)
+        item.title=display.atlas && display.atlas->airframe ? @"Save Aircraft…" :
+                   display.atlas && display.atlas->blueprint ? @"Save Rocket…" :
+                   flightSnapshot(display) ? @"Save Flight…" : @"Save Snapshot…";
+    if (action==Action::resumeLast) {
+        NSString* path=[NSUserDefaults.standardUserDefaults stringForKey:lastFlightKey];
+        item.toolTip=path.length ? [NSString stringWithFormat:@"Open %@ paused",path.lastPathComponent] :
+                                 @"Save a flight or quit during flight to enable recovery.";
+        if (!path.length) return NO;
+    }
+    return !choosingFile && fileActionsAllowed(display);
+}
+
+- (BOOL)recoverBeforeQuit {
+    if (choosingFile) return NO;
+    if (!activeFlight(display)) return YES;
+    choosingFile=YES;
+    BOOL quit=YES;
+    try {
+        auto defaults=NSUserDefaults.standardUserDefaults;
+        auto root=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                     inDomains:NSUserDomainMask].firstObject;
+        NSURL* url=saveRecovery(root,[defaults stringForKey:recoveryKey],display);
+        [defaults setObject:url.URLByDeletingPathExtension.lastPathComponent forKey:recoveryKey];
+        [defaults setObject:url.path forKey:lastFlightKey];
+    } catch (const std::exception& e) {
+        NSAlert* alert=[NSAlert new];
+        alert.messageText=@"Couldn’t save this flight for recovery";
+        alert.informativeText=[NSString stringWithFormat:@"%s\n\nCancel to keep flying or save a copy with ⌘S. Quitting now loses unsaved progress.",e.what()];
+        [alert addButtonWithTitle:@"Cancel"];
+        [alert addButtonWithTitle:@"Quit Without Saving"];
+        quit=[alert runModal]==NSAlertSecondButtonReturn;
+    }
+    lastUpdate=Clock::now();
+    choosingFile=NO;
+    return quit;
+}
+
 - (BOOL)transferSnapshot:(NSURL*)url saving:(BOOL)saving {
     try {
         if (saving) saveFile(url,display);
         else openFile(url,display);
-        display.notice=saving ? @"Snapshot saved" : @"Snapshot opened  ·  Paused";
-        noticeUntil=Clock::now()+std::chrono::seconds(2);
+        auto defaults=NSUserDefaults.standardUserDefaults;
+        NSString* token=[defaults stringForKey:recoveryKey];
+        const bool recovery=token && [token caseInsensitiveCompare:url.URLByDeletingPathExtension.lastPathComponent]==NSOrderedSame;
+        // An explicit save to the private copy promotes it to a named file.
+        // Future quit recovery must allocate a fresh destination.
+        if (saving && recovery) [defaults removeObjectForKey:recoveryKey];
+        if (!recovery || saving)
+            [NSDocumentController.sharedDocumentController noteNewRecentDocumentURL:url];
+        if (flightSnapshot(display)) [defaults setObject:url.path forKey:lastFlightKey];
+        else if ([[defaults stringForKey:lastFlightKey] isEqualToString:url.path])
+            [defaults removeObjectForKey:lastFlightKey];
+        const bool rocket=display.atlas && display.atlas->blueprint;
+        display.notice=saving ? (display.atlas && display.atlas->airframe?@"Aircraft saved":rocket?@"Rocket saved":flightSnapshot(display)?@"Flight saved":@"Snapshot saved") :
+                                openedNotice(display);
+        noticeUntil=Clock::now()+std::chrono::seconds(3);
         self.needsDisplay=YES;
         return YES;
     } catch (const std::exception& e) {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = saving ? @"Couldn’t save snapshot" : @"Couldn’t open snapshot";
-        alert.informativeText = [NSString stringWithUTF8String:e.what()];
+        alert.messageText=[NSString stringWithFormat:saving?@"Couldn’t save “%@”":@"Couldn’t open “%@”",url.lastPathComponent];
+        NSString* help=saving?@"Choose another location or check available disk space.":
+            @"Your current session is unchanged. Use File › Open to choose a flight or vehicle design.";
+        alert.informativeText=[NSString stringWithFormat:@"%s\n\n%@",e.what(),help];
         [alert runModal];
         return NO;
     }
 }
 
 - (BOOL)openSnapshot:(NSURL*)url {
-    if (choosingFile || display.preview || (display.atlas && display.atlas->editing())) return NO;
+    if (choosingFile) return NO;
+    [self updateClock];
     choosingFile=YES;
-    const BOOL success=[self transferSnapshot:url saving:NO];
+    BOOL success=NO;
+    if (fileActionsAllowed(display)) success=[self transferSnapshot:url saving:NO];
+    else {
+        NSAlert* alert=[NSAlert new];
+        alert.messageText=@"Finish the current preview first";
+        alert.informativeText=@"Press Escape to leave the editor or surface explorer, then open the file again.";
+        [alert runModal];
+    }
     lastUpdate=Clock::now();
     choosingFile=NO;
+    [self.window makeFirstResponder:self];
     return success;
 }
 
 - (void)chooseSnapshot:(BOOL)saving {
     choosingFile = YES;
+    const bool rocket=display.atlas && display.atlas->blueprint;
+    const bool plane=display.atlas && display.atlas->airframe;
+    auto aircraft=[UTType typeWithFilenameExtension:@"periplane"];
     NSSavePanel *panel = saving ? NSSavePanel.savePanel : NSOpenPanel.openPanel;
-    panel.title = saving ? @"Save simulation snapshot" : @"Open simulation snapshot";
-    panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"perihelion"]];
+    auto snapshot=[UTType typeWithFilenameExtension:@"perihelion"];
+    auto design=[UTType typeWithFilenameExtension:@"perirocket"];
     if (saving) {
-        NSString* name=display.atlas ? @"Solar System" : display.playback.multi() ?
-            [NSString stringWithFormat:@"%d bodies",display.playback.count()] : @"Binary orbit";
-        const auto step=display.atlas ? display.atlas->time.run().state().steps() :
-                                      display.playback.simulation().steps();
-        panel.nameFieldStringValue = [NSString stringWithFormat:@"%@ - Step %llu.perihelion",name,
-            (unsigned long long)step];
+        panel.title=plane?@"Save Aircraft":rocket?@"Save Rocket":flightSnapshot(display)?@"Save Flight":@"Save Snapshot";
+        panel.message=(rocket || plane)?@"Save this design to reuse it in another flight.":
+            @"Time stops while this dialog is open. Saved simulations reopen paused. Press Space to resume.";
+        panel.allowedContentTypes=@[plane?aircraft:rocket?design:snapshot];
+        panel.nameFieldStringValue=suggestedName(display);
+    } else {
+        panel.title=@"Open Flight or Vehicle";
+        panel.message=@"Time stops while you choose. Snapshots replace the current session. Designs open in their hangar.";
+        panel.allowedContentTypes=@[snapshot,design,aircraft];
     }
     if ([panel runModal] == NSModalResponseOK)
         [self transferSnapshot:panel.URL saving:saving];
@@ -168,9 +296,13 @@ using Clock = std::chrono::steady_clock;
 - (void)control:(Action)action {
     if (choosingFile) return;
     [self updateClock];
-    if (action == Action::save || action == Action::open) {
-        if (display.preview || (display.atlas && display.atlas->editing())) NSBeep();
-        else [self chooseSnapshot:action==Action::save];
+    if (action==Action::save || action==Action::open || action==Action::resumeLast) {
+        if (!fileActionsAllowed(display)) NSBeep();
+        else if (action==Action::resumeLast) {
+            NSString* path=[NSUserDefaults.standardUserDefaults stringForKey:lastFlightKey];
+            if (path.length) [self openSnapshot:[NSURL fileURLWithPath:path]];
+            else NSBeep();
+        } else [self chooseSnapshot:action==Action::save];
     }
     else display.perform(action);
     self.needsDisplay = YES;
@@ -225,7 +357,11 @@ using Clock = std::chrono::steady_clock;
     [NSCursor.closedHandCursor set];
     double dx = p.x-previous.x, dy = p.y-previous.y;
     const bool shift=event.buttonNumber==1 || (event.modifierFlags & NSEventModifierFlagShift);
-    if (display.atlas && display.atlas->surface()) {
+    if (display.atlas && display.atlas->atCenter()) return;
+    if (display.atlas && display.atlas->flightMap) {
+        if (pressed!=Action::none) return;
+        display.atlas->flightCamera.orbit(dx,dy);
+    } else if (display.atlas && display.atlas->surface()) {
         auto& camera=display.atlas->chase;
         if (pressed!=Action::none) return;
         if (shift) camera.lift=std::clamp(camera.lift-dy*.002,-1.,1.);
@@ -246,32 +382,98 @@ using Clock = std::chrono::steady_clock;
 }
 - (void)rightMouseUp:(NSEvent*)event { [self mouseUp:event]; }
 
+- (void)zoomMap:(double)change {
+    auto& c=display.atlas->flightCamera;
+    c.zoom(change);
+    const double base=Camera{}.distance;
+    c.distance=std::clamp(c.distance,base*.05,base*6);
+}
 - (void)scrollWheel:(NSEvent*)event {
     if (display.help) return;
     const auto dy = event.scrollingDeltaY*(event.hasPreciseScrollingDeltas ? .006 : .10);
     const double change=std::clamp(-dy,-.38,.38);
-    if (display.atlas && display.atlas->surface()) display.atlas->chase.scale(change,display.atlas->exploring);
+    if (display.atlas && display.atlas->atCenter()) return;
+    if (display.atlas && display.atlas->flightMap) [self zoomMap:change];
+    else if (display.atlas && display.atlas->surface()) display.atlas->chase.scale(change,display.atlas->exploring);
     else display.activeCamera().zoom(change);
     self.needsDisplay = YES;
 }
 - (void)magnifyWithEvent:(NSEvent*)event {
     if (display.help) return;
-    if (display.atlas && display.atlas->surface()) display.atlas->chase.scale(-event.magnification*1.35,display.atlas->exploring);
+    if (display.atlas && display.atlas->atCenter()) return;
+    if (display.atlas && display.atlas->flightMap) [self zoomMap:-event.magnification*1.35];
+    else if (display.atlas && display.atlas->surface()) display.atlas->chase.scale(-event.magnification*1.35,display.atlas->exploring);
     else display.activeCamera().zoom(-event.magnification*1.35);
     self.needsDisplay = YES;
 }
 - (void)rotateWithEvent:(NSEvent*)event {
     if (display.help) return;
-    if (display.atlas && display.atlas->surface()) display.atlas->chase.rotate(-event.rotation*2.5,0);
+    if (display.atlas && display.atlas->atCenter()) return;
+    if (display.atlas && display.atlas->flightMap) display.atlas->flightCamera.roll+=event.rotation*.017453292519943;
+    else if (display.atlas && display.atlas->surface()) display.atlas->chase.rotate(-event.rotation*2.5,0);
     else display.activeCamera().roll += event.rotation*.017453292519943;
     self.needsDisplay = YES;
 }
 
 - (void)keyDown:(NSEvent*)event {
+    if (event.modifierFlags & NSEventModifierFlagCommand) {
+        [super keyDown:event];
+        return;
+    }
     NSString* key = event.charactersIgnoringModifiers.lowercaseString;
     if (!key.length) return;
     Action action = Action::none;
     if (display.atlas) {
+        const auto keyCode=[key characterAtIndex:0];
+        if (event.isARepeat && (keyCode=='m' || keyCode==27 || keyCode=='k')) return;
+        if (display.atlas->atCenter()) {
+            switch(keyCode) {
+                case 'w': action=Action::buildRocket; break;
+                case 'a': action=Action::buildPlane; break;
+                case 'm': action=Action::orbitalMap; break;
+                case 'o': action=Action::orbitMission; break;
+                case 'v': action=Action::groundSite; break;
+                default: return;
+            }
+            if (!event.isARepeat) [self control:action];
+            return;
+        }
+        if (display.atlas->airframe) {
+            if (event.isARepeat) return;
+            switch(keyCode) {
+                case 27: action=Action::buildCancel; break;
+                case '\r': action=Action::buildLaunch; break;
+                case 'c': case 'r': action=Action::resetView; break;
+                default: return;
+            }
+            [self control:action];
+            return;
+        }
+        if (display.atlas->plane) {
+            if (event.isARepeat && (keyCode==' ' || keyCode=='g' || keyCode=='h' || keyCode=='\r')) return;
+            switch(keyCode) {
+                case 'w': action=Action::pitchUp; break;
+                case 's': action=Action::pitchDown; break;
+                case 'a': case NSLeftArrowFunctionKey: action=Action::steerLeft; break;
+                case 'd': case NSRightArrowFunctionKey: action=Action::steerRight; break;
+                case NSUpArrowFunctionKey: action=Action::throttleUp; break;
+                case NSDownArrowFunctionKey: action=Action::throttleDown; break;
+                case 'g': action=Action::groundAuto; break;
+                case 'x': action=Action::groundCut; break;
+                case 'm': action=Action::orbitalMap; break;
+                case 'c': action=Action::resetView; break;
+                case '+': case '=': action=Action::faster; break;
+                case '-': action=Action::slower; break;
+                case 27: action=Action::exitGround; break;
+                case 'h': action=Action::hide; break;
+                case 'r': action=Action::reset; break;
+                case '\r': action=Action::groundLaunch; break;
+                case ' ': action=Action::play; break;
+                default: return;
+            }
+            [self control:action];
+            return;
+        }
         if (display.atlas->blueprint) {
             if (event.isARepeat) return;
             const auto code=[key characterAtIndex:0];
@@ -308,6 +510,7 @@ using Clock = std::chrono::steady_clock;
                 case 'z': action=Action::rollLeft; break;
                 case 'h': action=Action::hide; break;
                 case 'm': action=Action::orbitalMap; break;
+                case 'k': action=Action::keepOrbit; break;
                 case 'b': action=Action::planBurn; break;
                 case 'd': action=Action::returnMission; break;
                 case NSDeleteCharacter: action=Action::abortAscent; break;
@@ -356,7 +559,8 @@ using Clock = std::chrono::steady_clock;
             if (action!=Action::none) { [self control:action]; return; }
         }
         switch ([key characterAtIndex:0]) {
-            case 27: case 'p': action=Action::cancel; break;
+            case 27: action=display.atlas->draft?Action::abortCraft:Action::spaceCenter; break;
+            case 'a': action=Action::buildPlane; break;
             case 'w': action=Action::buildRocket; break;
             case 'u': action=Action::surfaceView; break;
             case 'z': action=Action::followFlight; break;
@@ -367,7 +571,7 @@ using Clock = std::chrono::steady_clock;
             case 'c': action=Action::spacecraft; break;
             case 'n': action=Action::planCraft; break;
             case 'i': action=Action::inner; break;
-            case 'm': action=Action::lunar; break;
+            case 'm': action=Action::orbitalMap; break;
             case 'k': action=Action::edgeOn; break;
             case 'l': action=Action::lookSun; break;
             case 'e': action=Action::earthOrigin; break;
@@ -398,65 +602,15 @@ using Clock = std::chrono::steady_clock;
         [self control:action];
         return;
     }
-    if (display.preview) {
-        switch ([key characterAtIndex:0]) {
-            case 27: case 'e': case 'b': action=Action::cancel; break;
-            case '\r': action=Action::apply; break;
-            case NSLeftArrowFunctionKey: action=display.insertion?Action::decrease:Action::lessE; break;
-            case NSRightArrowFunctionKey: action=display.insertion?Action::increase:Action::moreE; break;
-            case NSDownArrowFunctionKey: action=display.insertion?Action::nextField:Action::lessI; break;
-            case NSUpArrowFunctionKey: action=display.insertion?Action::previousField:Action::moreI; break;
-            case 'r': action=Action::fit; break;
-            case '-': action=Action::zoomOut; break;
-            case '=': case '+': action=Action::zoomIn; break;
-            default: return;
-        }
-        [self control:action];
-        return;
-    }
-    switch ([key characterAtIndex:0]) {
-        case 'e': action=Action::edit; break;
-        case 'b': action=Action::add; break;
-        case 'g': action=Action::vectors; break;
-        case 'p': action=Action::atlas; break;
-        case ' ': action=Action::play; break;
-        case '.': action=Action::step; break;
-        case ',': action=Action::back; break;
-        case 'j': action=Action::rewind; break;
-        case NSHomeFunctionKey: action=Action::start; break;
-        case NSEndFunctionKey: action=Action::latest; break;
-        case '\r': action=Action::reset; break;
-        case 'r': action=Action::fit; break;
-        case '0': action=Action::center; break;
-        case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9':
-            action=follow([key characterAtIndex:0]-'0'); break;
-        case '-': case '_': action=Action::zoomOut; break;
-        case '+': case '=': action=Action::zoomIn; break;
-        case 's': case '[': action=Action::slower; break;
-        case 'f': case ']': action=Action::faster; break;
-        case 'l': action=Action::labels; break;
-        case 't': action=Action::trails; break;
-        case 'h': action=Action::hide; break;
-        case '?': case '/': action=Action::help; break;
-        case 27:
-            if (display.help) action=Action::help;
-            else if (display.hidden) action=Action::hide;
-            else { [super keyDown:event]; return; }
-            break;
-        case NSLeftArrowFunctionKey: display.activeCamera().orbit(-14,0); break;
-        case NSRightArrowFunctionKey: display.activeCamera().orbit(14,0); break;
-        case NSUpArrowFunctionKey: display.activeCamera().orbit(0,-14); break;
-        case NSDownArrowFunctionKey: display.activeCamera().orbit(0,14); break;
-        default: [super keyDown:event]; return;
-    }
-    [self control:action];
+    [super keyDown:event];
 }
 @end
 
-@interface PerihelionDelegate : NSObject<NSApplicationDelegate>
+@interface PerihelionDelegate : NSObject<NSApplicationDelegate,NSWindowDelegate,NSMenuItemValidation>
 @property(strong) NSWindow *window;
 @property(strong) OrbitView *map;
 @property(strong) NSURL *launchSnapshot;
+@property BOOL recoveredOnClose;
 @end
 
 @implementation PerihelionDelegate
@@ -467,6 +621,12 @@ using Clock = std::chrono::steady_clock;
     return [self.map openSnapshot:url];
 }
 - (void)menuAction:(NSMenuItem*)item { [self.map control:static_cast<Action>(item.tag)]; }
+- (BOOL)validateMenuItem:(NSMenuItem*)item {
+    const auto action=static_cast<Action>(item.tag);
+    if (action==Action::save || action==Action::open || action==Action::resumeLast)
+        return [self.map validateFileItem:item];
+    return YES;
+}
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
     NSMenu *bar = [NSMenu new];
     NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"Perihelion"];
@@ -477,13 +637,15 @@ using Clock = std::chrono::steady_clock;
     [appMenu addItemWithTitle:@"Quit Perihelion" action:@selector(terminate:) keyEquivalent:@"q"];
     NSMenu *file = [[NSMenu alloc] initWithTitle:@"File"];
     [bar addItemWithTitle:@"File" action:nil keyEquivalent:@""].submenu = file;
-    for (auto action : {Action::save,Action::open}) {
-        BOOL save = action==Action::save;
-        NSMenuItem *entry = [file addItemWithTitle:save ? @"Save Snapshot…" : @"Open Snapshot…"
-                                     action:@selector(menuAction:) keyEquivalent:save ? @"s" : @"o"];
+    auto fileItem=[&](NSString* title,Action action,NSString* key) {
+        auto entry=[file addItemWithTitle:title action:@selector(menuAction:) keyEquivalent:key];
         entry.tag = NSInteger(action);
         entry.target = self;
-    }
+    };
+    fileItem(@"Open Flight or Vehicle…",Action::open,@"o");
+    fileItem(@"Resume Last Flight",Action::resumeLast,@"");
+    [file addItem:NSMenuItem.separatorItem];
+    fileItem(@"Save Snapshot…",Action::save,@"s");
     NSMenu *view = [[NSMenu alloc] initWithTitle:@"View"];
     [bar addItemWithTitle:@"View" action:nil keyEquivalent:@""].submenu = view;
     auto item = [&](NSString *name,Action action) {
@@ -491,10 +653,12 @@ using Clock = std::chrono::steady_clock;
         entry.tag = NSInteger(action);
         entry.target = self;
     };
-    item(@"Switch Solar System / Sandbox",Action::atlas);
+    item(@"Space Center",Action::spaceCenter);
+    item(@"Rocket Hangar",Action::buildRocket);
+    item(@"Aircraft Hangar",Action::buildPlane);
+    item(@"Toggle Orbit Map",Action::orbitalMap);
     item(@"Earth Orbit Spacecraft",Action::spacecraft);
     item(@"Plan Maneuver",Action::planBurn);
-    item(@"Build Rocket…",Action::buildRocket);
     item(@"Landing Range",Action::groundSite);
     item(@"Launch to Orbit",Action::orbitMission);
     item(@"3D Orbital Flight",Action::followFlight);
@@ -504,8 +668,6 @@ using Clock = std::chrono::steady_clock;
     item(@"Earth and Moon Edge-On",Action::edgeOn);
     item(@"Inner Planets",Action::inner);
     item(@"Full Solar System",Action::full);
-    item(@"Add Body…",Action::add);
-    item(@"Edit Binary Orbit…",Action::edit);
     item(@"Toggle Vectors",Action::vectors);
     item(@"Show or Hide Flight Instruments",Action::hide);
     item(@"Pause or Resume",Action::play);
@@ -518,14 +680,8 @@ using Clock = std::chrono::steady_clock;
     item(@"Slower",Action::slower);
     item(@"Restart Run",Action::reset);
     [view addItem:NSMenuItem.separatorItem];
-    item(@"Follow Primary",Action::primary);
-    item(@"Follow Secondary",Action::secondary);
-    item(@"Center on Barycenter",Action::center);
     item(@"Reset Camera",Action::fit);
     item(@"Toggle Orbit Guides",Action::trails);
-    item(@"Toggle Labels",Action::labels);
-    item(@"Toggle Interface",Action::hide);
-    item(@"Show Controls",Action::help);
     [view addItem:NSMenuItem.separatorItem];
     [view addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
     NSApp.mainMenu = bar;
@@ -538,6 +694,7 @@ using Clock = std::chrono::steady_clock;
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,width,height)
                              styleMask:style backing:NSBackingStoreBuffered defer:NO];
     self.window.minSize = NSMakeSize(800,540);
+    self.window.delegate=self;
     self.window.title = @"Perihelion";
     self.window.titleVisibility = NSWindowTitleHidden;
     self.window.titlebarAppearsTransparent = YES;
@@ -562,7 +719,20 @@ using Clock = std::chrono::steady_clock;
         [self.map control:Action::buildRocket];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--launch-site"]) {
         [self.map control:Action::groundSite];
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--aircraft"]) {
+        [self.map control:Action::buildPlane];
+    } else if (![NSProcessInfo.processInfo.arguments containsObject:@"--map"]) {
+        [self.map control:Action::spaceCenter];
     }
+}
+- (BOOL)windowShouldClose:(NSWindow*)sender {
+    // Ask before the only window disappears so a failed save can be retried.
+    self.recoveredOnClose=[self.map recoverBeforeQuit];
+    return self.recoveredOnClose;
+}
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app {
+    return self.recoveredOnClose || !self.map || [self.map recoverBeforeQuit] ?
+        NSTerminateNow : NSTerminateCancel;
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app { return YES; }
 @end

@@ -1,0 +1,17 @@
+#pragma once
+
+#include "ascent.hpp"
+#include "entry.hpp"
+#include "ground.hpp"
+#include "state_io.hpp"
+
+namespace solar::flightState {
+// The enclosing record supplies the type, version, rocket and terrain model.
+// Active flights always open paused. Simulation clocks retain fractional time.
+void write(StateWriter&,const Ascent&);
+void write(StateWriter&,const Ground&);
+void write(StateWriter&,const EntryFlight&);
+Ascent readAscent(StateReader&,const Rocket&);
+Ground readGround(StateReader&);
+EntryFlight readEntry(StateReader&);
+} // namespace solar::flightState

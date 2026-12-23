@@ -59,7 +59,7 @@ double noise(V p) {
 struct Surface { double elevation; Color color; };
 
 // Broken bands of high cloud. They affect reflected color alone, never the
-// contact field. The independent camera and orbital map use the same pattern.
+// contact field. The 2D chart uses this low-cost approximation only.
 double clouds(V n) {
     const double bend=.085*noise(7*n)+.016*noise(28*n);
     const V layer{n.x,n.y,2.8*(n.z+bend)};
@@ -111,7 +111,7 @@ Surface earth(V n) {
     const double ice=range(.94,1.0,latitude+.03*noise(21*n));
     if (shore<=0) {
         const double shelf=std::exp(.64*shore);
-        const Color water=mix(0x0b377b,0x2175ac,.39+.32*noise(10*n)+.2*noise(31*n));
+        const Color water=mix(0x123165,0x36699e,.39+.32*noise(10*n)+.2*noise(31*n));
         return {0,mix(mix(water,0x45c0c6,shelf),0xe2f3ff,ice)};
     }
 
@@ -220,11 +220,12 @@ struct Sample {
     Key key=0;
     V position{};
     Color color=0;
-    float cloud=0;
 };
 struct Vertex {
     V cube{},point{};
     Color color=0;
+    V normal{};
+    unsigned packed=0;
 };
 struct Cell { int a,b,c,d; Color abc,cda; };
 
@@ -238,7 +239,7 @@ class Globe {
     Mesh mesh;
     Location observer{};
     V center{};
-    double R=0,h2=0,limit=0,detail=0,cloudAmount=0;
+    double R=0,h2=0,limit=0,detail=0;
     bool valid=false;
 
     int lookup(Key key,unsigned slot) const {
@@ -259,11 +260,10 @@ class Globe {
         if (world.key!=key) {
             const V n=unit(cube);
             const auto s=sample(observer.body,n);
-            world={key,(R+s.elevation)*n,s.color,float(observer.body==3 ? clouds(n) : 0)};
+            world={key,(R+s.elevation)*n,s.color};
         }
         auto& v=vertices[i];
         v={cube,local(world.position),world.color};
-        if (cloudAmount>0) v.color=mix(v.color,cirrus,cloudAmount*world.cloud);
         if (side>0) {
             // A new midpoint starts exactly on the coarse edge. The 0.75
             // margin exceeds the center-to-corner distance of half a square.
@@ -320,7 +320,7 @@ class Globe {
     void patch(int a,int b,int c,Color color) {
         auto emit=[&](int i,int j,int k) {
             const auto &p=vertices[i],&q=vertices[j],&r=vertices[k];
-            mesh.faces.push_back({p.point,q.point,r.point,color});
+            mesh.smoothTri(p.point,q.point,r.point,color,p.packed,q.packed,r.packed);
             mesh.colors.push_back({p.color,q.color,r.color});
         };
         // A shared split criterion with detail > 3 limits neighboring levels
@@ -385,7 +385,6 @@ public:
         const V up=location.up;
         R=radius(location.body);
         const double heightAboveDatum=std::max(0.,location.altitude);
-        cloudAmount=observer.body==3 ? range(15000,64000,heightAboveDatum) : 0;
         const double above=std::max(0.,heightAboveDatum-height(location.body,up));
         center=(1/std::max({std::abs(up.x),std::abs(up.y),std::abs(up.z)}))*up;
         const double distance=std::clamp((28.+range(125,600,above)*above)/R,1.e-7,1.);
@@ -407,9 +406,24 @@ public:
             if (cells.size()<=maxCells) break;
             detail*=.91;
         }
-        mesh.faces.clear();
+        // Smooth a patch using unit normals of its incident cells. A coarse
+        // neighbor must not dominate merely because it covers more area.
+        mesh.clear();
+        mesh.normals.reserve(60000);
+        for (const auto& cell:cells) {
+            auto &a=vertices[cell.a],&b=vertices[cell.b],&c=vertices[cell.c],&d=vertices[cell.d];
+            const V x=c.point-a.point,y=d.point-b.point;
+            V n{x.y*y.z-x.z*y.y,x.z*y.x-x.x*y.z,x.x*y.y-x.y*y.x};
+            if (squared(n)<1e-24) continue;
+            n=unit(n);
+            if (dot(n,a.point+V{0,R,0})<0) n=-1.*n;
+            for (auto v:{&a,&b,&c,&d}) v->normal=v->normal+n;
+        }
+        for(const auto& cell:cells) for (int i:{cell.a,cell.b,cell.c,cell.d}) {
+            auto& v=vertices[i];
+            if (!v.packed) v.packed=three::packNormal(v.normal);
+        }
         mesh.faces.reserve(60000);
-        mesh.colors.clear();
         mesh.colors.reserve(60000);
         for (const auto& cell:cells) {
             patch(cell.a,cell.b,cell.c,cell.abc);

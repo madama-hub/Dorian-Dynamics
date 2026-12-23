@@ -13,6 +13,7 @@ public:
     GPU(const GPU&)=delete;
     GPU& operator=(const GPU&)=delete;
     bool start(int w,int h,Lens camera,Sky atmosphere);
+    void weather(const Weather&);
     void draw(const Mesh&,const Transform& pose={},Paint mode=Paint::solid);
     bool finish();
     const unsigned* data() const;

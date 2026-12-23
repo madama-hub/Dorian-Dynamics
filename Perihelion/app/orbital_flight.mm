@@ -20,7 +20,7 @@ std::vector<Button> buttons(const Atlas& a, NSSize s) {
         {Action::slower,NSMakeRect(42,40,40,40),@"−"},
         {Action::faster,NSMakeRect(162,40,40,40),@"+"},
         {Action::play,NSMakeRect(215,40,wide?147:113,40),flight.paused?@"Resume":@"Pause"},
-        {Action::orbitalMap,NSMakeRect(w-207,40,164,40),flight.provisional?@"Keep & map   M":@"Orbit map   M"},
+        {Action::orbitalMap,NSMakeRect(w-207,40,164,40),@"Orbit map   M"},
         {Action::returnMission,NSMakeRect(w-360,40,143,40),@"Deorbit   D"},
         {Action::planBurn,NSMakeRect(w-317,h-63,140,36),@"Maneuver   B"}
     };
@@ -88,7 +88,7 @@ void perform(Atlas& a, Action action) {
         case Action::exitGround: a.orbital.reset(); break;
         case Action::returnMission: beginEntry(a); break;
         case Action::planBurn: accept(a); a.perform(Action::planBurn); break;
-        case Action::groundLaunch: case Action::orbitalMap: accept(a); break;
+        case Action::groundLaunch: case Action::keepOrbit: accept(a); break;
         case Action::faster: o.rateIndex=std::min(int(o.rates.size()-1),o.rateIndex+1); break;
         case Action::slower: o.rateIndex=std::max(0,o.rateIndex-1); break;
         case Action::play: o.paused=!o.paused; break;
@@ -120,7 +120,7 @@ void draw(const Atlas& a, NSSize size,Action hover) {
     NSString *status=o.time.run().flight()->landed()?@"Surface contact":o.paused?@"Flight paused":
         (o.provisional && o.seconds()<1100?@"Orbit achieved":@"Orbital coast");
     text(status,c,h-104,22,mint,.5,false,0,true);
-    text(o.provisional?@"M or B keeps this flight    ·    Esc discards it":@"Earth-relative   /   Ten-body gravity",c,h-131,12,white,.5);
+    text(o.provisional?@"K keeps orbit   ·   M view map   ·   Esc discard":@"Earth-relative   /   Ten-body gravity",c,h-131,12,white,.5);
     box(NSMakeRect(26,h-369,221,264),15,panel,.93,.14);
     text(@"ALTITUDE",43,h-129,10,dim,0,true,1,true);
     auto km=[](double metres){return [NSString stringWithFormat:@"%.2f km",metres/1000];};

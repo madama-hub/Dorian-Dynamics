@@ -57,9 +57,15 @@ struct Layout {
     NSRect payloadBtn(bool plus) const {
         return NSMakeRect(right+p-(plus?39:158),payload-13,28,26);
     }
+    NSRect module(int i) const {
+        const double cell=std::min(94.,(right-left-p-22)/3.);
+        return NSMakeRect(w*.5+(i-1.5)*cell+2,h-m-101,cell-4,38);
+    }
     NSRect staging() const { return NSMakeRect(right+p-158,mode-14,147,28); }
     NSRect cancel() const { return NSMakeRect(w-m-265,m+7,93,36); }
     NSRect launch() const { return NSMakeRect(w-m-162,m+7,151,36); }
+    NSRect open() const { return NSMakeRect(w-m-464,h-m-38,88,30); }
+    NSRect save() const { return NSMakeRect(w-m-367,h-m-38,128,30); }
     NSRect baseline() const { return NSMakeRect(w-m-230,h-m-38,126,30); }
     NSRect fit() const { return NSMakeRect(w-m-95,h-m-38,84,30); }
 };
@@ -86,6 +92,8 @@ struct Buttons {
 void buttons(const Atlas& a,const Layout& l,Buttons& b) {
     const auto& r=*a.blueprint;
     const auto& s=r.stages[l.selected];
+    b(Action::open,l.open(),@"Open…  ⌘O");
+    b(Action::save,l.save(),@"Save rocket…  ⌘S",r.valid());
     b(Action::defaultRocket,l.baseline(),@"Restore default");
     b(Action::fit,l.fit(),@"Fit    R");
     b(Action::moveStageUp,l.order(0),@"↑",l.selected<l.count-1);
@@ -265,13 +273,20 @@ void vehicle(const Atlas& a,const Layout& l,Action hovered) {
     }
 }
 
-void bars(const solar::Rocket& r,const Layout& l) {
+bool replacesFlight(const Atlas& a) {
+    return a.orbital || (a.entry && !a.entry->done()) ||
+        (a.ascent && !a.ascent->done() && a.ascent->phase!=solar::Ascent::Phase::ready);
+}
+
+void bars(const Atlas& a,const Layout& l) {
+    const auto& r=*a.blueprint;
     const auto x=l.left, w=l.w, y=l.h-l.m-23;
     box(NSMakeRect(x,y-23,w-2*x,46),13,panel,.97,.15);
     text(@"PERIHELION",x+17,y,11,cyan,0,true,1.5,true);
     line(x+118,y-10,x+118,y+10,dim,.35);
-    text(@"Vehicle assembly",x+135,y,18,white,0,false,0,true);
-    if (w>965) text(@"Drag to rotate    ·    Scroll to zoom",w*.52,y,12,dim,.5);
+    text(@"Rocket hangar",x+135,y,18,white,0,false,0,true);
+    const auto gap=NSMinX(l.open())-(x+300);
+    if (gap>222) text(@"Drag to rotate    ·    Scroll to zoom",x+300+gap*.5,y,12,dim,.5);
     const bool ok=ready(r), low=r.deltaV()<targetDv;
     const auto color=!ok?danger:low?amber:mint;
     const double footer=l.m+25;
@@ -283,7 +298,9 @@ void bars(const solar::Rocket& r,const Layout& l) {
         low?@"Aim for 10 km/s to leave room for gravity and drag losses.":
         r.automatic?@"Stages separate automatically when their fuel runs out.":
                     @"Press J in flight to separate the active stage.";
-    text(tip,x+41,footer-10,11,dim);
+    if (ok && replacesFlight(a))
+        text(@"Launchpad replaces the current flight. Cancel returns to it.",x+41,footer-10,11,amber);
+    else text(tip,x+41,footer-10,11,dim);
 }
 } // namespace
 
@@ -295,6 +312,10 @@ void begin(Atlas& a) {
 void perform(Atlas& a,Action action) {
     if (!a.blueprint) return;
     auto& r=*a.blueprint;
+    if (action>=Action::crewModule && action<=Action::cargoModule) {
+        r.module=int(action)-int(Action::crewModule);
+        return;
+    }
     const int n=int(r.stages.size());
     auto& i=a.selectedStage;
     if (action>=Action::stage1 && action<=Action::stage4) {
@@ -318,6 +339,8 @@ void perform(Atlas& a,Action action) {
             if (ready(r)) {
                 a.design=r;
                 a.blueprint.reset();
+                a.entry.reset();
+                a.orbital.reset();
                 a.ascent.emplace(a.design);
             }
             return;
@@ -362,6 +385,7 @@ Action pick(const Atlas& a,NSPoint p,NSSize size) {
     Buttons controls{Action::none,p,false};
     buttons(a,l,controls);
     if (controls.hit!=Action::none) return controls.hit;
+    for(int k=0;k<3;++k) if (NSPointInRect(p,l.module(k))) return item(Action::crewModule,k);
     for (int k=0;k<l.count;++k)
         if (NSPointInRect(p,l.stage(k))) return item(Action::stage1,k);
     for (int k=0;k<4;++k) {
@@ -373,9 +397,18 @@ Action pick(const Atlas& a,NSPoint p,NSSize size) {
 
 void draw(const Atlas& a,NSSize size,Action hovered) {
     const Layout l(size,int(a.blueprint->stages.size()),a.selectedStage);
-    bars(*a.blueprint,l);
+    bars(a,l);
     catalog(a,l,hovered);
     vehicle(a,l,hovered);
+    for(int i=0;i<3;i++) {
+        const auto rect=l.module(i);
+        const auto& module=solar::modules[i];
+        const bool selected=i==a.blueprint->module;
+        const double x=NSMidX(rect),y=NSMidY(rect);
+        box(rect,7,selected?0x13433e:hovered==item(Action::crewModule,i)?0x355578:panel,.98,.25);
+        text([NSString stringWithUTF8String:module.name],x,y+7,12,selected?mint:white,.5,false,0,true);
+        text(i?number(module.addedMass,@"+%.0f kg"):@"Standard",x,y-8,10,selected?mint:dim,.5,true);
+    }
     Buttons controls{hovered,{},true};
     buttons(a,l,controls);
 }
@@ -383,8 +416,9 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
 NSString* description(const Atlas& a) {
     const auto& r=*a.blueprint;
     const auto& s=r.stages[a.selectedStage];
-    return [NSString stringWithFormat:@"Stage %d of %d, %d %s engines, %d %s tanks, payload %.0f kg, %@ staging, mass %.0f kg, liftoff TWR %.2f, ideal delta-v %.0f m/s, %@",
+    return [NSString stringWithFormat:@"Stage %d of %d, %d %s engines, %d %s tanks, payload %.0f kg, %@ staging, mass %.0f kg, liftoff TWR %.2f, ideal delta-v %.0f m/s, %@.%@",
         a.selectedStage+1,int(r.stages.size()),s.engines,solar::engines[s.engine].name,s.tanks,
-        solar::tanks[s.tank].name,r.payload,r.automatic?@"automatic":@"manual",r.mass(),r.twr(),r.deltaV(),status(r)];
+        solar::tanks[s.tank].name,r.payload,r.automatic?@"automatic":@"manual",r.mass(),r.twr(),r.deltaV(),status(r),
+        ready(r) && replacesFlight(a)?@" Launchpad replaces the current flight. Cancel returns to it.":@""];
 }
 } // namespace viewer::builder

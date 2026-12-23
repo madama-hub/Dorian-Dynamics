@@ -22,6 +22,13 @@ inline constexpr std::array tanks{
     Tank{"T-65",  65000,5500, 7.2}
 };
 
+// Hardware added above the baseline capsule. The baseline structure is
+// included in the original stage mass budget to preserve legacy flights.
+struct Module { const char* name; double addedMass, height; };
+inline constexpr std::array modules{
+    Module{"Crew",0,5}, Module{"Survey",500,5.8}, Module{"Cargo",1500,7.2}
+};
+
 struct Stage {
     int engine=1, engines=1, tank=1, tanks=1; // catalogue index, count
     bool valid() const;
@@ -38,6 +45,7 @@ struct Rocket {
     std::vector<Stage> stages{{0,3,0,3},{1,1,1,2}};
     double payload=2000;
     bool automatic=true;
+    int module=0;
     bool valid() const;
     double mass(int active=0) const;
     double fuel(int active=0) const;
