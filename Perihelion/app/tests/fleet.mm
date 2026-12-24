@@ -183,12 +183,14 @@ void coexist() {
     a.perform(A::play);
     history::advance(a,100s);
     require(a.stationJoined(),"Docking");
-    const auto at=a.stationState();
+    const auto at=a.orbital->time.displayCraft();
     home(a);
-    require(fleet::docked(a) && fleet::roster(a).size()==1 && a.stationState()==at,"Lost assembly");
+    require(fleet::docked(a) && fleet::roster(a).size()==2 &&
+            norm(a.stationState()->position-at.position)<1.e-5,"Lost assembly");
     launch(a,A::surveyModule);
     a.perform(A::stationTransfer);
-    require(!a.transferActive() && a.stationNotice && a.stationState()!=at,"Occupied docking port");
+    require(a.transferActive() && !a.stationNotice && a.orbital->pilot.dock.socket==1,"Next berth unavailable");
+    a.perform(A::cancelTransfer);
     home(a);
     a=checkpoint::decode(checkpoint::encode(a));
     visit(a,A::fleetRow1);

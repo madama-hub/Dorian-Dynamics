@@ -152,7 +152,7 @@ void test(bool pictures) {
         capture(front,@"habitat.png",1920,1080);
     }
     install(a);
-    require(a.station->selected==1,"Skipped last port");
+    require(a.station->selected==4,"Fore extension unavailable");
     if (pictures) {
         capture(a,@"mission.png");
         capture(a,@"mission-compact.png",800,540);
@@ -160,6 +160,7 @@ void test(bool pictures) {
     }
     // A crew visit can be parked, released, flown and replayed. It cannot
     // permanently fill the last opening or duplicate the station.
+    a.perform(A::armAft);
     auto guest=a;
     launch(guest,A::crewModule);
     transfer(guest);
@@ -192,8 +193,11 @@ void test(bool pictures) {
     install(a);
     require(a.fleet.size()==1 && a.fleet.front().id==id && a.fleet.front().flight.pilot.fuel==reserve &&
             fleet::sample(a,a.fleet.front()) && a.controlSelection==1,"Lost other ship during construction");
-    require(a.station->selected==-1 && a.station->assembly.count()==4,"Full configuration");
+    require(a.freePorts()==4 && a.station->assembly.count()==4,"Extensions unavailable");
     if (pictures) capture(a,@"complete.png");
+    for (int i=4;i<solar::Assembly::capacity;++i)
+        require(a.station->assembly.install(i,1,2500.),"Fill extension");
+    a.station->selected=-1;
     launch(a,A::crewModule);
     const auto fuel=a.orbital->pilot.fuel;
     a.perform(A::stationTransfer);
@@ -224,7 +228,7 @@ void select(bool pictures) {
     install(a);
     require(a.station->selected==1,"Auto advance");
     a.perform(A::previousPort);
-    require(a.station->selected==3,"Occupied port selected");
+    require(a.station->selected==4,"Next free extension");
     if (pictures) capture(a,@"single.png");
 }
 }

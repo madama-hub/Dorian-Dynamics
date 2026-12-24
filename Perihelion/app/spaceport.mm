@@ -14,35 +14,78 @@ constexpr Color steel=finish::metal(0x51627a),dark=finish::matte(0x18283a);
 constexpr double tau=2*std::numbers::pi;
 struct Option {
     Action action; NSString* icon; NSString* name; NSString* key; Color accent;
+    V roof;
 };
 const Option options[]{
-    {Action::buildRocket,@"arrow.up.circle",@"Rocket hangar",@"W",0xffbe73},
-    {Action::buildPlane,@"airplane",@"Aircraft hangar",@"A",0x79dffb},
-    {Action::orbitalMap,@"globe.americas.fill",@"Tracking station",@"M",0x75edc1}
+    {Action::buildRocket,@"arrow.up.circle",@"Rocket hangar",@"W",0xffbe73,{-94,70,-31}},
+    {Action::buildPlane,@"airplane",@"Aircraft hangar",@"A",0x79dffb,{86,29,39}},
+    {Action::orbitalMap,@"globe.americas.fill",@"Tracking station",@"M",0x75edc1,{51,21,-89}},
+    {Action::missionControl,@"point.3.connected.trianglepath.dotted",@"Mission Control",@"J",0xd5bfff,{-44,31,71}}
 };
-struct Building { double x,z,width,height; Color trim; };
-constexpr Building facilities[]{{-62,-20,42,66,amber},{30,-16,75,22,blue},{92,-28,36,13,blue}};
-// Use the same camera as the renderer, in Cocoa points with Y up.
-NSRect bounds(NSSize s,int i) {
-    const auto lens=camera(s.width,s.height);
-    NSRect rect=NSZeroRect;
-    auto corner=[&](V v) {
-        const auto p=lens.project(lens.camera(v));
-        rect=NSUnionRect(rect,NSMakeRect(p.x-1,s.height-p.y-1,2,2));
-    };
-    const auto& b=facilities[i];
-    for (double dx:{-.5,.5}) for(double dz:{-20.,20.}) for(double h:{0.,b.height})
-        corner({b.x+dx*b.width,h,b.z+dz});
-    if (i==0) corner({-29,0,17});
-    if (i==1) corner({28,0,32});
-    if (i==2) corner({82,0,18});
-    return rect;
+// The same mesh drives rendering and object selection. Only test actual
+// triangles when the ray reaches the local bounds of a facility.
+struct Group {
+    std::size_t first,last;
+    V lo,hi;
+    Action action;
+};
+struct Campus {
+    Mesh mesh;
+    std::vector<Group> groups;
+    std::size_t start=0;
+    void finish(Action action) {
+        V lo{1.e9,1.e9,1.e9},hi{-1.e9,-1.e9,-1.e9};
+        for(auto i=start;i<mesh.faces.size();++i) {
+            const auto& f=mesh.faces[i];
+            for (V p:{f.a,f.b,f.c}) {
+                lo={std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
+                hi={std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
+            }
+        }
+        groups.push_back({start,mesh.faces.size(),lo,hi,action});
+        start=mesh.faces.size();
+    }
+};
+const Campus& site();
+V ray(const Lens& lens,NSPoint p,NSSize s) {
+    return lens.forward+((p.x-lens.cx)/lens.focal)*lens.right+
+           ((p.y+lens.cy-s.height)/lens.focal)*lens.up;
 }
-NSRect card(NSSize s,int i) {
-    double gap=std::clamp(s.width*.012,9.,20.),margin=gap*2;
-    double width=(s.width-2*margin-2*gap)/3;
-    return NSMakeRect(margin+(width+gap)*i,margin,width,std::clamp(s.height*.105,60.,75.));
+Action intersect(const Lens& lens,V direction) {
+    const auto& scene=site();
+    double depth=1.e6;
+    Action action=Action::none;
+    for(const auto& g:scene.groups) {
+        double near=0,far=depth;
+        auto slab=[&](double lo,double hi,double origin,double rate) {
+            if (std::abs(rate)<1.e-10) return origin>=lo && origin<=hi;
+            const double a=(lo-origin)/rate,b=(hi-origin)/rate;
+            near=std::max(near,std::min(a,b));
+            far=std::min(far,std::max(a,b));
+            return near<=far;
+        };
+        if (!slab(g.lo.x,g.hi.x,lens.eye.x,direction.x) ||
+            !slab(g.lo.y,g.hi.y,lens.eye.y,direction.y) ||
+            !slab(g.lo.z,g.hi.z,lens.eye.z,direction.z)) continue;
+        for(auto k=g.first;k<g.last;++k) {
+            const auto& f=scene.mesh.faces[k];
+            const V ab=f.b-f.a,ac=f.c-f.a,t=lens.eye-f.a,p=cross3(direction,ac);
+            const double det=dot3(ab,p);
+            if (std::abs(det)<1.e-10) continue;
+            const double u=dot3(t,p)/det;
+            if (u<0 || u>1) continue;
+            const V q=cross3(t,ab);
+            const double v=dot3(direction,q)/det;
+            if (v<0 || u+v>1) continue;
+            const double distance=dot3(ac,q)/det;
+            if (distance>0 && distance<depth) { depth=distance; action=g.action; }
+        }
+    }
+    return action;
 }
+
+double margin(NSSize s) { return std::clamp(s.width*.024,18.,40.); }
+
 bool resume() { return [NSUserDefaults.standardUserDefaults stringForKey:lastFlightKey].length>0; }
 NSRect topButton(NSSize s,int i) { return NSMakeRect(s.width-162-144*i,s.height-79,135,36); }
 void insert(Mesh& m,const Mesh& object,V origin,double scale) {
@@ -57,16 +100,57 @@ void insert(Mesh& m,const Mesh& object,V origin,double scale) {
 }
 }
 
-Lens camera(double width,double height) {
-    const V eye{49,88,209},target{0,11,0};
-    const V forward=normalized(target-eye),right=normalized(cross3(forward,{0,1,0}));
-    return {eye,right,cross3(right,forward),forward,std::min(width*.79,height*1.22),width*.5,height*.48};
+Lens camera(double width,double height,const Atlas::CampusCamera& view) {
+    const V target{view.east,11.,view.south};
+    const double r=view.distance*std::cos(view.elevation);
+    V eye=target+V{r*std::sin(view.yaw),view.distance*std::sin(view.elevation),r*std::cos(view.yaw)};
+    // Lift the eye smoothly over the tall bay if a low orbit crosses its roof.
+    for(const auto& venue:options) {
+        const auto d=eye-venue.roof;
+        const double half=venue.action==Action::buildPlane?42.:28.;
+        const double gap=std::max(std::abs(d.x)-half,std::abs(d.z)-27.);
+        eye.y=std::max(eye.y,venue.roof.y+6.-std::max(0.,gap));
+    }
+    const double toPad=std::hypot(eye.x+163.,eye.z+41.);
+    eye.y=std::max(eye.y,62.-std::max(0.,toPad-11.));
+    const V forward=normalized(target-eye);
+    const V right=normalized(cross3(forward,{0,1,0}));
+    return {eye,right,cross3(right,forward),forward,std::min(width*.79,height*1.22),width*.5,height*.51};
+}
+
+static void translate(Atlas::CampusCamera& v,V d) {
+    v.east=std::clamp(v.east+d.x,-180.,190.);
+    v.south=std::clamp(v.south+d.z,-137.,135.);
+}
+void drag(Atlas::CampusCamera& v,NSSize s,double dx,double dy,bool pan) {
+    if (!pan) {
+        v.yaw=std::remainder(v.yaw-.006*dx,tau);
+        v.elevation=std::clamp(v.elevation-.005*dy,.09,1.52);
+        return;
+    }
+    const auto l=camera(s.width,s.height,v);
+    const auto flat=cross3({0,1,0},l.right);
+    translate(v,(-v.distance/l.focal)*(dx*l.right+(dy/std::max(.28,-l.forward.y))*flat));
+}
+void zoom(Atlas::CampusCamera& v,NSSize s,NSPoint p,double change) {
+    // The point on the pan plane under the cursor stays fixed during
+    // zoom. Rays near the horizon only change distance.
+    const auto l=camera(s.width,s.height,v);
+    const V dir=ray(l,p,s);
+    const double before=v.distance;
+    v.distance=std::clamp(before*std::exp(change),57.,620.);
+    if (dir.y<-.12) {
+        const auto hit=l.eye+((11.-l.eye.y)/dir.y)*dir;
+        const auto offset=hit-V{v.east,11.,v.south};
+        if (norm(offset)<before*1.5)
+            translate(v,(1.-v.distance/before)*offset);
+    }
 }
 
 // Keep the four toolbar actions distinct, even with both a station
 // and a saved flight available in an 800-point window.
 static NSRect locationLabel(NSSize s) {
-    return NSMakeRect(NSMinX(card(s,0)),s.height-83,s.width>=1000?171:135,44);
+    return NSMakeRect(margin(s),s.height-83,s.width>=1000?171:135,44);
 }
 static NSRect controlButton(NSSize s) {
     return NSMakeRect(NSMaxX(locationLabel(s))+10,s.height-83,s.width>=1000?190:153,44);
@@ -74,20 +158,76 @@ static NSRect controlButton(NSSize s) {
 static NSRect stationButton(NSSize s) {
     return NSMakeRect(NSMaxX(controlButton(s))+10,s.height-82,s.width>=1000?185:149,42);
 }
+static NSRect resetButton(NSSize s) {
+    return NSMakeRect(s.width-margin(s)-132,22,132,36);
+}
+using Pins=std::array<NSRect,std::size(options)>;
+static Pins pins(NSSize s,const Lens& lens) {
+    Pins pins{};
+    for(int i=0;i<int(pins.size());++i) {
+        const auto p=lens.camera(options[i].roof);
+        if (p.z<3) continue;
+        const auto pixel=lens.project(p);
+        const double width=s.width>=1000?174.:159.;
+        NSRect rect=NSMakeRect(pixel.x-.5*width,s.height-pixel.y+13,width,33);
+        if (NSMidX(rect)<0 || NSMidX(rect)>s.width || NSMinY(rect)<64 ||
+            NSMaxY(rect)>s.height-87) continue;
+        rect.origin.x=std::clamp(rect.origin.x,6.,s.width-width-6);
+        for (int j=0;j<i;++j) if (NSIntersectsRect(rect,pins[j])) {
+            rect=NSMakeRect(pixel.x-16.5,s.height-pixel.y+13,33,33);
+            if (NSIntersectsRect(rect,pins[j])) { rect=NSZeroRect; break; }
+        }
+        pins[i]=rect;
+    }
+    return pins;
+}
 Action pick(NSPoint p,NSSize size,const Atlas* a) {
     if (NSPointInRect(p,controlButton(size))) return Action::missionControl;
     if (NSPointInRect(p,stationButton(size)) && a && a->stationState()) return Action::mapStation;
-    for(int i=0;i<3;i++) if (NSPointInRect(p,card(size,i))) return options[i].action;
     if (NSPointInRect(p,topButton(size,0))) return Action::open;
     if (resume() && NSPointInRect(p,topButton(size,1))) return Action::resumeLast;
-    for (int i=0;i<3;i++) if (NSPointInRect(p,bounds(size,i))) return options[i].action;
-    return Action::none;
+    if (NSPointInRect(p,resetButton(size))) return Action::resetView;
+    if (NSPointInRect(p,locationLabel(size))) return Action::none;
+    const auto lens=camera(size.width,size.height,a?a->campus:Atlas::CampusCamera{});
+    return pickFacility(p,size,lens,true);
+}
+
+Action pickFacility(NSPoint p,NSSize size,const Lens& lens,bool labels) {
+    if (labels) {
+        const auto tags=pins(size,lens);
+        for (int i=0;i<int(tags.size());++i)
+            if (NSPointInRect(p,tags[i])) return options[i].action;
+    }
+    return intersect(lens,ray(lens,p,size));
+}
+
+void drawFacilities(NSSize s,const Lens& lens,Action hover,bool map) {
+    using namespace drawing;
+    const bool wide=s.width>=1000;
+    const auto tags=pins(s,lens);
+    for (int i=0;i<int(tags.size());++i) {
+        const auto& o=options[i];
+        const auto rect=tags[i];
+        if (NSIsEmptyRect(rect) || (map && NSMinY(rect)<148)) continue;
+        const auto anchor=lens.project(lens.camera(o.roof));
+        const double y=NSMidY(rect),x=NSMinX(rect);
+        line(NSMidX(rect),NSMinY(rect),anchor.x,s.height-anchor.y,o.accent,.90,1.4);
+        dotAt(anchor.x,s.height-anchor.y,2.7,o.accent,1.);
+        const auto hot=hover==o.action;
+        hud::surface(rect,16.5);
+        if (hot) box(rect,16.5,o.accent,.94);
+        symbol(o.icon,x+18,y,14,hot?hud::panel:o.accent);
+        if (NSWidth(rect)>45) {
+            text(o.name,x+32,y,wide?13:12,hot?hud::panel:white,0,false,0,true);
+            if (!map) text(o.key,NSMaxX(rect)-15,y,11,hot?hud::panel:o.accent,.5,true,0,true);
+        }
+    }
 }
 
 void draw(NSSize s,Action hover,const Atlas* a) {
     using namespace drawing;
     const bool wide=s.width>=1000;
-    const double m=NSMinX(card(s,0));
+    const double m=margin(s);
     const auto toolbar=NSUnionRect(topButton(s,0),topButton(s,resume()?1:0));
     hud::surface(NSInsetRect(toolbar,-4,-4),22);
     const auto title=locationLabel(s);
@@ -115,30 +255,18 @@ void draw(NSSize s,Action hover,const Atlas* a) {
         symbol(i?@"play.fill":@"folder",NSMidX(r)-(i?36:31),NSMidY(r),14,color);
         text(i?@"Resume":@"Open",NSMidX(r)+11,NSMidY(r),13,color,.5,false,0,true);
     }
-    const auto tray=NSUnionRect(card(s,0),card(s,2));
-    hud::surface(tray,23);
-    for(int i=0;i<3;i++) {
-        const auto& o=options[i]; const auto r=card(s,i);
-        const auto left=NSMinX(r)+18,y=NSMidY(r);
-        const bool hot=o.action==hover;
-        if (hot) {
-            // Link the highlighted destination to the physical building.
-            const auto building=bounds(s,i);
-            const double x=NSMidX(building),pin=NSMaxY(building)+18;
-            line(x,pin-14,x,pin-34,o.accent,.94,2);
-            dotAt(x,pin-34,3,o.accent,1.);
-            dotAt(x,pin,18,hud::panel,.94);
-            symbol(o.icon,x,pin,19,o.accent);
-            box(NSInsetRect(r,5,5),18,o.accent,.13);
-            text(o.key,NSMaxX(r)-27,y,12,o.accent,.5,true,0,true);
-        } else symbol(@"chevron.right",NSMaxX(r)-27,y,12,hud::muted);
-        if (i) {
-            const double x=(NSMinX(r)+NSMaxX(card(s,i-1)))*.5;
-            line(x,y-14,x,y+14,white,.14);
-        }
-        symbol(o.icon,left+11,y,wide?23:20,o.accent);
-        text(o.name,left+35,y,wide?17:14,hot?o.accent:white,0,false,0,true);
-    }
+    const auto lens=camera(s.width,s.height,a?a->campus:Atlas::CampusCamera{});
+    drawFacilities(s,lens,hover);
+    const auto reset=resetButton(s);
+    hud::surface(reset,18);
+    const auto color=hud::control(reset,{.hot=hover==Action::resetView});
+    symbol(@"viewfinder",NSMinX(reset)+20,NSMidY(reset),15,color);
+    text(@"Reset view",NSMinX(reset)+35,NSMidY(reset),13,color,0,false,0,true);
+    text(@"R",NSMaxX(reset)-17,NSMidY(reset),11,hud::mint,.5,true,0,true);
+    const auto hints=NSMakeRect(m,22,336,36);
+    hud::surface(hints,18);
+    symbol(@"move.3d",m+20,40,15,hud::mint);
+    text(@"Drag to orbit     ⇧ Drag to pan     Scroll to zoom",m+37,40,12,white,0,false,0,true);
 }
 
 // A steerable dish at its parked elevation. The feed sits one focal
@@ -167,31 +295,150 @@ static void dish(Mesh& m,V foot,V pointing) {
     m.cylinder(focus+.35*axis,focus+.49*axis,.41,.42,amber,8);
 }
 
-// Metres. The center view is a static presentation of the two workshops.
-void campus(Mesh& m) {
-    // Surface paint stays below the shadow receiving plane. A few flat
-    // triangles give the access road, apron and hardstands distinct scales.
+namespace {
+Campus buildSite() {
+    Campus site;
+    auto& m=site.mesh;
+    // The survey datum is Y=0. Separate the precast aprons, roads and
+    // paint by centimetres so grazing views retain their painted markings.
     auto stripe=[&](double x,double z,double w,double d,Color c,double y=.032) {
         const V p{x-.5*w,y,z-.5*d},a{w,0,0},b{0,0,d};
         m.quad(p,p+b,p+a+b,p+a,c);
     };
-    stripe(0,44,420,17,finish::matte(0x293342),.01);
-    for (int i=-24;i<=24;++i) stripe(8.*i,44,4,.21,ice);
-    for (double z:{35.9,52.1}) stripe(0,z,420,.29,pale);
-    for (int i=-9;i<=9;++i) stripe(i*12.,17, .11,36,0x526372,.011);
-    for (int i=-1;i<4;++i) stripe(0,i*9.+5,235,.10,0x526372,.012);
-    for (double x:{-62.,28.,58.}) {
-        stripe(x,19,.23,32,amber);
-        for (double dx:{-11.,11.}) {
-            stripe(x+dx,18,.24,27,ice);
-            stripe(x+dx,31.5,4,.31,ice);
+    constexpr Color asphalt=finish::matte(0x323d49),concrete=finish::matte(0x7d8b94);
+    auto road=[&](V a,V b,double width=9.) {
+        const V dir=normalized(b-a),side=cross3(dir,{0,1,0});
+        auto paint=[&](V p,V q,double w,double h,Color c) {
+            const V d=.5*w*side,up{0,h,0};
+            m.quad(p-d+up,p+d+up,q+d+up,q-d+up,c);
+        };
+        paint(a,b,width,.01,asphalt);
+        for (double t:{-.46,.46}) {
+            const V offset=(t*width)*side;
+            paint(a+offset,b+offset,.18,.024,ice);
         }
-        stripe(x,10,5,.3,amber);
+        for (double d=3.;d<norm(b-a)-4;d+=8.) paint(a+d*dir,a+(d+3.)*dir,.26,.026,amber);
+    };
+    auto apron=[&](double x,double z,double w,double d) {
+        stripe(x,z,w,d,concrete,-.045);
+        for (double i=7;i<w;i+=7) stripe(x-.5*w+i,z,.12,d,steel,-.023);
+        for (double i=7;i<d;i+=7) stripe(x,z-.5*d+i,w,.12,steel,-.022);
+    };
+    auto disk=[&](V v,double radius,double height,Color c) {
+        m.cylinder(v+V{0,-.09,0},v+V{0,height,0},radius,radius,c,64);
+    };
+    // Offset runway and taxiway. The roundabout branches to four sites.
+    stripe(183,0,34,1210,asphalt,.01);
+    for(double x:{167.,199.}) stripe(x,0,.32,1200,ice);
+    for(int k=-23;k<=23;++k) stripe(183,k*25.,.42,14,ice);
+    for(double s:{-1.,1.}) for(int i=0;i<8;++i)
+        stripe(170.75+i*3.5,s*580.,2.1,25,ice);
+    stripe(145,82,44,18,concrete,-.03);
+    stripe(145,82,44,.64,amber,.05);
+    for(double z:{74.,90.}) stripe(145,z,44,.21,ice,.05);
+    road({-30,0,0},{-174,0,0},12.);
+    road({-174,0,3},{-174,0,-37},12.);
+    road({0,0,-30},{0,0,-118});
+    road({-4.5,0,-118},{96,0,-118});
+    road({30,0,0},{145,0,0});
+    road({140,0,-4.5},{140,0,78});
+    road({0,0,30},{0,0,126});
+    road({-96,0,122},{145,0,122});
+    road({-100,0,126},{-100,0,6});
+    road({140,0,91},{140,0,122});
+    disk({},39,.04,concrete);
+    disk({},37,.06,asphalt);
+    disk({},27,.08,ice);
+    disk({},26.5,.1,finish::matte(0x637b4d));
+    for (int i=0;i<28;++i) {
+        const double a=i*tau/28;
+        const V out{std::cos(a),0,std::sin(a)},tangent=cross3(out,{0,1,0});
+        const V p=31.8*out+V{0,.074,0},d=.14*out,u=1.5*tangent;
+        m.quad(p-d-u,p-d+u,p+d+u,p+d-u,ice);
     }
-    for (double x:{-89.,-5.,75.}) {
-        for (int i=0;i<10;++i) stripe(x,37.7+i*1.41,4.8,.67,0xced0c5);
-        for (int i=0;i<6;++i) stripe(x,3+i*5.,.21,3.4,ice);
+    // The center plinth supports a rotating sculpture.
+    disk({},13,.17,concrete);
+    disk({},9,.46,steel);
+    disk({},8.6,.59,dark);
+    m.cylinder({0,.59,0},{0,1.3,0},7.6,7.3,steel,28);
+    apron(-95,-33,90,54);
+    apron(-166,-41,52,54);
+    apron(87,58,102,92);
+    apron(60,-78,106,65);
+    apron(-44,72,85,56);
+    // Small groups break up hardstand edges. The seed affects only this
+    // display mesh, which is built once and shared by every camera angle.
+    unsigned seed=44;
+    auto random=[&] {
+        seed=1664525u*seed+1013904223u;
+        return double(seed>>8)/16777216.;
+    };
+    auto tree=[&](V root,double size) {
+        const double h=size*(.81+.38*random());
+        const auto color=finish::matte(random()<.5?0x3e713e:0x487440);
+        m.cylinder(root,root+V{0,h*.57,0},.045*h,.031*h,0x4e3b2b,5);
+        m.cylinder(root+V{0,h*.32,0},root+V{0,h*.68,0},.22*h,.30*h,color,6);
+        m.cylinder(root+V{0,h*.68,0},root+V{0,h,0},.30*h,.09*h,color+0x0b1003,6);
+    };
+    auto row=[&](double x,double z,double dx,double dz,int n,double size) {
+        for(int i=0;i<n;++i)
+            tree({x+i*dx+random()-.5,-.13,z+i*dz+random()-.5},size);
+    };
+    row(-151,12,8,0,13,6.6);
+    row(-113,32,0,7,13,8);
+    row(-87,38,7,0,9,5.6);
+    row(-82,107,7,0,5,5.6);
+    row(-36,107,7,0,4,5.6);
+    row(12,48,0,7,10,7.5);
+    row(28,42,0,7,11,5.);
+    row(42,112,8,0,12,5.6);
+    row(-115,-67,7,0,11,6.5);
+    row(-12,-47,0,-8,8,8.);
+    row(17,-39,8,0,12,6.);
+    row(125,-36,0,-8,11,8.);
+    for(int i=0;i<24;++i) {
+        const double a=i*tau/24;
+        tree({22*std::cos(a),.09,22*std::sin(a)},4.8);
     }
+    // Walkways and marked employee parking by the operations building.
+    stripe(-44,108,5,25,pale);
+    for(double z:{-145.,-85.,0.,145.,232.,302.}) {
+        for(double x:{164.,202.}) {
+            m.box({x,.35,z},{.3,.8,.3},steel);
+            m.box({x,.8,z},{.39,.27,.39},finish::lamp(0x87e8ff));
+        }
+    }
+    for (double z:{-310.,310.}) {
+        stripe(152,z,28,13,concrete,-.032);
+        stripe(152,z,28,.32,amber,.042);
+        stripe(145,z*.5,12,310,concrete,-.039);
+        stripe(145,z*.5,.34,310,amber,.054);
+    }
+    for (int i=0;i<5;++i) {
+        const double x=39.+18.*i;
+        stripe(x,92,6,.45,ice,.07);
+        stripe(x,92,.43,5,ice,.07);
+    }
+    stripe(-92,74,5,40,concrete);
+    stripe(-23,48,41,3,ice);
+    apron(-68,21,45,13);
+    for (int i=0;i<12;++i) {
+        const double x=-88.+3.7*i;
+        stripe(x,20,.14,9,ice,.07);
+        if(i==11 || random()<.25) continue;
+        m.box({x+1.86,.75,20},{2.,1.16,4.7},i%3?ice:blue);
+        m.box({x+1.86,1.51,20.23},{1.81,.61,2.49},finish::glazing(0x243b51));
+        for(double xOffset:{.93,2.79}) for(double z:{18.6,21.5})
+            m.box({x+xOffset,.32,z},{.38,.73,.75},dark);
+    }
+    for (int i=0;i<10;++i) {
+        V p{-116.+i*26.,0,130.};
+        m.beam(p,p+V{0,7,0},.14,steel,5);
+        m.box(p+V{0,7,0},{.9,.45,3.8},steel);
+        m.box(p+V{0,6.75,-1.34},{.83,.12,1.1},finish::lamp(0xffe6bf));
+    }
+    site.finish(Action::none);
+
     auto building=[&](double x,double z,double w,double h,Color trim) {
         const double face=z+20;
         // Narrow strips on a vertical wall are paint, so they need only
@@ -245,45 +492,191 @@ void campus(Mesh& m) {
         stripe(x,face+1.12,w,.53,steel);
         stripe(x,face+.48,w,.89,dark);
     };
-    for (auto& b:facilities) building(b.x,b.z,b.width,b.height,b.trim);
+    building(-94,-31,47,68,amber);
+    // Detached pad with a service tower, access bridge and propellant farm.
     Mesh r,p;
     rocket(r,solar::Rocket{},0,-1);
-    insert(m,r,{-29,.25,17},1);
-    const V pad{-29,0,17};
-    m.cylinder(pad,pad+V{0,.023,0},11.6,11.6,dark,32);
-    m.cylinder(pad+V{0,.026,0},pad+V{0,.037,0},11,11,amber,32);
-    m.cylinder(pad+V{0,.04,0},pad+V{0,.046,0},10.72,10.72,finish::matte(0x38485a),32);
-    m.cylinder(pad+V{0,.055,0},pad+V{0,.25,0},3.48,3.48,dark,16);
-    for (int k=0;k<16;++k) {
-        const V radial{std::cos(k*tau/16),0,std::sin(k*tau/16)};
-        const V a=pad+V{0,.051,0}+9.3*radial,b=a-.77*radial;
-        const V edge=.19*cross3(radial,{0,1,0});
-        m.quad(a-edge,b-edge,b+edge,a+edge,ice);
+    const V pad{-166,0,-41};
+    insert(m,r,pad+V{0,.25,0},1);
+    disk(pad,17,.025,dark);
+    disk(pad,15,.046,amber);
+    disk(pad,14.4,.064,asphalt);
+    disk(pad,4.,.25,dark);
+    for(double dx:{-2.,2.}) for(double dz:{-2.,2.})
+        m.box(pad+V{dx+9,25,dz},{.6,50,.6},steel);
+    for(int k=0;k<10;++k) {
+        const V b=pad+V{9,k*5.,0};
+        m.box(b,{5,.4,5},k%2?steel:amber);
+        for(double sign:{-1.,1.}) {
+            m.beam(b+V{-2,0,2*sign},b+V{2,5,2*sign},.21,pale,4);
+            m.beam(b+V{2*sign,0,-2},b+V{2*sign,5,2},.21,pale,4);
+        }
+    }
+    m.box(pad+V{5,40,0},{8,1.8,2},ice);
+    for(int i=0;i<5;++i) {
+        const V at{-133.,0,-39.+i*6.};
+        const double h=i<3?15:10;
+        m.cylinder(at,at+V{0,h,0},2.4,2.4,ice,12);
+        m.cylinder(at+V{0,h,0},at+V{0,h+1.6,0},2.4,.59,pale,12);
+        m.cylinder(at+V{0,h*.64,0},at+V{0,h*.71,0},2.46,2.46,i<3?amber:blue,12);
+        m.beam(at+V{1.96,1,0},at+V{4,1,0},.25,pale,6);
+    }
+    m.beam({-129,1,-39},{-129,1,-15},.24,dark,6);
+    site.finish(Action::buildRocket);
+
+    // Aircraft hall with a curved shell and a clear-span sliding door.
+    const V bay{86,0,39};
+    auto arch=[&](double angle,double z) {
+        return bay+V{39*std::sin(angle),14+15*std::cos(angle),z};
+    };
+    for(int i=0;i<24;++i) {
+        const auto a=tau*(i-12)/48,b=tau*(i-11)/48;
+        m.quad(arch(a,-22),arch(a,22),arch(b,22),arch(b,-22),i%4?ice:pale);
+        for(double z:{-21.,21.}) {
+            const V foot=bay+V{0,13,z};
+            m.tri(foot,arch(a,z),arch(b,z),i%4?finish::glazing(0x366680):blue);
+            m.tri(foot,arch(b,z),arch(a,z),i%4?finish::glazing(0x366680):blue);
+        }
+    }
+    m.box(bay+V{0,6.6,0},{78,13.2,42},pale);
+    for (int i=0;i<=6;++i) {
+        const double z=18.-6.*i;
+        for(double side:{-1.,1.}) {
+            const V end=bay+V{side*39.,6.6,z};
+            m.box(end,{.8,13.2,.7},steel);
+            m.box(end+V{0,6.1,0},{.9,1.08,5.8},blue);
+            m.box(end+V{0,1.3,0},{.3,3.8,5.2},finish::glazing(0x30485d));
+            m.box(end+V{0,-4,0},{.35,1.7,5.2},finish::glazing(0x375469));
+        }
+    }
+    for(double z:{-21.1,21.1}) {
+        m.box(bay+V{0,6,z},{69,12,.5},dark);
+        m.box(bay+V{0,13.6,z},{80,1.7,2},blue);
+        for(int k=-5;k<=5;++k) {
+            const auto v=bay+V{6.1*k,5.9,z};
+            m.box(v,{5.9,11.8,1},finish::metal(0x455b70));
+            m.box(v+V{0,2,0},{5.6,1.6,1.1},finish::glazing(0x6bb2dc));
+        }
+    }
+    for(double dx:{-29.,0.,29.}) {
+        stripe(86+dx,81,.32,36,amber);
+        for (double sign:{-1.,1.}) stripe(86+dx+sign*13.,82,.24,35,ice);
     }
     aviation::airplane(p,solar::Aircraft{});
-    insert(m,p,{28,.12,24},1.7);
-    insert(m,p,{58,.12,22},1.25);
-    for(int i=0;i<5;++i) {
-        const V at{-104.+i*5.5,0,16.};
-        const double h=i<3?15:10;
-        m.cylinder(at,at+V{0,h,0},2.16,2.16,ice,12);
-        m.cylinder(at+V{0,h,0},at+V{0,h+1.1,0},2.16,1.58,pale,12);
-        m.cylinder(at+V{0,h+1.1,0},at+V{0,h+1.6,0},1.58,.59,ice,12);
-        m.cylinder(at+V{0,h*.64,0},at+V{0,h*.71,0},2.21,2.21,i<3?amber:blue,12);
-        m.beam(at+V{0,1,1.96},at+V{0,1,4},.25,pale,6);
+    insert(m,p,{55,.12,84},1.42);
+    insert(m,p,{86,.12,79},1.84);
+    insert(m,p,{117,.12,84},1.42);
+    site.finish(Action::buildPlane);
+
+    // Tracking complex. The smaller dishes sit on individual pedestals.
+    m.box({51,6,-91},{58,12,24},ice);
+    m.box({51,9,-91},{58.4,3.8,24.4},finish::glazing(0x214559));
+    m.box({51,12,-91},{60,.71,26},steel);
+    for(int i=-4;i<=4;++i) {
+        m.box({51+6.*i,6,-78.6},{.7,12,.9},pale);
+        m.box({51+6.*i,12.6,-91},{5,.69,15},finish::glazing(0x274771));
+        for(int k=-3;k<=3;++k)
+            stripe(51+6.*i,-91+2.*k,5,.16,ice,12.96);
     }
-    m.beam({-104,1,20},{-79,1,20},.24,dark,6);
-    // Keep the parked antennae outside the hangar entrance and the road.
-    dish(m,{84,0,21},{-.38,.79,.48});
-    dish(m,{99,0,14},{-.26,.81,.45});
-    dish(m,{113,0,6},{-.16,.86,.54});
-    for(int i=-6;i<=6;++i) {
-        V p{18.*i,.07,31};
-        m.beam(p,p+V{0,7,0},.09,steel);
-        m.box(p+V{0,7,0},{2,.48,.7},steel);
-        m.box(p+V{0,6.73,.14},{1.71,.19,.61},finish::lamp(0xffe6bf));
+    for (int i=-1;i<2;++i) {
+        const V at{51.+i*27.,0,-59.+i*i*3.};
+        disk(at,10,.12,steel);
+        dish(m,at,{-.19+i*.19,.79,.48});
     }
+    for(int i=0;i<3;++i) {
+        m.box({13.+i*5.,2.1,-87},{4.25,4.2,6},steel);
+        m.box({13.+i*5.,4.25,-87},{4.3,.15,6},pale);
+    }
+    disk({98,0,-91},12,.12,steel);
+    dish(m,{98,0,-91},{.7,.74,.5});
+    site.finish(Action::orbitalMap);
+
+    // Mission Control wraps a glazed observation floor around a central
+    // stair core. Horizontal louvers cast shadows on the lower floors.
+    const V control{-44,0,71};
+    for(double side:{-1.,1.}) {
+        const double x=control.x+side*27.;
+        for(int j=-2;j<=2;++j) {
+            m.box({x,9,71.+j*4.},{14.2,.73,3.5},pale);
+            m.box({x,9.42,71.+j*4.},{13.6,.18,2.65},finish::glazing(0x2a4664));
+        }
+        for(int j=-3;j<=3;++j) for(double dz:{-12.31,12.31})
+            m.box({x+j*2.52,4.3,71.+dz},{.33,8.5,.51},steel);
+    }
+    auto tier=[&](double y,double h,double a,double b,Color c) {
+        m.cylinder(control+V{0,y,0},control+V{0,y+h,0},a,b,c,32);
+    };
+    m.box(control+V{0,4.2,0},{70,8.4,24},ice);
+    m.box(control+V{0,5.6,0},{70.2,3.2,24.2},finish::glazing(0x23475e));
+    m.box(control+V{0,8.4,0},{71,.7,25},steel);
+    tier(0,12,19,19,ice);
+    tier(1,8,19.1,19.1,finish::glazing(0x143551));
+    for (int i=0;i<3;++i) tier(1+i*3.8,.47,20,20,pale);
+    tier(12,9,13,13,steel);
+    tier(18,3,14,18,ice);
+    tier(21,6,17,18,finish::glazing(0x37637d));
+    tier(27,.8,19,19,steel);
+    tier(27.8,.7,19,18.3,ice);
+    tier(28.5,1.5,11,10,pale);
+    for (int i=0;i<24;++i) {
+        const V v{std::sin(i*tau/24),0,std::cos(i*tau/24)};
+        m.beam(control+17.*v+V{0,21,0},control+18.*v+V{0,27,0},.22,ice,5);
+    }
+    site.finish(Action::missionControl);
+    return site;
 }
+const Campus& site() {
+    static const Campus data=buildSite();
+    return data;
+}
+} // namespace
+const Mesh& campus() { return site().mesh; }
+
+// Move only the kinetic exhibit and shuttle. All other geometry stays
+// in the same cached vertex buffer during camera orbits and idle frames.
+const Mesh& sculpture() {
+    static const Mesh model=[] {
+        Mesh m;
+        for (double k:{-1.,1.}) {
+            auto arc=[&](double t) {
+                return V{k*7*std::cos(t),10+9*std::cos(t),12*std::sin(t)};
+            };
+            for(int i=0;i<36;++i) m.beam(arc(i*tau/36),arc((i+1)*tau/36),.42,k<0?ice:amber,6);
+        }
+        m.cylinder({0,1.3,0},{0,9.,0},.8,.47,steel);
+        m.cylinder({0,7.1,0},{0,9.3,0},.5,3.3,steel,16);
+        m.cylinder({0,9.3,0},{0,11.1,0},3.3,3.3,finish::polished(blue),16);
+        m.cylinder({0,11.1,0},{0,13.3,0},3.3,.5,ice,16);
+        return m;
+    }();
+    return model;
+}
+Transform exhibit(double seconds) {
+    const double a=.25*seconds;
+    const V x{std::cos(a),0,std::sin(a)};
+    return {{},x,{0,1,0},cross3(x,{0,1,0})};
+}
+
+// Positive X follows the road tangent and Y remains vertical.
+Transform route(double seconds) {
+    const double a=.198*seconds;
+    const V out{std::cos(a),0,std::sin(a)};
+    return {34.2*out+V{0,.07,0},cross3(out,{0,1,0}),{0,1,0},-1.*out};
+}
+const Mesh& shuttle() {
+    static const Mesh bus=[] {
+        Mesh m;
+        m.box({0,1.26,0},{8.9,1.86,2.7},ice);
+        m.box({0,2.3,0},{8.95,1.45,2.78},finish::glazing(0x15344a));
+        m.box({0,3.1,0},{9,.33,2.86},amber);
+        m.box({.95,3.35,0},{3.5,.25,1.93},pale);
+        for(double x:{-2.9,2.9}) for(double z:{-1.32,1.32})
+            m.cylinder({x,.57,z-.26},{x,.57,z+.26},.56,.56,dark,8);
+        return m;
+    }();
+    return bus;
+}
+
 
 // Both rooms scale with the preview. The assembly axes and work platforms
 // differ so an aircraft can be inspected wingtip to wingtip.

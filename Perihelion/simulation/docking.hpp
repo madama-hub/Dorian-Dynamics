@@ -12,7 +12,7 @@ struct Docking {
     using V=perihelion::Vec3;
     using Q=Quaternion;
     static constexpr double arm=Assembly::arm,dry=Assembly::dry,initialGap=24.;
-    static constexpr Q faceBack{0,{0,0,1}};
+    static constexpr Q faceBack=Assembly::faceBack;
     bool active=false,joined=false,assist=false,flyModule=false,release=false,link=true;
     bool rejected=false,station=false;
     Assembly assembly{};
@@ -37,9 +37,9 @@ struct Docking {
         return b;
     }
     V targetPort() const {
-        return station?Assembly::port(socket)-targetBody().center:V{arm,0,0};
+        return station?assembly.mount(socket)-targetBody().center:V{arm,0,0};
     }
-    static V port(const RocketBody& r,double length) { return V{length+.24,0,0}-r.center; }
+    static V port(const RocketBody& r,double length) { return V{length+Assembly::noseExtension,0,0}-r.center; }
     void start(const Attitude& pose,const RocketBody& r,double length,V position) {
         *this=Docking{};
         active=true;
@@ -67,14 +67,10 @@ struct Docking {
         const auto b=targetBody();
         const double total=a.mass+b.mass,mu=a.mass*b.mass/total;
         const auto [x,y,z]=lever;
-        // Columns of Q I_target Q^T in the chaser frame. The actual
-        // relative pose at contact includes any residual roll and tilt.
-        auto column=[&](V axis) {
-            return alignment.rotate(b.momentum(alignment.conjugate().rotate(axis)));
-        };
-        const auto i=column({1,0,0}),j=column({0,1,0}),k=column({0,0,1});
-        a.diagonal=a.diagonal+V{i.x,j.y,k.z}+mu*V{y*y+z*z,x*x+z*z,x*x+y*y};
-        a.offDiagonal=a.offDiagonal+V{i.y,i.z,j.z}-mu*V{x*y,x*z,y*z};
+        V diagonal,offDiagonal;
+        Assembly::rotated(b,alignment,diagonal,offDiagonal);
+        a.diagonal=a.diagonal+diagonal+mu*V{y*y+z*z,x*x+z*z,x*x+y*y};
+        a.offDiagonal=a.offDiagonal+offDiagonal-mu*V{x*y,x*z,y*z};
         a.center=a.center+(b.mass/total)*lever;
         a.mass=total;
         return a;
@@ -138,11 +134,10 @@ struct Docking {
         thrusters.propellant+=fluid;
         transferred+=fluid;
     }
-    // A real station holds position and aligns its port. The arriving
-    // vehicle supplies the closing impulse through its own body-axis RCS.
+    // The arriving vehicle supplies the closing impulse through its
+    // own body-axis RCS once the docking axes have aligned.
     V chaserCommand(const Attitude& a,const RocketBody& r,double length) const {
-        // Wait for the station to turn its port toward the chaser.
-        // Following its moving tip during a large slew wastes propellant.
+        // Following a moving tip during a large slew wastes propellant.
         if ((station && !assembly.free(socket)) || angle(a)>.095) return {};
         const auto axis=a.orientation.rotate({1,0,0});
         const auto offset=gap(a,r,length);
@@ -157,12 +152,9 @@ struct Docking {
         return std::max({std::abs(torque.x)/bounds.x,std::abs(torque.y)/bounds.y,
                          std::abs(torque.z)/bounds.z});
     }
-    V alignRate(const Attitude& a,const RocketBody& b) const {
-        auto desired=a.orientation*faceBack;
-        if (station) desired=desired*Assembly::frame(socket).conjugate();
-        const auto error=(target.orientation.conjugate()*desired).rotation();
+    static V slewRate(V error,const RocketBody& b) {
         const double theta=norm(error);
-        if (!station || theta<1.e-10) return limit(1.2*error,.28);
+        if (theta<1.e-10) return 1.2*error;
         // Along the current correction axis, I n is the torque needed
         // per rad/s². Start braking with margin before omega²/(2 alpha)
         // reaches the remaining angle. Reserve part of the torque for
@@ -173,6 +165,26 @@ struct Docking {
         const double gyro=demand(cross(n,h));
         const double maxRate=gyro>0?std::min(.28,std::sqrt(.45/gyro)):.28;
         return std::min({1.2*theta,braking,maxRate})*n;
+    }
+    V alignRate(const Attitude& a,const RocketBody& b) const {
+        auto desired=a.orientation*faceBack;
+        if (station) {
+            // Keep a long arm or a docked vehicle out of the approach
+            // corridor. Let the lighter incoming craft perform the turn.
+            if (assembly.chaserTurns()) return {};
+            desired=desired*Assembly::frame(socket).conjugate();
+        }
+        const auto error=(target.orientation.conjugate()*desired).rotation();
+        return station?slewRate(error,b):limit(1.2*error,.28);
+    }
+    V chaserStick(const Attitude& a,const RocketBody& ship) const {
+        if (!station || !assembly.free(socket) || !assembly.chaserTurns()) return {};
+        const auto desired=target.orientation*Assembly::visitorFrame(socket);
+        const auto error=(a.orientation.conjugate()*desired).rotation();
+        // OrbitControl::step interprets a full stick as 20 degrees/s.
+        // The usual wheel limits, SAS feedback and jet consumption apply.
+        constexpr double rate=.3490658503988659;
+        return (1./rate)*slewRate(error,ship);
     }
     void advanceTarget(double dt,const RocketBody& b,V rate) {
         const auto w=target.omega;

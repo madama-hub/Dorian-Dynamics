@@ -670,7 +670,7 @@ struct HUD {
         if (!booster && !a.flightData && !a.flightSettings && !a.showFuel) {
             if (recovery && !a.transferActive()) right(A::switchStage,recovery->done()?@"View booster":@"Fly booster",116);
             if (orbit && a.orbitalPilot() && !a.transferActive() && (!a.carryingStation() || a.station) &&
-                (!dock || !dock->joined) && (dock || !fleet::docked(a))) {
+                (!dock || !dock->joined)) {
                 const double row=recovery?164:116;
                 if (dock) right(A::endService,@"End encounter",row);
                 else if (!a.station) right(A::serviceModule,@"Practice dock",row);
@@ -681,7 +681,7 @@ struct HUD {
                     right(A::stationTransfer,@"Rendezvous",row,true);
                     const double cy=row+68;
                     card(NSMakeRect(w-150,cy-20,132,40),20);
-                    if (a.station->assembly.count()+1<solar::Assembly::ports) {
+                    if (a.freePorts()>1) {
                         button(A::previousPort,NSMakeRect(w-147,cy-17,34,34),nil,false,false,@"chevron.left");
                         button(A::nextPort,NSMakeRect(w-55,cy-17,34,34),nil,false,false,@"chevron.right");
                     }

@@ -1,4 +1,10 @@
-# Perihelion 0.43 · From orbital mechanics to a Mac window
+# Perihelion 0.44.1 · From orbital mechanics to a Mac window
+
+[Follow the rotating launch site](../experiments/01-solar-system/MAPS44.md) with **Sage Flats** in Tracking Station or the flight map. [Landscape](landscape.mm) projects the orbital camera onto the same terrain used for launch. The building controls in Tracking Station use that projection for picking.
+
+[Run the outpost](../experiments/01-solar-system/OUTPOST44.md) with `open -n Perihelion/Perihelion.app --args --outpost` from the repository root. Mission Control lets you inspect individual ships, remove an outer module, balance supplies or top up one ship. [Fleet](fleet.mm) hands control between pilots. [Station operations](station.mm) rebuild the rigid assembly and preserve its orbit at each handoff.
+
+[Spaceport](spaceport.mm) projects Sage Flats into the window and picks a building with the same camera used for drawing. Drag to orbit, Shift-drag to pan, scroll to zoom and press **R** to reset. [Tracking](tracking.mm) transfers the settled orbital camera between views. [Map models](map_models.mm) draw the same vehicles in both. See the [map comparison](../experiments/01-solar-system/MAPS44.md).
 
 [Modular stations](../experiments/01-solar-system/ASSEMBLY43.md) use the same port geometry for guidance, cockpit rendering and the Mission Control preview. Use **[** and **]** to select a free port, **O** to start a transfer and **Space** to close the final gap. After capture, choose **Install** to leave that payload permanently or **O** to separate. Crew vehicles can visit. The chart icon shows the station mass properties during approach and combined properties after capture.
 

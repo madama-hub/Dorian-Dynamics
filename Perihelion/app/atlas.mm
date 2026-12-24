@@ -37,7 +37,7 @@ NSString* heading(int i) {
         [NSString stringWithFormat:@"%@ barycenter",name(i)];
 }
 
-struct Button { Action action; NSRect rect; NSString* title; };
+using Button=tracking::MapButton;
 // Keep the hit targets identical to the controls that fit beside telemetry.
 std::vector<Button> flightFiles(const Atlas& a, NSSize size) {
     const double w=size.width, y=size.height-65;
@@ -59,18 +59,15 @@ std::vector<Button> buttons(const Atlas& atlas, NSSize size) {
         return {{Action::fit,NSMakeRect(289,h-78,100,31),@"Fit orbit   R"}};
     }
     const int id=atlas.tracking.target;
-    NSString* following=id<0?(atlas.craftView?@"Earth":atlas.lunar?@"Earth–Moon":@"Sun"):
-        id==10?@"Earth–Moon":id==11?@"Spacecraft":id==tracking::stationId?@"Station":name(id);
+    NSString* following=tracking::title(atlas,id);
     std::vector<Button> result{
         {Action::fit,NSMakeRect(20,h-64,129,38),following},
         {Action::panel,NSMakeRect(155,h-64,95,38),atlas.craftView?@"Info":@"Bodies"},
-        {Action::lunar,NSMakeRect(width-422,h-64,81,38),@"Moon"},
-        {Action::inner,NSMakeRect(width-335,h-64,69,38),@"Inner"},
-        {Action::full,NSMakeRect(width-260,h-64,71,38),@"Solar"},
-        {Action::trails,NSMakeRect(width-183,h-64,74,38),@"Orbits"},
-        {Action::labels,NSMakeRect(width-103,h-64,83,38),@"Labels"},
-        {Action::spaceCenter,NSMakeRect(20,24,120,38),@"Space center"}
+        {Action::spaceCenter,NSMakeRect(20,24,120,38),@"Space center"},
+        {id==tracking::siteId?Action::mapEarth:Action::mapBase,NSMakeRect(257,h-64,110,38),
+            id==tracking::siteId?@"Earth orbit":@"Sage Flats"}
     };
+    for (auto item:tracking::tools(size)) result.push_back(item);
     if (atlas.craftView) {
         result.push_back({Action::groundSite,NSMakeRect(148,24,115,38),@"Hop range"});
         return result;
@@ -116,13 +113,15 @@ struct Controls {
 
 void transport(const solar::Timeline& time, NSSize size, Action hovered) {
     const Controls c(size.width);
-    hud::surface(NSMakeRect(c.left,24,c.right-c.left,110));
+    hud::surface(NSMakeRect(c.left,90,c.right-c.left,32));
+    hud::surface(NSMakeRect(c.center-235,39,196,46));
+    hud::surface(NSMakeRect(c.center-8,39,240,46));
     const double head=c.railMin+(c.railMax-c.railMin)*time.fraction();
     line(c.railMin,106,c.railMax,106,dim,.31,3);
     line(c.railMin,106,head,106,cyan,.88,3);
     dotAt(head,106,hovered==Action::scrub?10:8,cyan,.2);
     dotAt(head,106,5,white,1);
-    line(c.center-25,42,c.center-25,80,white,.16);
+
     for (auto [action,rect,title] : c.items()) {
         const double x=NSMidX(rect),y=NSMidY(rect);
         if (action==Action::start || action==Action::latest) {
@@ -140,7 +139,7 @@ void transport(const solar::Timeline& time, NSSize size, Action hovered) {
     }
     NSString* speed=time.rate()<.125 ? [NSString stringWithFormat:@"%.2f×",time.rate()*solar::day]
         : [NSString stringWithFormat:@"%g  d/s",time.rate()];
-    text(speed,c.center+112,65,17,white,.5,true,0,true);
+    text(speed,c.center+112,62,15,white,.5,true,0,true);
 }
 
 NSRect rowRect(int i, NSSize size) {
@@ -206,9 +205,9 @@ void orbitGuides(const Atlas& atlas, const View& view) {
 void readout(const Atlas& atlas, NSSize size) {
     const double h=size.height;
     const int i=atlas.selected;
-    const auto& state=atlas.bodies()[i];
-    const auto origin=atlas.relativeToEarth ? atlas.bodies()[lunarView::earth] :
-                      atlas.relativeToSun ? atlas.bodies()[0] : perihelion::Body{};
+    const auto& state=atlas.mapBodies()[i];
+    const auto origin=atlas.relativeToEarth ? atlas.mapBodies()[lunarView::earth] :
+                      atlas.relativeToSun ? atlas.mapBodies()[0] : perihelion::Body{};
     const Vec3 r=.001*(state.position-origin.position);
     const Vec3 v=.001*(state.velocity-origin.velocity);
     dotAt(47,h-136,4,colors[i],1);
@@ -250,21 +249,11 @@ void Atlas::fit() {
     if (plan) return maneuver::fit(*this);
     if (local()) return spacecraft::fit(*this);
     tracking.target=-1;
+    tracking.approachBase=false;
     tracking.duration=0;
     tracking.anchor={};
-    camera=Camera{};
     sunFacing=false;
-    if (lunar) {
-        camera.azimuth=.48;
-        camera.elevation=.44;
-        camera.roll=-.11;
-        camera.distance=1.84e9;
-        return;
-    }
-    camera.azimuth=inner?-.24:.43;
-    camera.elevation=inner?.41:.36;
-    camera.roll=.04;
-    camera.distance=(inner?6.05:113.)*au;
+    camera=lunar?viewer::tracking::lunarPose():viewer::tracking::solarPose(inner);
 }
 
 const Bodies& Atlas::mapBodies() const {
@@ -277,7 +266,7 @@ View Atlas::projection(NSSize size) const {
     if (!flightMap && !plan && !draft && !local() && lunar && sunFacing) {
         // Keep the Sun in the field of view as the pair travels around it.
         // Store user offsets in the camera so the map still rotates freely.
-        const auto sun=bodies()[0].position-origin;
+        const auto sun=mapBodies()[0].position-origin;
         pose.azimuth+=std::atan2(-sun.x,sun.y);
         pose.elevation+=std::atan2(-sun.z,std::hypot(sun.x,sun.y));
     }
@@ -294,7 +283,16 @@ View Atlas::projection(NSSize size) const {
 }
 
 void Atlas::perform(Action action) {
+    // Transfer only a camera when ownership of the orbit changes. The
+    // spacecraft and clock remain under the fleet and history controllers.
+    const bool handoff=action==Action::keepOrbit || action==Action::followFlight ||
+        action==Action::orbitalMap || action==Action::fleetHome || action==Action::spaceCenter ||
+        action==Action::exitGround || action==Action::fleetFly || action==Action::groundLaunch;
+    const auto prior=handoff?viewer::tracking::bookmark(*this):std::nullopt;
+    const bool live=bool(orbital);
     if (!fleet::handle(*this,action)) history::perform(*this,action);
+    if (prior && live!=bool(orbital) && !entry && (orbital || atCenter() || craftView))
+        prior->restore(*this);
 }
 
 void Atlas::dispatch(Action action) {
@@ -408,13 +406,35 @@ void Atlas::dispatch(Action action) {
     if (action==Action::orbitalMap && !assembling() && !plan && !draft) {
         if (flyingView()) {
             flightMap=!flightMap;
+            if (flightMap && flightTracking.target<0) {
+                flightTracking.target=solar::earthIndex;
+                flightTracking.labels=tracking.labels;
+                flightGuides=guides;
+                flightCamera=viewer::tracking::earthPose(*this);
+            }
             cinematic=false;
             return;
         }
         if (exploring) exploring=false;
         const bool fromHome=atCenter();
         centerOpen=false;
-        if (fromHome) return perform(Action::inner);
+        if (fromHome) {
+            // Re-enter the view the player left. On first opening with a
+            // fleet, start at Earth scale where parked ships can be seen.
+            if (tracking.target>=0) {
+                viewer::tracking::advance(*this,std::chrono::nanoseconds{});
+                return;
+            }
+            if (!fleet.empty() || station || time.run().inFlight()) {
+                perform(Action::inner);
+                camera=viewer::tracking::earthPose(*this);
+                tracking.target=solar::earthIndex;
+                tracking.anchor=mapBodies()[solar::earthIndex].position-mapBodies()[0].position;
+                camera.offset=tracking.anchor;
+                return;
+            }
+            return perform(Action::inner);
+        }
         if (time.run().flight()) {
             if (craftView && time.run().inFlight() && !time.run().flight()->landed())
                 return orbitalFlight::resume(*this);
@@ -429,6 +449,8 @@ void Atlas::dispatch(Action action) {
             centerOpen=false;
         else return;
     }
+    if ((action==Action::mapBase || action==Action::mapEarth) &&
+        viewer::tracking::control(*this,action)) return;
     if (flightMap) {
         if (action==Action::exitGround) { flightMap=false; return; }
         if (viewer::tracking::control(*this,action)) return;
@@ -487,6 +509,7 @@ void Atlas::dispatch(Action action) {
         return;
     }
     if (action==Action::surfaceView && !editing() && selected>0 && selected<int(bodies().size())) {
+        if (selected==int(solar::earthIndex)) return perform(Action::mapBase);
         exploring=true;
         chase={};
         return;
@@ -578,8 +601,8 @@ void Atlas::dispatch(Action action) {
             perform(Action::lunar);
             // Look along the separation, then roll until the projected
             // relative velocity is horizontal. The Moon starts behind Earth.
-            const auto& a=bodies()[lunarView::earth];
-            const auto& m=bodies()[lunarView::moon];
+            const auto& a=mapBodies()[lunarView::earth];
+            const auto& m=mapBodies()[lunarView::moon];
             const auto q=m.position-a.position, v=m.velocity-a.velocity;
             camera.azimuth=std::atan2(-q.x,q.y);
             camera.elevation=std::atan2(-q.z,std::hypot(q.x,q.y));
@@ -752,8 +775,8 @@ void Atlas::drawScene(NSSize size, Action hovered) const {
         text(calendar(time.flightSeconds()),w-30,h-62,w<850?13:16,white,1,true,0,true);
     } else if (!craftView) {
         const double seconds=time.flightSeconds();
-        hud::surface(NSMakeRect(20,72,243,62));
-        text(calendar(seconds),34,114,12,white,0,true,0,true);
+        hud::surface(NSMakeRect(20,71,243,54));
+        text(calendar(seconds),34,109,12,white,0,true,0,true);
         text(time.paused()?@"Paused":time.reversing()?@"Rewinding":@"Running",34,92,12,hud::mint,0,false,0,true);
         if (details && mapPanel) text([NSString stringWithFormat:@"JD %.5f",solar::jdTDB+seconds/solar::day],250,92,11,dim,1,true);
         else {
@@ -782,7 +805,7 @@ void Atlas::drawScene(NSSize size, Action hovered) const {
                 text(satellite?@"↳":[NSString stringWithFormat:@"%d",i+1],48,y,10,dim,.5,true);
                 dotAt(65,y,3.4,colors[i],1);
                 text(name(i),78,y,13,active?colors[i]:white,0,false,0,active);
-                const auto distance=norm(bodies()[i].position-bodies()[satellite?lunarView::earth:0].position);
+                const auto distance=norm(mapBodies()[i].position-mapBodies()[satellite?lunarView::earth:0].position);
                 text([NSString stringWithFormat:satellite?@"%.0f km":@"%.3f AU",distance/(satellite?1000.:au)],241,y,11.5,active?white:dim,1,true);
             }
         }

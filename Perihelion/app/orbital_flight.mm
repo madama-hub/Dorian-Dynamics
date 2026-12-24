@@ -57,10 +57,13 @@ void coast(Atlas::OrbitalView& view,Ns duration,bool replaying=false) {
             }
             const bool guiding=dock.active && dock.station && dock.assist && !dock.joined;
             const auto manual=p.jets.translation;
-            if (guiding)
+            const auto stick=p.stick;
+            if (guiding) {
+                if (dock.assembly.chaserTurns()) p.stick=dock.chaserStick(p.attitude,body);
                 p.jets.translation=dock.chaserCommand(p.attitude,body,view.vehicle->height(view.active));
+            }
             auto dv=p.step(dock.joined?dock.combined(body):body,power);
-            if (guiding) p.jets.translation=manual;
+            if (guiding) { p.jets.translation=manual; p.stick=stick; }
             perihelion::Vec3 shift{};
             if (dock.active) {
                 const auto updated=p.body(*view.vehicle,view.active);

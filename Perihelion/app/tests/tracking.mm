@@ -1,5 +1,9 @@
 #include "tracking.hpp"
+#include "earth.hpp"
+#include "world.hpp"
 #include "flight_map.hpp"
+#include "fleet.hpp"
+#include "station.hpp"
 #include "orbital_flight.hpp"
 
 #include <iostream>
@@ -14,7 +18,8 @@ void check(bool value,const char* message) {
     if (!value) throw std::runtime_error(message);
 }
 
-void capture(const Display& d,NSString* file,NSSize extent=size) {
+using Scene=std::vector<unsigned char>;
+Scene capture(const Display& d,NSString* file,NSSize extent=size) {
     @autoreleasepool {
         auto bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:extent.width
             pixelsHigh:extent.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
@@ -25,6 +30,10 @@ void capture(const Display& d,NSString* file,NSSize extent=size) {
         [NSGraphicsContext restoreGraphicsState];
         auto data=[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
         check([data writeToFile:file atomically:YES],"Tracking PNG export failed");
+        // Compare the shared scene including labels, excluding the top
+        // controls and lower clock, which have different flight functions.
+        const auto bytes=bitmap.bytesPerRow;
+        return {bitmap.bitmapData+150*bytes,bitmap.bitmapData+(NSInteger(extent.height)-150)*bytes};
     }
 }
 
@@ -122,12 +131,15 @@ void flightNavigation(Display& d) {
     orbitalFlight::advance(a,2s);
     const auto saved=a.orbital->time.currentTicks();
     centeredOn(3);
-    capture(d,@"flight-orbit.png");
+    const auto scene=capture(d,@"flight-orbit.png");
+    const auto eye=a.projection(size).eye;
     const auto bodies=a.mapBodies();
     d.perform(Action::keepOrbit);
     check(a.craftView && !a.flightMap && a.time.currentTicks()==saved,"Orbit commit");
     check(a.mapBodies()==bodies,"Accepting the orbit moved the solar system at a fractional tick");
     const auto pose=a.projection(size);
+    check(norm(pose.eye-eye)<.001,"Orbit commit reset the camera");
+    check(scene==capture(d,@"tracking-orbit.png"),"Orbit commit changed visible map pixels");
     for (int i=0;i<36;++i) {
         tracking::zoom(a,.35);
         tracking::advance(a,17ms);
@@ -194,6 +206,181 @@ void stationNavigation() {
           "Transfer map exposed an unavailable burn or hid abort");
 }
 
+void fleetNavigation() {
+    Display d;
+    d.perform(Action::atlas);
+    d.perform(Action::spaceCenter);
+    auto& a=*d.atlas;
+    fleet::practice(a);
+    check(a.controlOpen && a.fleet.size()==3,"Missing fleet");
+    a.perform(Action::fleetFly);
+    check(a.orbitalPilot(),"No active orbiter");
+    a.perform(Action::orbitalMap);
+    tracking::control(a,Action::fit);
+    tracking::advance(a,2s);
+    capture(d,@"flight-fleet.png");
+    a.flightCamera.pan(28,-16,a.projection(size));
+    const auto camera=a.projection(size);
+    const auto origin=a.mapBodies();
+    a.perform(Action::missionControl);
+    a.perform(Action::fleetHome);
+    a.perform(Action::orbitalMap);
+    check(!a.flightMap && !a.atCenter() && origin==a.mapBodies(),"Parking moved world");
+    const auto view=a.projection(size);
+    check(norm(camera.eye-view.eye)<.001 && camera.forward==view.forward,
+          "Parking changed camera pose");
+    capture(d,@"tracking-fleet.png");
+    const auto& ship=a.fleet.back();
+    const auto state=fleet::sample(a,ship);
+    check(bool(state),"Parked ship lost");
+    const auto p=view.project(origin[solar::earthIndex].position+state->position);
+    const auto hit=a.pick({p.x,p.y},size);
+    for (int i=0;i<2;++i) {
+        check(tracking::focus(a,hit),"Parked ship cannot be followed");
+        tracking::advance(a,2s);
+    }
+    check(a.tracking.target==tracking::fleetBase+int(a.fleet.size())-1 &&
+          a.camera.distance<280.,"Camera did not reach parked ship");
+    const auto scene=capture(d,@"tracking-vehicle.png");
+    const auto close=a.projection(size);
+    a.perform(Action::missionControl);
+    a.perform(Action::fleetRow1);
+    a.perform(Action::fleetFly);
+    check(a.orbitalPilot(),"Ship resume");
+    a.perform(Action::orbitalMap);
+    check(norm(a.projection(size).eye-close.eye)<.001,"Ship resume camera changed");
+    check(scene==capture(d,@"flight-vehicle.png"),"Resuming changed visible mesh or horizon");
+}
+
+void dockingNavigation() {
+    Display d;
+    d.perform(Action::atlas);
+    d.perform(Action::spaceCenter);
+    auto& a=*d.atlas;
+    stationOps::practiceAssembly(a);
+    check(a.orbitalPilot() && a.orbital->pilot.dock.station,"No active approach");
+    capture(d,@"cockpit-docking.png");
+    a.perform(Action::orbitalMap);
+    for (int i=0;i<2;++i) {
+        check(tracking::focus(a,Action::mapStation),"Station focus");
+        tracking::advance(a,2s);
+    }
+    capture(d,@"flight-docking.png");
+}
+
+void surfaceNavigation() {
+    Display d;
+    d.perform(Action::atlas);
+    d.perform(Action::spaceCenter);
+    d.perform(Action::orbitalMap);
+    auto& a=*d.atlas;
+    if (!a.time.paused()) a.perform(Action::play);
+    const auto at=a.time.currentTicks();
+    const auto v=a.projection(size);
+    // Compare the tangent-cone projection to a separate angular calculation.
+    const double jupiter=tracking::diskRadius(5,v,6.0e11);
+    const double expected=v.focal*std::tan(std::asin(69911000./6.0e11));
+    check(std::abs(jupiter-expected)<1.e-12 && jupiter<.2,"Gas giant scale");
+    std::cout<<"Jupiter at 600 million km, disk diameter "<<2*jupiter<<" pt, radius error "
+             <<std::abs(jupiter-expected)<<" pt\n";
+    check(a.pick({310,755},size)==Action::mapBase,"Sage Flats shortcut");
+    a.perform(Action::mapBase);
+    auto halfStep=a;
+    const auto fixedEye=[&]() {
+        return solar::earth::rotate(a.projection(size).eye-a.mapBodies()[3].position,
+                                   -flightMap::earthTime(a));
+    };
+    double error=0;
+    for (int i=0;i<120;++i) {
+        tracking::advance(a,40ms);
+        const auto v=a.projection(size);
+        check(norm(fixedEye())>solar::earthRadius,"Camera crossed Earth");
+        if (a.tracking.target!=tracking::siteId) continue;
+        const auto p=v.project(tracking::sitePosition(a));
+        error=std::max(error,std::hypot(p.x-v.cx,p.y-v.cy));
+        if (i==49) capture(d,@"base-earth.png");
+        if (i==67) capture(d,@"base-continent.png");
+        if (i==79) capture(d,@"base-hills.png");
+        if (i==90) capture(d,@"base-runway.png");
+    }
+    check(!a.atCenter() && !a.editing() && a.time.currentTicks()==at &&
+          a.tracking.target==tracking::siteId && !a.tracking.duration &&
+          a.camera.distance<500 && error<.002,"Map descent did not reach Sage Flats");
+    for (int i=0;i<240;++i) tracking::advance(halfStep,20ms);
+    const auto stepError=norm(a.projection(size).eye-halfStep.projection(size).eye);
+    std::cout<<"Final eye difference at 40 and 20 ms "<<stepError<<" m\n";
+    check(stepError<.001,"Camera depends on display step");
+    capture(d,@"base-close.png");
+    capture(d,@"base-compact.png",NSMakeSize(800,540));
+    const auto start=fixedEye();
+    auto roof=[&](double east,double height,double south) {
+        auto p=a.projection(size).project(tracking::sitePosition(a)+solar::earth::rotate(
+            {height-11.,east,-south},flightMap::earthTime(a)));
+        return a.pick({p.x,p.y},size);
+    };
+    check(roof(-94,69,-31)==Action::buildRocket && roof(86,28,39)==Action::buildPlane &&
+          roof(-44,28,71)==Action::missionControl,"Picking buildings through the orbital camera");
+    auto hangar=a;
+    hangar.perform(roof(-94,69,-31));
+    check(hangar.blueprint && hangar.time.currentTicks()==at,"Build directly from map");
+    auto exit=a;
+    exit.perform(Action::mapEarth);
+    tracking::advance(exit,3s);
+    check(exit.tracking.target==3 && !exit.atCenter(),"Return to Earth");
+    const auto base=exit.projection(size).project(tracking::sitePosition(exit));
+    tracking::zoomAt(exit,size,{base.x,base.y},-.35);
+    tracking::advance(exit,6s);
+    check(exit.tracking.target==tracking::siteId,"Scroll over site failed");
+    a.time.singleStep(1);
+    tracking::advance(a,0ns);
+    const auto drift=norm(fixedEye()-start);
+    std::cout<<"Surface target error "<<error<<" pt, body-fixed eye drift "<<drift<<" m\n";
+    check(drift<.001,"Ground camera slid after time advance");
+    a.time.seekTicksExact(at);
+    tracking::advance(a,0ns);
+    check(norm(fixedEye()-start)<.001,"Ground camera failed to rewind");
+    check(tracking::dragSite(a,size,-118,20,false),"Orbit the campus");
+    tracking::zoom(a,-.42);
+    capture(d,@"base-orbit.png");
+    check(norm(start-fixedEye())>50 && a.camera.distance<340,"In-place orbit and zoom");
+    auto panned=a;
+    tracking::dragSite(panned,size,52,9,true);
+    Atlas restored{SolarSnapshot::decode(panned.encode())};
+    tracking::advance(restored,0ns);
+    tracking::advance(restored,100ms);
+    check(restored.tracking.target==tracking::siteId &&
+          norm(restored.projection(size).eye-panned.projection(size).eye)<.001,"Panned site restore");
+    tracking::zoom(a,1.9);
+    const auto pin=a.projection(size).project(tracking::sitePosition(a));
+    check(a.pick({pin.x,pin.y+24.},size)==Action::mapBase,"Projected campus label");
+    auto refocus=a;
+    refocus.perform(Action::mapBase);
+    check(refocus.tracking.duration>0 && refocus.camera.distance==a.camera.distance,"Pin jumped");
+    tracking::advance(refocus,4s);
+    check(refocus.camera.distance<500 && !refocus.atCenter(),"Pin approach");
+
+    for(int i=0;i<29;++i) tracking::zoom(a,.4);
+    check(a.tracking.target==3 && a.camera.distance>solar::earthRadius*4.,"Zoom back to Earth");
+    capture(d,@"base-out.png");
+    d.perform(Action::spaceCenter);
+    d.perform(Action::orbitMission);
+    d.perform(Action::orbitalMap);
+    check(a.flightMap && a.ascent && a.pick({410,755},size)==Action::mapBase,"Flight map base button");
+    a.perform(Action::mapBase);
+    tracking::advance(a,6s);
+    check(a.flightMap && a.flightTracking.target==tracking::siteId && !a.ascent->seconds() &&
+          norm(fixedEye()-start)<.001,"Flight map and tracking map disagree at the base");
+    capture(d,@"base-flight.png");
+    tracking::zoom(a,1.25);
+    capture(d,@"base-pad.png");
+    for (int i=0;i<2;++i) {
+        a.perform(Action::spacecraft);
+        tracking::advance(a,2s);
+    }
+    check(a.flightMap && a.ascent && a.flightCamera.distance<400.,"Follow launcher on pad");
+    capture(d,@"base-launcher.png");
+}
+
 void run() {
     Display d;
     d.perform(Action::atlas);
@@ -245,6 +432,9 @@ void run() {
     check(a.ascent && !a.flightMap,"Launching after tracking failed");
     flightNavigation(d);
     stationNavigation();
+    fleetNavigation();
+    dockingNavigation();
+    surfaceNavigation();
     std::cout << "Continuous solar tracking, paused zoom, orbital motion, saved focus and drag passed\n";
 }
 } // namespace

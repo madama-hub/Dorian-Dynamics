@@ -1,4 +1,5 @@
 #include "spacecraft.hpp"
+#include "tracking.hpp"
 #include "hud.hpp"
 #include "lunar.hpp"
 
@@ -281,18 +282,20 @@ void fit(Atlas& a) {
         a.tracking.duration=0.;
         a.tracking.anchor={};
     }
-    a.camera=Camera{};
-    a.camera.distance=4.8*a.settings().radius();
+    a.camera=tracking::earthPose(a);
+    if (a.draft) a.camera.distance=4.8*a.settings().radius();
     if (!a.draft && a.time.run().inFlight()) {
         const auto& state=a.time.run().flight()->state;
         const lunarView::Ellipse ellipse(state.position,state.velocity,a.bodies()[solar::earthIndex].mu);
         const auto radius=norm(state.position);
         const auto extent=ellipse.bound()?std::min(ellipse.p/(1-norm(ellipse.e)),radius*20):radius;
-        a.camera.distance=std::clamp(4.8*extent,2e7,Camera::maxDistance);
+        a.camera.distance=std::clamp(4.9*std::max(extent,solar::earthRadius*1.1),2e7,Camera::maxDistance);
     }
-    a.camera.azimuth=.93;
-    a.camera.elevation=.28;
-    a.camera.roll=.09;
+    if (a.draft) {
+        a.camera.azimuth=.93;
+        a.camera.elevation=.28;
+        a.camera.roll=.09;
+    }
 }
 
 void begin(Atlas& a) {

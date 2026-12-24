@@ -4,6 +4,7 @@
 #include "tracking.hpp"
 #include "earth.hpp"
 #include "fleet.hpp"
+#include "hud.hpp"
 
 namespace viewer::flightMap {
 using namespace drawing;
@@ -121,19 +122,20 @@ NSString* distance(double m) {
     if (std::abs(m)>=1.e10) return [NSString stringWithFormat:@"%.3g AU",m/solar::auMeters];
     return [NSString stringWithFormat:std::abs(m)>1e8?@"%.3g km":@"%.1f km",m/1000];
 }
-struct Button { Action action; NSRect rect; NSString* label; };
+using Button=tracking::MapButton;
 std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
     const auto w=size.width,h=size.height;
-    const double y=h-74;
+    const double y=h-64;
     std::vector<Button> list{
-        {Action::spacecraft,NSMakeRect(w-409,y,95,34),@"Vehicle"},
-        {Action::lunar,NSMakeRect(w-307,y,79,34),@"Moon"},
-        {Action::full,NSMakeRect(w-221,y,77,34),@"Solar"},
-        {Action::orbitalMap,NSMakeRect(w-137,y,113,34),@"Flight   M"},
+        {Action::spacecraft,NSMakeRect(155,y,95,38),
+         a.flightTracking.target==tracking::vehicleId && a.orbitalPilot()?@"Inspect":@"Vehicle"},
+        {Action::orbitalMap,NSMakeRect(256,y,104,38),@"Flight   M"},
         {Action::fit,NSMakeRect(23,24,76,34),@"Earth"},
-        {Action::trails,NSMakeRect(105,24,75,34),@"Orbits"},
-        {Action::labels,NSMakeRect(186,24,74,34),@"Labels"}
+        {a.flightTracking.target==tracking::siteId?Action::mapEarth:Action::mapBase,
+            NSMakeRect(w>=910?366:20,w>=910?y:y-43,110,38),
+            a.flightTracking.target==tracking::siteId?@"Earth orbit":@"Sage Flats"}
     };
+    for (auto item:tracking::tools(size)) list.push_back(item);
     if (!s.done) {
         list.push_back({Action::slower,NSMakeRect(w*.5-95,24,36,34),@"−"});
         list.push_back({s.ready?Action::groundLaunch:Action::play,NSMakeRect(w*.5-55,24,110,34),
@@ -165,12 +167,12 @@ std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
             }
             return list;
         }
-        if (!s.done && a.orbitalPilot() && !fleet::docked(a) && a.stationState()) {
+        if (!s.done && a.orbitalPilot() && a.stationState()) {
             const auto row=a.recoveryStage()?108:66;
             const auto port=a.station->selected;
             if (port>=0) {
                 list.push_back({Action::stationTransfer,NSMakeRect(w-177,row,153,34),@"Rendezvous   O"});
-                if (a.station->assembly.count()+1<solar::Assembly::ports) {
+                if (a.freePorts()>1) {
                     list.push_back({Action::previousPort,NSMakeRect(w-177,row+42,34,34),@"‹"});
                     list.push_back({Action::nextPort,NSMakeRect(w-58,row+42,34,34),@"›"});
                 }
@@ -256,6 +258,40 @@ void paths(const Atlas& a,const View& view,NSSize size,std::vector<NSRect> occup
     // the only vehicle in the system between launches.
     if (!a.stationJoined() && a.stationState())
         curve(v,a.stationArc().path,tracking::stationColor,size);
+    // A parked craft has no future control inputs. Its coast samples on
+    // fixed world boundaries are identical until the next boundary. Cache
+    // those vertices while still starting each polyline at the live fix.
+    struct Track {
+        int id=0;
+        std::uint64_t since=0,step=0;
+        perihelion::Tracer anchor{};
+        std::optional<solar::Burn> burn;
+        bool zonal=false;
+        Points path;
+    };
+    static thread_local std::vector<Track> cache;
+    cache.resize(a.fleet.size());
+    for (int i=0;i<int(a.fleet.size());++i) {
+        const auto& ship=a.fleet[i];
+        if (ship.flight.pilot.dock.joined) continue;
+        const auto state=fleet::sample(a,ship);
+        if (!state) continue;
+        const auto& time=ship.flight.time;
+        const auto& flight=*time.run().flight();
+        const auto step=time.run().state().steps();
+        const auto last=flight.burns.empty()?std::optional<solar::Burn>{}:flight.burns.back();
+        auto& t=cache[i];
+        if (t.id!=ship.id || t.anchor!=flight.state || t.since!=ship.since ||
+            t.step!=step || t.burn!=last || t.zonal!=flight.zonal) {
+            t={ship.id,ship.since,step,flight.state,last,flight.zonal,time.forecast().path};
+        }
+        if (!t.path.empty()) t.path[0]=state->position;
+        const bool focus=a.mapTracking().target==tracking::fleetBase+i;
+        CGContextSaveGState(context());
+        CGContextSetAlpha(context(),focus?.98:.44);
+        curve(v,t.path,focus?mint:tracking::parkedColor,size);
+        CGContextRestoreGState(context());
+    }
     if (!a.flightMap && !a.time.run().inFlight()) return;
     const auto sample=a.flightMap?read(a):Sample{a.time.displayCraft(),@"Spacecraft",0,1,false,
                                                  a.time.paused(),a.time.run().flight()->landed()};
@@ -319,14 +355,12 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
     const auto [r,v]=a.pilotingBooster()?booster(a):s.state;
     const auto w=size.width,h=size.height;
     const auto focus=a.flightTracking.target;
-    NSString* followed=focus<0?@"Earth":focus==10?@"Earth–Moon":focus==11?@"Vehicle":focus==12?@"Booster":
-        focus==tracking::stationId?@"Station":
-        [NSString stringWithUTF8String:solar::initial[focus].name];
-    box(NSMakeRect(22,h-76,292,40),20,panel,.87,.17);
-    text(a.flightTracking.duration?@"Focusing":@"Following",39,h-56,12,dim);
-    text(followed,107,h-56,14,white,0,false,0,true);
+    NSString* followed=tracking::title(a,focus);
+    hud::surface(NSMakeRect(20,h-64,129,38));
+    symbol(@"scope",39,h-45,14,hud::mint);
+    text(followed,95,h-45,12,white,.5,false,0,true);
     const auto seconds=static_cast<long long>(s.seconds+1.e-7);
-    text([NSString stringWithFormat:@"T+%02lld:%02lld",seconds/60,seconds%60],297,h-56,12,dim,1,true);
+    text([NSString stringWithFormat:@"T+%02lld:%02lld",seconds/60,seconds%60],111,41,12,dim,0,true);
     NSString* proximity=nil;
     auto proximityColor=tracking::stationColor;
     if (a.orbitalPilot() && a.orbital->pilot.dock.active && !a.orbital->pilot.dock.station && !a.pilotingBooster()) {
@@ -371,8 +405,10 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
             (b.action==Action::trails && a.flightGuides) || b.action==Action::orbitalMap ||
             b.action==Action::installModule;
         const bool arrow=b.action==Action::nextPort || b.action==Action::previousPort;
-        box(rect,17,b.action==hovered && b.action!=Action::panel?0x385169:active?0x244651:panel,.94,.18);
-        text(b.label,NSMidX(rect),NSMidY(rect),arrow?21:12,active?cyan:white,.5,false,0,true);
+        hud::surface(rect,NSHeight(rect)*.5);
+        const auto color=hud::control(rect,{.hot=b.action==hovered && b.action!=Action::panel,
+            .selected=active,.primary=b.action==Action::installModule || b.action==Action::stationTransfer});
+        text(b.title,NSMidX(rect),NSMidY(rect),arrow?21:12,color,.5,false,0,true);
     }
 }
 

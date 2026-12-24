@@ -49,9 +49,10 @@ enum class Action {
     fuelPanel, tankPrevious, tankNext, tankLess, tankMore, transferLeft, transferRight,
     flightHistory, takeControl, toggleGear, mapCraft, mapBooster, recovery, switchStage, toggleLegs,
     stationPreset, mapStation, deployStation, stationTransfer, cancelTransfer,
-    previousPort, nextPort, installModule,
+    previousPort, nextPort, installModule, armFore, armAft, armZenith, armNadir,
+    removeModule, confirmRemoval, balanceServices, refuelShip,
     missionControl, fleetHome, fleetFly, fleetPrevious, fleetNext,
-    fleetRow1, fleetRow2, fleetRow3, fleetRow4, fleetRow5
+    fleetRow1, fleetRow2, fleetRow3, fleetRow4, fleetRow5, mapBase, mapEarth
 };
 
 constexpr Action follow(int number) {
@@ -65,6 +66,11 @@ NSString* bodyTitle(int index);
 
 struct Atlas : SolarSnapshot {
     history::Tape tape,kept;
+    // Camera offsets are in local east/up/south metres.
+    struct CampusCamera {
+        double yaw=-.62,elevation=.552,distance=365.;
+        double east=0,south=0;
+    } campus;
     // Transient tracking animation. The ordinary snapshot camera still stores
     // the final pose relative to its Sun or Earth–Moon reference point.
     struct Tracking {
@@ -73,7 +79,10 @@ struct Atlas : SolarSnapshot {
         Camera start{},finish{};
         double elapsed=0,duration=0,blend=0,peak=0;
         bool labels=true;
+        bool approachBase=false;
+        CampusCamera ground;
     } tracking,flightTracking;
+    double campusSeconds=0;
     struct ChaseCamera {
         double yaw=.55, elevation=.123, zoom=1, lift=0;
         void rotate(double dx,double dy) {
@@ -187,6 +196,7 @@ struct Atlas : SolarSnapshot {
     int nextShip=1,shipId=0;
     bool controlOpen=false;
     int controlSelection=0;
+    int inspectedArm=-1,removePending=-1;
     NSString* controlNotice=nil;
 
     std::optional<OrbitalView> orbital;
@@ -203,7 +213,10 @@ struct Atlas : SolarSnapshot {
         mutable solar::Timeline::Ticks arcEpoch=0;
     };
     std::optional<Station> station;
+    solar::Assembly stationLayout(int exceptId=0) const;
+    solar::Quaternion stationOrientation() const;
     solar::RocketBody stationBody() const;
+    int freePorts() const;
     std::optional<perihelion::Tracer> stationState() const;
     const solar::CoastArc& stationArc() const;
     bool carryingStation() const { return orbitalPilot() && orbital->vehicle->module==solar::stationModule; }

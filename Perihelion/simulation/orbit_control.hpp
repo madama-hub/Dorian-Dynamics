@@ -38,6 +38,7 @@ struct OrbitControl {
     Attitude attitude;
     Vec3 stick{};
     bool sas=true;
+    double fuelExchange=0; // net main propellant received via the station, kg
     double fuel=0; // kg, remaining main propellant across all attached stages
     std::int64_t remainder=0;
 

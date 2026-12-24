@@ -82,6 +82,12 @@ float field(const Turbulence& t,V n,float scale) {
     return sum/(xy+zx+yz);
 }
 
+// Shared by the orbital globe and the atmospheric shell. At planetary
+// distances the map only resolves these two broad turbulence octaves.
+float fronts(float broad,float medium,float far) {
+    return (.33f+.45f*far)*broad+.62f*medium;
+}
+
 struct Layer {
     float r=0,g=0,b=0,a=0;
     void add(float red,float green,float blue,float alpha) {
@@ -134,7 +140,7 @@ struct SkyRays {
                 const float medium=field(tile,n,24700);
                 const float detail=fine>0?field(tile,n,109000):0;
                 const float wisps=near>0?field(tile,n,490000):0;
-                const float density=(.33f+.45f*far)*broad+.62f*medium+
+                const float density=fronts(broad,medium,far)+
                     .53f*fine*detail+.40f*near*wisps;
                 const float cover=range(-.11f,.43f,density);
                 const float above=range(-720,850,eyeR-radius-top);
@@ -152,8 +158,7 @@ struct SkyRays {
                     const double gap=top*(2*radius+top);
                     const double towardSun=gap/(std::sqrt(along*along+gap)+along);
                     const V shadow=planet((1/(radius+top))*(ground+towardSun*sky.sun));
-                    const float mask=(.33f+.45f*far)*field(tile,shadow,4900)+
-                        .62f*field(tile,shadow,24700);
+                    const float mask=fronts(field(tile,shadow,4900),field(tile,shadow,24700),far);
                     out.add(6,16,40,.35f*range(-.02f,.55f,mask)*range(.035f,.25f,mu)*
                             range(.018f,.2f,below)*range(0,8000,eyeR-radius-top));
                 }
@@ -197,6 +202,11 @@ struct SkyRays {
         return out.pack();
     }
 };
+}
+
+float Weather::cloudCover(V n) {
+    const auto& t=turbulence();
+    return range(-.11f,.43f,fronts(field(t,n,4900),field(t,n,24700),1.f));
 }
 
 const std::vector<float>& Weather::cloudTile() { return turbulence().tile; }

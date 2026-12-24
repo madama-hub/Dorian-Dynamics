@@ -12,6 +12,7 @@ struct Row {
     bool flyable;
     bool station;
     perihelion::Tracer state{};
+    int berth=-1;
 };
 std::vector<Row> roster(const Atlas&);
 bool canLeave(const Atlas&);
@@ -21,6 +22,5 @@ void practice(Atlas&);
 solar::Timeline::Ticks epoch(const Atlas&);
 const Atlas::Ship* docked(const Atlas&);
 std::optional<perihelion::Tracer> sample(const Atlas&,const Atlas::Ship&);
-void markers(const Atlas&,const View&,NSSize,std::vector<NSRect>& occupied);
 NSString* activeName(const Atlas&);
 } // namespace viewer::fleet

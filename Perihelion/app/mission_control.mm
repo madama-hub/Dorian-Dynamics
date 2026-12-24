@@ -89,31 +89,34 @@ void locator(const Atlas& a,NSSize size,NSRect chart,const std::vector<Row>& row
     CGContextRestoreGState(g);
 }
 
-// A temporarily docked visitor and the station share one row in the
-// roster. The card reports the station alone in axes fixed to its core.
-int visitor(const Atlas& a,const Row& row) {
-    if (row.active && a.stationJoined()) return a.orbital->pilot.dock.socket;
-    if (const auto* ship=fleet::docked(a); ship && ship->id==row.id)
-        return ship->flight.pilot.dock.socket;
-    return -1;
-}
-
-void stationCard(const Atlas& a,NSRect rect,int occupied,int target) {
-    const auto& assembly=a.station->assembly;
-    const auto b=a.stationBody();
+void stationCard(const Atlas& a,NSRect rect,int focus,int occupied) {
+    auto assembly=a.stationLayout();
+    if (a.stationJoined()) {
+        const auto& o=*a.orbital;
+        assembly.berth(o.pilot.dock.socket,a.shipId?a.shipId:a.nextShip,
+                       o.pilot.body(*o.vehicle,o.active),o.vehicle->height(o.active));
+    }
+    const auto fuel=a.orbitalPilot() && a.orbital->pilot.dock.station?
+        a.orbital->pilot.dock.jets.propellant:a.station->origin.fuel;
+    const auto b=assembly.body(fuel);
     const double x=NSMinX(rect),right=NSMaxX(rect),y=NSMaxY(rect);
     const double step=(NSWidth(rect)-74)/solar::Assembly::ports;
     hud::surface(rect,20);
     for (int i=0;i<solar::Assembly::ports;++i) {
         const auto cx=x+37+(i+.5)*step;
         const auto slot=NSMakeRect(cx-step*.5+1,y-51,step-2,44);
-        const auto color=i==occupied?hud::gold:i==target?hud::mint:
-            assembly.free(i)?hud::muted:tracking::stationColor;
-        if (i==target || i==occupied) hud::control(slot,{.selected=true,.accent=color,.radius=11});
-        NSString* status=i==occupied?@"Docked":assembly.free(i)?@"Open":
-            [NSString stringWithUTF8String:solar::Assembly::label(assembly.slots[i].module)];
+        const int depth=assembly.depth(i);
+        const bool docked=assembly.visitors[i].id!=0;
+        const auto color=docked?hud::gold:i==focus?hud::mint:depth?tracking::stationColor:hud::muted;
+        if (i==focus || (occupied>=0 && i==occupied%4)) hud::control(slot,{.selected=true,.accent=color,.radius=11});
+        NSString* status=@"Open";
+        if (depth) {
+            const auto mod=assembly.slots[i+4*(depth-1)].module;
+            status=[NSString stringWithFormat:@"%s %d",solar::Assembly::label(mod),depth];
+        }
+        if (docked) status=[NSString stringWithFormat:@"Ship %02d",assembly.visitors[i].id];
         text([NSString stringWithUTF8String:solar::Assembly::name(i)],cx,y-21,11,hud::muted,.5);
-        text(status,cx,y-38,12,color,.5,false,0,true);
+        text(status,cx,y-38,step<75?10:12,color,.5,false,0,true);
     }
     line(x+15,y-58,right-15,y-58,white,.14);
     text([NSString stringWithFormat:@"Station   %.1f kg",b.mass],x+16,y-76,13,white,0,false,0,true);
@@ -145,10 +148,10 @@ Action layout(const Atlas& a,NSSize size,Action hover,const NSPoint* mouse) {
     const double header=h-std::clamp(h*.078,41.,71.);
     const bool compact=width<900;
     const double tableWidth=std::clamp(.51*width,393.,620.);
-    const double rowHeight=std::clamp((h-237.)/perPage,52.,78.);
+    const double rowHeight=std::clamp((h-280.)/perPage,44.,78.);
     const double tableHeight=count?57+rowHeight*std::min(count,perPage)+(count>perPage?51:8):220.;
-    const auto table=NSMakeRect(left,(h-tableHeight)*.5-11,tableWidth,tableHeight);
-    const auto occupied=count?visitor(a,rows[selected]):-1;
+    const auto table=NSMakeRect(left,std::max(99.,(h-tableHeight)*.5-11),tableWidth,tableHeight);
+    const auto occupied=count?rows[selected].berth:-1;
     const bool station=count && a.station && (rows[selected].station || occupied>=0);
     const double bottom=station?260:153;
     const auto chart=NSMakeRect(NSMaxX(table)+12,bottom,right-NSMaxX(table)-12,header-40-bottom);
@@ -170,15 +173,46 @@ Action layout(const Atlas& a,NSSize size,Action hover,const NSPoint* mouse) {
         const auto width=std::min(NSWidth(chart),428.);
         const auto card=NSMakeRect(cx-width*.5,100,width,150);
         const bool busy=a.transferActive() || (a.orbitalPilot() && a.orbital->pilot.dock.active);
+        const auto target=occupied>=0?occupied:busy?a.orbital->pilot.dock.socket:a.station->selected;
+        const auto focus=rows[selected].station && !busy && a.inspectedArm>=0?a.inspectedArm:target%4;
         if (!mouse) {
-            const auto target=occupied>=0?-1:busy?a.orbital->pilot.dock.socket:a.station->selected;
             skyDome(Camera{.95,.68,.17,9.*solar::earthRadius}.view(w,h,{},{}),size);
-            landscape::stationPreview(a.station->assembly,target,chart);
-            stationCard(a,card,occupied,target);
+            auto viewport=chart;
+            viewport.origin.y+=20;
+            viewport.size.height-=20;
+            landscape::stationPreview(a,focus==target%4?target:-1,viewport);
+            stationCard(a,card,focus,occupied);
+            const solar::OrbitControl* guest=nullptr;
+            if (occupied>=0) {
+                if (rows[selected].active) guest=a.orbitalPilot()?&a.orbital->pilot:&*a.mapPilot;
+                for (const auto& s:a.fleet) if (s.id==rows[selected].id) guest=&s.flight.pilot;
+            }
+            const auto& base=a.station->origin;
+            const auto* d=a.orbitalPilot() && a.orbital->pilot.dock.station?&a.orbital->pilot.dock:nullptr;
+            const double rcs=guest?guest->jets.propellant:d?d->jets.propellant:base.fuel;
+            auto bus=guest?guest->resources.power:d?d->bus:base.bus;
+            const auto now=fleet::epoch(a);
+            if (!guest && !d && now>base.at) bus.advance(double(now-base.at)*225.e-9/8.,1450.,180.);
+            if (guest && !rows[selected].active)
+                for (const auto& s:a.fleet) if (s.id==rows[selected].id && now>s.since)
+                    bus.advance(double(now-s.since)*225.e-9/8.,750.,
+                                320.+(guest->jets.wheels?280.:0.)+(guest->jets.rcs?100.:0.));
+            text([NSString stringWithFormat:@"%@   ·   RCS %.1f kg   ·   Battery %.0f%%",
+                guest?(guest->dock.link?@"Linked":@"Isolated"):@"Core",rcs,
+                100*bus.charge/solar::PowerBus::capacity],cx,265,12,hud::muted,.5);
+
         }
-        if (rows[selected].station && !busy && a.station->assembly.count()+1<solar::Assembly::ports) {
-            control(A::previousPort,NSMakeRect(NSMinX(card)+5,204,30,30),nil,@"chevron.left");
-            control(A::nextPort,NSMakeRect(NSMaxX(card)-35,204,30,30),nil,@"chevron.right");
+        if (rows[selected].station && !busy) {
+            if (mouse) {
+                const double step=(width-74)/4;
+                for (int i=0;i<4;++i)
+                    if (NSPointInRect(*mouse,NSMakeRect(NSMinX(card)+37+i*step,199,step,44)))
+                        hit=A(int(A::armFore)+i);
+            }
+            if (a.freePorts()>1) {
+                control(A::previousPort,NSMakeRect(NSMinX(card)+5,204,30,30),nil,@"chevron.left");
+                control(A::nextPort,NSMakeRect(NSMaxX(card)-35,204,30,30),nil,@"chevron.right");
+            }
         }
     } else if (!mouse) locator(a,size,chart,rows,selected);
     if (!mouse) {
@@ -226,7 +260,9 @@ Action layout(const Atlas& a,NSSize size,Action hover,const NSPoint* mouse) {
         else dotAt(left+31,y,4.5,c,.94);
         text(r.name,left+51,y+10,compact?15:17,label,0,false,0,true);
         NSString* status=r.station?[NSString stringWithFormat:@"%d of %d ports open",
-            solar::Assembly::ports-a.station->assembly.count(),solar::Assembly::ports]:r.status;
+            a.freePorts(),solar::Assembly::ports]:r.status;
+        const int berth=r.berth;
+        if (berth>=0) status=[NSString stringWithFormat:@"Docked   ·   %s",solar::Assembly::name(berth)];
         text(status,left+51,y-10,12,hud::muted);
         text(altitude(r.altitude),alt,y,compact?12:14,label,1,true);
         const auto kg=r.fuel<0?@"—":[NSString stringWithFormat:@"%.0f kg",r.fuel];
@@ -249,6 +285,34 @@ Action layout(const Atlas& a,NSSize size,Action hover,const NSPoint* mouse) {
             detail=[NSString stringWithFormat:@"%.0f m/s    ·    %.1f° inclination",norm(chosen.state.velocity),angle];
         }
         text(detail,cx,109,13,hud::muted,.5);
+    }
+    if (station && (home || a.stationJoined()) && free) {
+        const auto layout=a.stationLayout();
+        const int side=a.inspectedArm>=0?a.inspectedArm:a.station->selected%4;
+        const bool remove=chosen.station && home && side>=0 && !layout.visitors[side].id && layout.depth(side);
+        const bool linked=fleet::docked(a) || a.stationJoined();
+        const bool confirm=a.removePending>=0;
+        const double mid=NSMidX(table);
+        if (remove) {
+            const int last=side+4*(layout.depth(side)-1);
+            NSString* label=confirm?@"Confirm removal":[NSString stringWithFormat:@"Remove %s",
+                solar::Assembly::label(layout.slots[last].module)];
+            control(confirm?A::confirmRemoval:A::removeModule,
+                NSMakeRect(mid-(linked?169:81),46,162,44),label);
+        }
+        if (linked) {
+            int visitors=bool(a.stationJoined());
+            for (const auto& v:layout.visitors) visitors+=v.id!=0;
+            const bool refuel=occupied>=0 && visitors>1;
+            const double x=mid+(remove?7:refuel?-169:-81);
+            control(A::balanceServices,NSMakeRect(x,46,162,44),@"Balance supplies");
+            if (refuel) control(A::refuelShip,NSMakeRect(mid+7,46,162,44),@"Refuel selected");
+            if (!mouse && !a.controlNotice) {
+                NSString* hint=hover==A::refuelShip?@"Draw main fuel from other linked ships":hover==A::balanceServices?
+                    @"Share fuel, RCS and battery charge":nil;
+                if (hint) text(hint,mid,22,12,hud::muted,.5);
+            }
+        }
     }
     const auto title=chosen.station?@"Track station":chosen.active?@"Return to flight":@"Fly spacecraft";
     control(A::fleetFly,NSMakeRect(cx-97,46,194,44),title,nil,true,chosen.flyable);

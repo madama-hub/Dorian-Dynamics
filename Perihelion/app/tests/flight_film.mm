@@ -1,5 +1,6 @@
 #include "mission.hpp"
 #include "station.hpp"
+#include "tracking.hpp"
 #include "orbital_flight.hpp"
 #include "drawing.hpp"
 
@@ -266,12 +267,76 @@ void assemblyFrame(Atlas& a,int i) {
     }
 }
 
+// One save, from the campus to the two berthed ships. The world stays
+// paused until the last shot. Only the cameras and campus traffic move.
+void outpostFrame(Atlas& a,int frame) {
+    using A=Action;
+    const double seconds=double(frame)/fps;
+    const auto smooth=[](double t){return t*t*(3-2*t);};
+    if (!frame) {
+        stationOps::practiceOutpost(a);
+        if (!a.controlOpen || a.fleet.size()!=2) throw std::runtime_error("No outpost");
+        a.perform(A::missionControl);
+    }
+    if (frame<6*fps) {
+        const double t=smooth(seconds/6.);
+        a.campusSeconds=seconds;
+        a.campus.yaw=-.85+1.03*t;
+        a.campus.elevation=.51+.23*std::sin(std::numbers::pi*t);
+        a.campus.distance=384.-65*t;
+    } else if (frame==6*fps) {
+        a.perform(A::missionControl);
+        a.perform(A::fleetRow3);
+    } else if (frame>=9*fps && frame<14*fps) {
+        if (frame==9*fps) {
+            a.perform(A::fleetFly);
+            tracking::advance(a,2s);
+        }
+        if (frame==10*fps) tracking::focus(a,A::mapStation);
+        tracking::advance(a,nanoseconds(1'000'000'000/fps));
+        if (frame>12*fps) a.mapCamera().azimuth+=.006;
+    } else if (frame>=14*fps) {
+        if (frame==14*fps) {
+            a.perform(A::missionControl);
+            a.perform(A::fleetRow1);
+            a.perform(A::fleetFly);
+            if (!a.stationJoined()) throw std::runtime_error("No docked pilot");
+            a.cinematic=true;
+            a.perform(A::play);
+        }
+        const double t=(seconds-14.)/6.;
+        a.chase={-.83+1.25*t,-.36+.14*t,.78-.1*smooth(t),0};
+        history::advance(a,milliseconds(125));
+    }
+}
+
+// Single continuous tracking camera. Advance the display clock only.
+void surfaceFrame(Atlas& a,int frame) {
+    if (!frame) {
+        a.perform(Action::spaceCenter);
+        a.perform(Action::orbitalMap);
+        if (!a.time.paused()) a.perform(Action::play);
+    }
+    if (frame==fps) a.perform(Action::mapBase);
+    if (frame>=fps) tracking::advance(a,nanoseconds(1'000'000'000/(fps*2)));
+    if (frame>=10*fps && frame<14*fps) {
+        const double t=double(frame-10*fps)/(4*fps);
+        tracking::dragSite(a,NSMakeSize(width,height),-2.2*std::sin(std::numbers::pi*t),0,false);
+        tracking::zoom(a,-.0048*std::sin(std::numbers::pi*t));
+    }
+    if (frame>=14*fps && frame<19*fps) {
+        const double t=double(frame-14*fps)/(5*fps);
+        tracking::zoom(a,.152*std::sin(std::numbers::pi*t));
+    }
+}
+
 int record(NSURL* output,std::string_view mode) {
     const bool dynamics=mode=="--dynamics",pilot=mode=="--pilot",docking=mode=="--docking";
-    const bool station=mode=="--station",assembly=mode=="--assembly";
-    if (!mode.empty() && !dynamics && !pilot && !docking && !station && !assembly)
+    const bool station=mode=="--station",assembly=mode=="--assembly",outpost=mode=="--outpost";
+    const bool surface=mode=="--surface";
+    if (!mode.empty() && !dynamics && !pilot && !docking && !station && !assembly && !outpost && !surface)
         throw std::runtime_error("Unrecognized movie type");
-    const int frameCount=station?32*fps:(assembly || docking)?20*fps:(dynamics || pilot)?dynamicsFrames:frames;
+    const int frameCount=station?32*fps:(assembly || docking || outpost || surface)?20*fps:(dynamics || pilot)?dynamicsFrames:frames;
     if ([NSFileManager.defaultManager fileExistsAtPath:output.path])
         throw std::runtime_error("Refusing to overwrite an existing movie");
     NSError* error=nil;
@@ -314,7 +379,9 @@ int record(NSURL* output,std::string_view mode) {
     try {
         for (int i=0;i<frameCount;++i) @autoreleasepool {
             const double screen=double(i)/fps;
-            if (assembly) assemblyFrame(a,i);
+            if (surface) surfaceFrame(a,i);
+            else if (outpost) outpostFrame(a,i);
+            else if (assembly) assemblyFrame(a,i);
             else if (station) stationFrame(display,i);
             else if (docking) {
                 if (i==16*fps) {
@@ -371,7 +438,7 @@ int record(NSURL* output,std::string_view mode) {
 int main(int argc,char** argv) {
     @autoreleasepool {
         if (argc!=2 && argc!=3) {
-            std::cerr << "Usage: flight_film destination.mp4 [--dynamics|--pilot|--docking|--station|--assembly]\n";
+            std::cerr << "Usage: flight_film destination.mp4 [--dynamics|--pilot|--docking|--station|--assembly|--outpost|--surface]\n";
             return 2;
         }
         auto url=[NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]]];

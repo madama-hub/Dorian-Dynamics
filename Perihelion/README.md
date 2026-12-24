@@ -1,5 +1,17 @@
 # Perihelion
 
+**0.44.1 · From orbit to the launch site**
+
+[Fly the map camera down to Sage Flats](experiments/01-solar-system/MAPS44.md) with `open -n Perihelion/Perihelion.app --args --sage-flats` from the repository root. Click a hangar to build, or scroll back out to orbit. Both orbital maps also have a **Sage Flats** button. Turn off **Labels** for physical planet sizes down to a fraction of a screen point.
+
+**0.44 · Run a station**
+
+[Dock up to four spacecraft and share supplies](experiments/01-solar-system/OUTPOST44.md). From the repository root, run `open -n Perihelion/Perihelion.app --args --outpost`. Two ships are already docked. Choose **Station → Fore → Remove Lab** to take the outer lab off, or launch another vehicle to extend the arm. **Balance supplies** redistributes fuel and charge. **Refuel selected** gives one ship priority.
+
+Launch without arguments to explore Sage Flats. Drag to orbit, Shift-drag to pan, scroll or pinch to zoom and press **R** to reset. Click any facility to enter. On the orbital map, double-click a target to follow it and repeat after the camera settles to inspect a spacecraft or station.
+
+[How mass and fuel move](experiments/01-solar-system/ARMS44.md) · [Compare map views](experiments/01-solar-system/MAPS44.md) · [Find the implementation](../STRUCTURE.md#station-operations-and-cameras-in-044)
+
 **0.43 · Modular station construction**
 
 [Deliver a lab, depot or habitat](experiments/01-solar-system/ASSEMBLY43.md). For a quick start, run `open -n Perihelion/Perihelion.app --args --assembly` from the repository root. Press **Space**, wait for capture, then choose **Install Habitat**. Mission Control shows how the station's balance changed. On your next launch, **[** and **]** cycle through open ports before **O** starts rendezvous.

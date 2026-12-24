@@ -44,7 +44,7 @@ struct Frame {
     V focusOffset{};
     BendChain bends{};
     int active=0;
-    bool hopper=false;
+    bool hopper=false,mapTerrain=false;
     double canopyOpen=0;
 
     V local(V v) const { return {dot3(place.east,v),dot3(place.up,v),dot3(place.south,v)}; }
@@ -251,7 +251,11 @@ double chaseHeading(const solar::PlaneFlight& plane,V nose) {
 
 Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     const auto& chase=a.chase;
-    if (a.atCenter()) return spaceport::camera(width,height);
+    if (a.atCenter()) {
+        auto lens=spaceport::camera(width,height,a.campus);
+        lens.eye=f.site().apply(lens.eye+V{solar::Ground::campusEast,0,0});
+        return lens;
+    }
     const bool aircraft=a.airframe || a.plane;
     const bool range=f.hopper && !a.cinematic;
     const bool instruments=a.flyingView() && !a.cinematic && !range;
@@ -305,7 +309,18 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     if (f.encounter) {
         const auto bus=f.pose.base+.5*f.size*f.pose.y;
         target=.5*(bus+f.module.base)+V{0,f.size*chase.lift,0};
-        framing=std::max(framing,norm(f.module.base-bus)+.5*f.size+(f.stationTarget?12.:9.));
+        double extent=f.stationTarget?12.:9.;
+        if (f.stationTarget) {
+            const auto& layout=a.orbital->pilot.dock.assembly;
+            for (int i=0;i<solar::Assembly::ports;++i) {
+                extent=std::max(extent,norm(layout.mount(i+layout.depth(i)*4)));
+                const auto& guest=layout.visitors[i];
+                if (guest.id) for (const auto& ship:a.fleet) if (guest.id==ship.id)
+                    extent=std::max(extent,norm(layout.mount(guest.socket))+
+                        ship.flight.vehicle->height(ship.flight.active)+.24);
+            }
+        }
+        framing=std::max(framing,norm(f.module.base-bus)+.5*f.size+extent);
     }
     double span=std::max(80.,height-(a.blueprint?253:range?322:instruments?204:215)*scale);
     if (a.airframe) span=std::min(span,width-2*std::clamp(width*.248,198*scale,248*scale)-45*scale);
@@ -553,12 +568,48 @@ const Mesh& stationHub() {
     return core;
 }
 
-// The orbital scene and the construction view share all five rigid parts.
-// The only per-frame work here is placing the meshes in the camera frame.
-void stationParts(const solar::Assembly& assembly,int socket,const Transform& hub,auto draw) {
+// Incoming ships and installed modules both begin at the physical mating
+// plane. A full arm extends along -Y in the local port mesh coordinates.
+Transform mountPose(const solar::Assembly& layout,const Transform& hub,int i) {
+    auto t=stationPort(hub,i);
+    t.base=t.base-(norm(layout.mount(i))-solar::Assembly::arm)*t.y;
+    return t;
+}
+
+const Atlas::OrbitalView* visiting(const Atlas& a,int id) {
+    for (const auto& ship:a.fleet) if (id==ship.id) return &ship.flight;
+    if (a.stationJoined() && id==(a.shipId?a.shipId:a.nextShip)) return &*a.orbital;
+    return nullptr;
+}
+
+void stationParts(const Atlas& a,const solar::Assembly& assembly,int socket,const Transform& hub,auto draw) {
     draw(stationHub(),hub);
-    for (int i=0;i<solar::Assembly::ports;++i)
-        draw(stationSegment(assembly.slots[i].module,i==socket),stationPort(hub,i));
+    struct Guest { Mesh mesh; std::optional<solar::Rocket> design; int stage=-1; };
+    static thread_local std::array<Guest,solar::Assembly::ports> guests;
+    for (int side=0;side<solar::Assembly::ports;++side) {
+        for (int level=0;level<assembly.depth(side);++level) {
+            const int i=side+level*solar::Assembly::ports;
+            draw(stationSegment(assembly.slots[i].module,false),mountPose(assembly,hub,i));
+        }
+        const int tip=assembly.tip(side);
+        if (tip>=0) draw(stationSegment(0,tip==socket),mountPose(assembly,hub,tip));
+        const auto& guest=assembly.visitors[side];
+        if (!guest.id) continue;
+        const auto* o=visiting(a,guest.id);
+        if (!o || !o->vehicle) continue;
+        auto& cache=guests[side];
+        if (cache.stage!=o->active || cache.design!=o->vehicle) {
+            cache.stage=o->active;
+            cache.design=o->vehicle;
+            cache.mesh.clear();
+            rocket(cache.mesh,*o->vehicle,o->active,-1);
+            const auto h=o->vehicle->height(o->active);
+            cache.mesh.cylinder({0,h-.12,0},{0,h+.24,0},.68,.87,0xebb165,32);
+        }
+        auto t=mountPose(assembly,hub,guest.socket);
+        t.base=t.base-(o->vehicle->height(o->active)+solar::Assembly::noseExtension)*t.y;
+        draw(cache.mesh,t);
+    }
 }
 
 template<class Renderer>
@@ -602,7 +653,7 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
             }();
             if (f.stationTarget) {
                 const auto& d=a.orbital->pilot.dock;
-                stationParts(d.assembly,d.joined?-1:d.socket,f.module,
+                stationParts(a,d.assembly,d.joined?-1:d.socket,f.module,
                     [&](const Mesh& part,const Transform& frame){buffer.draw(part,frame);});
             } else buffer.draw(depot,f.module);
             Mesh port;
@@ -676,14 +727,6 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
     // the ground must composite over it. Keep the vehicle in front.
     constexpr double baseHeight=std::is_same_v<Renderer,GPU>?Weather::cloudBase:Weather::deckHeight;
     const bool below=lens.eye.y<baseHeight;
-    if (a.atCenter()) {
-        static const Mesh buildings=[] {Mesh m; spaceport::campus(m); return m;}();
-        buffer.weather(air);
-        buffer.draw(ground,{},Paint::terrain);
-        buffer.draw(buildings,{},Paint::shadow);
-        buffer.draw(buildings);
-        return;
-    }
     if (a.assembling()) {
         struct Room { Mesh walls,lights; explicit Room(bool plane) {spaceport::hangar(walls,lights,plane);} };
         static const Room rocketBay(false),aircraftBay(true);
@@ -694,7 +737,7 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
         buffer.draw(room.lights,t,Paint::glow);
         if (a.blueprint) return vehicle(buffer,a,f);
     }
-    if (a.airframe || a.plane) {
+    if (!f.mapTerrain && (a.airframe || a.plane)) {
         if (!a.airframe) {
             if (below) buffer.weather(air);
             static const Mesh runway=[] { Mesh m; spaceport::field(m); return m; }();
@@ -758,6 +801,26 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
             }
         }
         const auto pose=f.site();
+        // One campus, fixed in pad coordinates. The map, home camera and
+        // live ascent all transform the same buildings into the local frame.
+        Transform campus=pose;
+        campus.base=pose.apply({solar::Ground::campusEast,0,0});
+        const auto metres=norm(lens.eye-campus.base);
+        if (metres<35.*lens.focal && lens.camera(campus.base).z>-700.) {
+            auto locate=[&](Transform local) {
+                auto axis=[&](V d) { return d.x*pose.x+d.y*pose.y+d.z*pose.z; };
+                return Transform{campus.apply(local.base),axis(local.x),axis(local.y),axis(local.z)};
+            };
+            auto paint=[&](const Mesh& mesh,Transform t) {
+                if (metres<2000.) buffer.draw(mesh,t,Paint::shadow);
+                buffer.draw(mesh,t);
+            };
+            paint(spaceport::campus(),campus);
+            if (metres<5000.) {
+                paint(spaceport::sculpture(),locate(spaceport::exhibit(a.campusSeconds)));
+                paint(spaceport::shuttle(),locate(spaceport::route(a.campusSeconds)));
+            }
+        }
         const double diameter=24*lens.focal/std::max(1.,norm(lens.eye-pose.base));
         if (diameter>.45) {
             static thread_local Site site;
@@ -773,7 +836,7 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
             buffer.draw(site.landing,landing);
         }
     }
-    if (!a.exploring) vehicle(buffer,a,f);
+    if (!a.exploring && !a.atCenter() && (!f.mapTerrain || f.rocket || f.hopper)) vehicle(buffer,a,f);
 }
 
 // A material point on the active rocket, including any hinges below its
@@ -870,8 +933,19 @@ NSRect exitRect(NSSize size) { return NSMakeRect(size.width-162,size.height-64,1
 
 bool accelerated() { return usedGPU; }
 
-void stationPreview(const solar::Assembly& assembly,int socket,NSRect viewport) {
+void drawStation(three::Raster& buffer,const Atlas& a,const Transform& hub,int highlighted) {
+    stationParts(a,a.stationLayout(),highlighted,hub,
+        [&](const Mesh& part,const Transform& pose){buffer.draw(part,pose);});
+}
+
+void stationPreview(const Atlas& a,int socket,NSRect viewport) {
     if (NSIsEmptyRect(viewport)) return;
+    auto assembly=a.stationLayout();
+    if (a.stationJoined()) {
+        const auto& o=*a.orbital;
+        assembly.berth(o.pilot.dock.socket,a.shipId?a.shipId:a.nextShip,
+                       o.pilot.body(*o.vehicle,o.active),o.vehicle->height(o.active));
+    }
     const auto scale=std::min(2.,1500./std::max(NSWidth(viewport),NSHeight(viewport)));
     const int w=std::max(1,int(scale*NSWidth(viewport))),h=std::max(1,int(scale*NSHeight(viewport)));
     struct Preview {
@@ -885,11 +959,11 @@ void stationPreview(const solar::Assembly& assembly,int socket,NSRect viewport) 
     if (!last.image || last.socket!=socket || last.assembly!=assembly || last.w!=w || last.h!=h) {
         // Show the selected hatch on the near side and frame the actual
         // silhouette. A single long module can move it well off center.
-        const auto back=normalized({.49,socket==1?-.61:.61,socket==2?-.76:.76});
+        const auto back=normalized({.49,socket%4==1?-.61:.61,socket%4==2?-.76:.76});
         const auto right=normalized(cross3({0,1,0},back));
-        Lens lens{47.*back,right,cross3(back,right),-1.*back,1.,0.,0.};
+        Lens lens{(assembly.chaserTurns()?145.:60.)*back,right,cross3(back,right),-1.*back,1.,0.,0.};
         double x0=0,x1=0,y0=0,y1=0;
-        stationParts(assembly,socket,{},[&](const Mesh& part,const Transform& pose) {
+        stationParts(a,assembly,socket,{},[&](const Mesh& part,const Transform& pose) {
             for (const auto& face:part.faces) for (const auto p:{face.a,face.b,face.c}) {
                 const auto u=lens.project(lens.camera(pose.apply(p)));
                 x0=std::min(x0,u.x); x1=std::max(x1,u.x);
@@ -899,14 +973,14 @@ void stationPreview(const solar::Assembly& assembly,int socket,NSRect viewport) 
         lens.focal=.92*std::min(w/(x1-x0),h/(y1-y0));
         lens.cx=.5*(w-lens.focal*(x0+x1));
         lens.cy=.5*(h-lens.focal*(y0+y1));
-        if (assembly.free(socket)) last.ring=lens.project(lens.camera(stationPort({},socket).base));
+        if (assembly.free(socket)) last.ring=lens.project(lens.camera(mountPose(assembly,{},socket).base));
         Sky sky;
         sky.zenith=sky.horizon=0;
         sky.air=0;
         sky.sun=normalized(back+.67*lens.up-.44*right);
         Raster buffer;
         buffer.start(w,h,lens,sky);
-        stationParts(assembly,socket,{},[&](const Mesh& m,const Transform& t){buffer.draw(m,t);});
+        stationParts(a,assembly,socket,{},[&](const Mesh& m,const Transform& t){buffer.draw(m,t);});
         if (last.image) CGImageRelease(last.image);
         last.image=rasterImage(buffer,w,h,true);
         last.socket=socket;
@@ -932,19 +1006,54 @@ Lens hangarCamera(const Atlas& a,NSSize s) {
     return lens;
 }
 
-void draw(const Atlas& a,NSSize size) {
+// Render the flight terrain directly through the orbital camera. Transform
+// the eye relative to Earth before reducing any coordinates to GPU floats.
+static void drawWorld(const Atlas& a,NSSize size,const View* map) {
     if (size.width<1 || size.height<1) return;
     using Clock=std::chrono::steady_clock;
     static const bool trace=std::getenv("PERIHELION_PROFILE")!=nullptr;
     const auto begin=Clock::now();
-    auto f=frame(a);
+    Frame f=map?Frame{}:frame(a);
+    f.mapTerrain=map!=nullptr;
+    const auto& bodies=map?a.mapBodies():a.orbital?a.orbital->time.run().state().bodies():a.bodies();
+    const double t=flightMap::earthTime(a);
+    auto fixed=[&](V p){return solar::earth::rotate(p,-t);};
+    const V campus{solar::earthRadius,solar::Ground::campusEast,0};
+    const V observer=map?fixed(map->eye-bodies[solar::earthIndex].position):campus;
+    const bool atBase=(map && norm(observer-campus)<1350.) || a.atCenter();
+    if (map || a.atCenter()) {
+        f.place.up=normalized(atBase?campus:observer);
+        f.place.east=std::abs(f.place.up.z)>.999999?
+            normalized(cross3({0,1,0},f.place.up)):normalized(cross3({0,0,1},f.place.up));
+        f.place.south=cross3(f.place.east,f.place.up);
+        f.place.altitude=atBase?0.:std::max(0.,norm(observer)-solar::earthRadius);
+    }
     const double scale=std::min({1.35,1700./size.width,1200./size.height});
     const int w=std::max(1,int(size.width*scale)),h=std::max(1,int(size.height*scale));
-    const auto lens=camera(a,f,w,h,scale);
-    const auto& bodies=a.orbital?a.orbital->time.run().state().bodies():a.bodies();
+    // Put the live launch vehicle into the terrain depth buffer, with
+    // the same stage, steering and plume as its flight camera. Convert
+    // its body axes into this eye's tangent basis, not the rocket's.
+    if (map && (a.ascent || a.ground) && !a.orbital && !a.entry && norm(observer-campus)<1.e5) {
+        auto flight=frame(a);
+        if (!flight.follow() && !flight.recovery && flight.debris.pieces.empty()) {
+            const auto view=f.place;
+            const auto axis=[&](V d) {
+                return f.local(d.x*flight.place.east+d.y*flight.place.up+d.z*flight.place.south);
+            };
+            const auto& p=flight.pose;
+            const auto origin=f.local(solar::earthRadius*(flight.place.up-view.up));
+            flight.pose={origin+axis(p.base),axis(p.x),axis(p.y),axis(p.z)};
+            flight.place=view;
+            flight.mapTerrain=true;
+            f=std::move(flight);
+        }
+    }
+    const Lens lens=map?Lens{f.local(observer-solar::earthRadius*f.place.up),f.local(fixed(map->right)),
+        f.local(fixed(map->up)),f.local(fixed(map->forward)),map->focal*scale,
+        map->cx*scale,(size.height-map->cy)*scale}:camera(a,f,w,h,scale);
     V solarDirection=normalized(bodies[0].position-bodies[f.place.body].position);
     if (f.place.body==3) solarDirection=solar::earth::rotate(solarDirection,-flightMap::earthTime(a));
-    const bool studio=a.assembling() || a.atCenter() || a.plane;
+    const bool studio=!map && (a.assembling() || a.atCenter() || a.plane);
     auto sky=atmosphere(f.place,studio?normalized({-.5,.81,.38}):f.local(solarDirection));
     if (a.assembling()) { sky.air=0; sky.stars=0; }
     sky.terrestrial=f.place.body==3;
@@ -956,14 +1065,18 @@ void draw(const Atlas& a,NSSize size) {
     const auto& active=f.onBooster?f.lower:f.pose;
     sky.plumeLight=active.base-1.6*active.y;
     sky.intensity=f.onBooster?std::clamp(f.recovery->thrust/f.rocket->stages.front().thrust(),0.,1.):f.power;
-    sky.shadowRadius=a.exploring?0.:a.atCenter()?165.:std::max(11.,1.16*f.framing);
+    sky.shadowRadius=a.exploring?0.:a.atCenter()?230.:std::max(11.,1.16*f.framing);
+    if (atBase) {
+        sky.subject=f.site().apply({solar::Ground::campusEast,0,0});
+        sky.shadowRadius=230.;
+    } else if (map) sky.shadowRadius=0.;
     if (f.stationTarget) {
         const auto delta=f.module.base-sky.subject;
         sky.subject=sky.subject+.5*delta;
-        sky.shadowRadius=.5*norm(delta)+std::max(12.,.5*f.size+1.);
+        sky.shadowRadius=.5*norm(delta)+std::max(a.orbital->pilot.dock.assembly.chaserTurns()?65.:12.,.5*f.size+1.);
     }
     static const Mesh empty;
-    const auto& field=a.assembling() || a.plane?empty:a.atCenter()?world::campusGround():world::terrain(f.place,f.ground);
+    const auto& field=!map && (a.assembling() || a.plane)?empty:world::terrain(f.place,f.ground);
     const auto terrainDone=Clock::now();
     static thread_local Weather air;
     static thread_local GPU gpu;
@@ -1001,7 +1114,7 @@ void draw(const Atlas& a,NSSize size) {
             ms(Clock::now()-drawn));
     }
 
-    if (a.cinematic) return;
+    if (map || a.cinematic) return;
     if (!usedGPU) {
         NSGradient* shade=[[NSGradient alloc] initWithStartingColor:drawing::ink(0x020916,.94)
                                                        endingColor:drawing::ink(0x020916,0)];
@@ -1010,6 +1123,9 @@ void draw(const Atlas& a,NSSize size) {
     }
     fuelSight(a,f,lens,size,scale);
 }
+
+void draw(const Atlas& a,NSSize size) { drawWorld(a,size,nullptr); }
+void drawTerrain(const Atlas& a,const View& view,NSSize size) { drawWorld(a,size,&view); }
 
 Action pick(NSPoint p, NSSize size) {
     return NSPointInRect(p,exitRect(size))?Action::exitGround:Action::none;

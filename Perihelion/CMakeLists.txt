@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Perihelion VERSION 0.43.0 LANGUAGES CXX)
+project(Perihelion VERSION 0.44.1 LANGUAGES CXX)
 include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -48,7 +48,7 @@ add_executable(solar01 "${study}/solar_run.cpp")
 target_link_libraries(solar01 PRIVATE solar_session)
 
 if(BUILD_TESTING)
-  foreach(check IN ITEMS atmosphere smooth rendezvous assembly stability debris flex actuators aircraft_motion stack booster part_health)
+  foreach(check IN ITEMS atmosphere smooth rendezvous assembly manifold stability debris flex actuators aircraft_motion stack booster part_health)
     add_executable(${check}_tests simulation/tests/${check}.cpp)
     target_link_libraries(${check}_tests PRIVATE solar_session)
     add_test(NAME ${check} COMMAND ${check}_tests)
@@ -157,7 +157,7 @@ if(APPLE)
   add_library(mac_map app/display.mm app/atlas.mm app/station.mm app/fleet.mm app/mission_control.mm app/lunar.mm app/spacecraft.mm app/maneuver.mm
               app/ground.mm app/mission.mm app/spheres.cpp app/snapshot_file.mm app/checkpoint.mm
               app/history.mm app/transport.mm
-              app/builder.mm app/aviation.mm app/cockpit.mm app/aircraft_models.cpp app/attached.cpp app/placement.mm app/clearance.cpp app/tracking.mm app/lab.mm
+              app/builder.mm app/aviation.mm app/cockpit.mm app/aircraft_models.cpp app/attached.cpp app/placement.mm app/clearance.cpp app/tracking.mm app/map_models.mm app/lab.mm
               app/spaceport.mm app/flight_map.mm app/mesh.cpp app/models.cpp app/landscape.mm app/raster.cpp app/world.cpp app/gpu.mm
               app/effects.cpp app/weather.cpp app/lighting.cpp app/orbital_flight.mm)
   target_link_libraries(mac_map PUBLIC solar_snapshot "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework CoreGraphics" "-framework Metal")
@@ -178,7 +178,7 @@ if(APPLE)
     add_executable(clearance_tests app/tests/clearance.cpp)
     target_link_libraries(clearance_tests PRIVATE mac_map)
     add_test(NAME part_clearance COMMAND clearance_tests)
-    foreach(check IN ITEMS articulation lab orbit_control recovery station fleet construction)
+    foreach(check IN ITEMS articulation lab orbit_control recovery station fleet construction outpost)
       add_executable(${check}_tests app/tests/${check}.mm)
       target_link_libraries(${check}_tests PRIVATE mac_map)
       add_test(NAME ${check} COMMAND ${check}_tests)

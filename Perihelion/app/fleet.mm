@@ -1,4 +1,5 @@
 #include "fleet.hpp"
+#include "station.hpp"
 #include "drawing.hpp"
 #include "flight_map.hpp"
 #include "orbital_flight.hpp"
@@ -60,6 +61,7 @@ void park(Atlas& a) {
     o.time.discardFuture();
     const auto now=o.time.currentTicks();
     o.time.sampleAt(now);
+    if (attached(p)) stationOps::parkVisitor(a,o);
     if (live) a.time=o.time;
     a.time.removeFlight();
     a.time.sampleAt(now);
@@ -67,6 +69,7 @@ void park(Atlas& a) {
     a.fleet.push_back({id,now,std::move(o)});
     a.shipId=0;
     a.orbital.reset();
+    stationOps::selectFree(a);
     a.mapPilot.reset(); a.mapVehicle.reset(); a.mapStage=0;
     a.kept={}; a.tape={};
     a.craftView=false;
@@ -97,16 +100,14 @@ void home(Atlas& a) {
 // A free vehicle holds its stored pose in standby. No hidden RCS burns
 // or fuel transfers are allowed to change the precomputed orbit.
 void wake(Orbit& o,Clock::Ticks since,Clock::Ticks t) {
-    o.time.sampleAt(t);
-    o.time.discardFuture();
+    if (!attached(o.pilot)) {
+        o.time.sampleAt(t);
+        o.time.discardFuture();
+    }
     auto& p=o.pilot;
     const auto elapsed=t-since;
     const auto seconds=double(elapsed)*225.e-9/8.;
     p.resources.power.advance(seconds,750.,320.+(p.jets.wheels?280.:0.)+(p.jets.rcs?100.:0.));
-    if (attached(p)) {
-        p.dock.bus.advance(seconds,1450.,180.);
-        p.dock.anchor=o.time.displayCraft().position;
-    }
     if (elapsed) {
         // Reduce modulo one control interval before converting world ticks
         // to ns, so even the full 200-year world cannot overflow.
@@ -139,12 +140,14 @@ void fly(Atlas& a,const Row& row) {
     park(a);
     auto it=std::find_if(a.fleet.begin(),a.fleet.end(),[&](const Ship& s){return s.id==row.id;});
     if (it==a.fleet.end()) return;
+    if (attached(it->flight.pilot) && !a.stationState()) return;
     resetView(a);
     a.centerOpen=false;
     a.shipId=it->id;
     auto& o=a.orbital.emplace(std::move(it->flight));
     wake(o,it->since,t);
     a.fleet.erase(it);
+    if (attached(o.pilot)) stationOps::resumeVisitor(a);
     a.time=o.time;
     a.mapVehicle=o.vehicle;
     a.mapPilot=o.pilot;
@@ -174,6 +177,7 @@ const Ship* docked(const Atlas& a) {
 std::optional<perihelion::Tracer> sample(const Atlas& a,const Ship& s) {
     const auto at=epoch(a);
     if (at<s.since) return {};
+    if (attached(s.flight.pilot)) return a.stationState();
     auto& t=s.flight.time;
     if (t.currentTicks()!=at) t.sampleAt(at);
     if (!t.run().inFlight() || t.run().flight()->landed()) return {};
@@ -195,7 +199,8 @@ std::vector<Row> roster(const Atlas& a) {
         NSString* status=!state?@"Unavailable":attached(p)?@"Docked":p.transfer.remaining?@"Transfer":
                          p.dock.active?@"Approach":active?@"In flight":@"Coasting";
         result.push_back({id,callsign(id,design),status,state?norm(state->position)-solar::earthRadius:-1.,
-                          p.fuel,active,bool(state) && (active || ready),false,state.value_or(perihelion::Tracer{})});
+                          p.fuel,active,bool(state) && (active || ready),false,state.value_or(perihelion::Tracer{}),
+                          state && attached(p)?p.dock.socket:-1});
     };
     for (const auto& s:a.fleet)
         append(s.id,*s.flight.vehicle,s.flight.pilot,sample(a,s),false);
@@ -204,7 +209,7 @@ std::vector<Row> roster(const Atlas& a) {
     else if (a.mapVehicle && a.mapPilot && a.time.run().inFlight() && !a.time.run().flight()->landed())
         append(currentId(a),*a.mapVehicle,*a.mapPilot,a.time.displayCraft(),true);
     std::sort(result.begin(),result.end(),[](const Row& x,const Row& y){return x.id<y.id;});
-    if (a.station && !a.stationJoined() && !docked(a)) {
+    if (a.station && !a.stationJoined()) {
         if (const auto state=a.stationState())
             result.push_back({0,@"Station",@"On orbit",norm(state->position)-solar::earthRadius,
                               -1.,false,ready,true,*state});
@@ -224,7 +229,9 @@ void prepareLaunch(Atlas& a) {
 }
 
 bool handle(Atlas& a,Action action) {
+    if (action!=Action::confirmRemoval) a.removePending=-1;
     if (action==Action::missionControl) {
+        a.inspectedArm=-1;
         if (a.assembling() || a.ascent || a.plane || a.entry || a.ground || a.draft || a.plan || a.exploring)
             return true;
         a.controlOpen=!a.controlOpen;
@@ -236,7 +243,8 @@ bool handle(Atlas& a,Action action) {
         }
         return true;
     }
-    if (action==Action::previousPort || action==Action::nextPort)
+    if (action==Action::previousPort || action==Action::nextPort ||
+        (action>=Action::armFore && action<=Action::confirmRemoval))
         return false; // stationOps also serves the Mission Control port picker
     if (!a.controlOpen) {
         if (a.orbitalPilot() && (action==Action::spaceCenter ||
@@ -263,9 +271,24 @@ bool handle(Atlas& a,Action action) {
     const int count=int(rows.size());
     if (!count) return true;
     auto& i=a.controlSelection;
+    if (action==Action::balanceServices || action==Action::refuelShip) {
+        if (!a.station || !canLeave(a) || i<0 || i>=count) return true;
+        const int chosen=rows[i].id;
+        if (action==Action::refuelShip && rows[i].berth<0) return true;
+        if (!a.atCenter()) {
+            if (!a.stationJoined()) return true;
+            home(a);
+            a.controlOpen=true;
+            const auto ships=roster(a);
+            for (int j=0;j<int(ships.size());++j) if (ships[j].id==chosen) i=j;
+        }
+        stationOps::service(a,action==Action::refuelShip?chosen:0);
+        return true;
+    }
+    if (action==Action::fleetNext || action==Action::fleetPrevious) a.inspectedArm=-1;
     if (action>=Action::fleetRow1 && action<=Action::fleetRow5) {
         const int chosen=page*(i/page)+int(action)-int(Action::fleetRow1);
-        if (chosen<count) i=chosen;
+        if (chosen<count) { i=chosen; a.inspectedArm=-1; a.controlNotice=lockReason(a); }
     } else if (action==Action::fleetNext) i=std::min(count-1,i+page);
     else if (action==Action::fleetPrevious) i=std::max(0,i-page);
     else if (action==Action::fleetFly && i>=0 && i<count) fly(a,rows[i]);
@@ -289,32 +312,4 @@ void practice(Atlas& a) {
     a.perform(Action::missionControl);
 }
 
-void markers(const Atlas& a,const View& v,NSSize size,std::vector<NSRect>& occupied) {
-    if (a.fleet.empty() || a.draft || a.plan) return;
-    using namespace drawing;
-    const auto earth=a.mapBodies()[solar::earthIndex].position;
-    for (const auto& ship:a.fleet) {
-        if (attached(ship.flight.pilot)) continue; // station already has a marker
-        const auto state=sample(a,ship);
-        if (!state) continue;
-        const auto q=v.project(earth+state->position);
-        if (q.depth<=0 || v.focal*solar::earthRadius/q.depth<10 || q.x<0 ||
-            q.x>size.width || q.y<125 || q.y>size.height-80) continue;
-        constexpr Color blue=0x8dd3ff;
-        dotAt(q.x,q.y,5,sky,1);
-        dotAt(q.x,q.y,3.3,blue,1);
-        occupied.push_back(NSMakeRect(q.x-9,q.y-9,18,18));
-        if (!a.mapTracking().labels) continue;
-        for (double offset:{14.,-35.,38.,-59.}) {
-            const auto rect=NSMakeRect(std::clamp(q.x-45.,4.,size.width-94.),q.y+offset,90,21);
-            if (NSMinY(rect)<110 || NSMaxY(rect)>size.height-75 ||
-                std::any_of(occupied.begin(),occupied.end(),[&](NSRect b){return NSIntersectsRect(rect,b);})) continue;
-            occupied.push_back(rect);
-            line(q.x,q.y,NSMidX(rect),NSMidY(rect),blue,.6);
-            box(rect,7,sky,.9);
-            text(callsign(ship.id,*ship.flight.vehicle),NSMidX(rect),NSMidY(rect),11,blue,.5,false,0,true);
-            break;
-        }
-    }
-}
 } // namespace viewer::fleet

@@ -2,6 +2,14 @@
 
 **Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
 
+## Station operations and cameras in 0.44
+
+- In 0.44.1 [the orbital camera](Perihelion/app/tracking.mm) follows the rotating launch site. [Landscape](Perihelion/app/landscape.mm) draws the view in local metres. [World](Perihelion/app/world.cpp) and [ground contact](Perihelion/simulation/ground.cpp) share the elevation model. [Map tests](Perihelion/app/tests/tracking.mm) exercise the descent, building selection and return to orbit.
+- [Assembly](Perihelion/simulation/assembly.hpp) places modules and ships on the four arms. [Manifold](Perihelion/simulation/manifold.hpp) balances connected stores. [The derivation](Perihelion/experiments/01-solar-system/ARMS44.md) explains the lever arms and mass accounting.
+- [Station operations](Perihelion/app/station.mm) handle construction and changes of mass. [Fleet](Perihelion/app/fleet.mm) transfers control. [Mission Control](Perihelion/app/mission_control.mm) exposes those actions. [Checkpoint](Perihelion/app/checkpoint.mm) restores the attachments from the saved ships.
+- [Spaceport](Perihelion/app/spaceport.mm) controls the Sage Flats camera and building selection. [Tracking](Perihelion/app/tracking.mm) carries the camera between orbital views. [Map models](Perihelion/app/map_models.mm) put the ships at their physical locations.
+- [Try the outpost](Perihelion/experiments/01-solar-system/OUTPOST44.md) · [Flight and save checks](Perihelion/app/tests/outpost.mm) · [Resource checks](Perihelion/simulation/tests/manifold.cpp) · [Map comparison](Perihelion/experiments/01-solar-system/MAPS44.md)
+
 ## Modular stations in 0.43
 
 - [assembly.hpp](Perihelion/simulation/assembly.hpp) places four ports in core coordinates and sums the module masses and inertia tensors. [docking.hpp](Perihelion/simulation/docking.hpp) transforms port velocities and angular momentum between the core, visiting rocket and Earth-relative frames.
@@ -94,7 +102,7 @@ The synthetic examples further down explain the foundational code. They run in s
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.43 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.44.1 belong to episode 01.
 
 ```text
 Dorian Dynamics/

@@ -4,6 +4,7 @@
 #include "placement.hpp"
 #include "clearance.hpp"
 #include "landscape.hpp"
+#include "spaceport.hpp"
 #include "attached.hpp"
 #include "models.hpp"
 
@@ -454,12 +455,54 @@ void run() {
     check(d.atlas && d.atlas->atCenter(),"Space center did not open");
     capture(d,@"space-center.png");
     capture(d,@"space-center-compact.png",800,540);
-    check(d.pick({390,505},{1280,800})==Action::buildRocket &&
-          d.pick({754,410},{1280,800})==Action::buildPlane &&
-          d.pick({1060,380},{1280,800})==Action::orbitalMap,"Campus buildings");
-    check(d.pick({160,74},{800,540})==Action::buildRocket &&
-          d.pick({400,74},{800,540})==Action::buildPlane &&
-          d.pick({640,74},{800,540})==Action::orbitalMap,"Compact space center cards");
+    auto& a=*d.atlas;
+    const auto world=a.time.currentTicks();
+    const auto flightEye=a.chase;
+    auto projected=[&](NSSize size,three::V p) {
+        const auto lens=spaceport::camera(size.width,size.height,a.campus);
+        const auto q=lens.project(lens.camera(p));
+        return NSMakePoint(q.x,size.height-q.y);
+    };
+    auto checkFacility=[&](NSSize size,three::V point,Action expected) {
+        const auto p=projected(size,point);
+        if(d.pick(p,size)!=expected)
+            std::cerr<<"Campus selection at "<<p.x<<" "<<p.y<<", expected "<<int(expected)
+                     <<" got "<<int(d.pick(p,size))<<'\n';
+        check(d.pick(p,size)==expected,"Campus hit test");
+    };
+    const NSSize size={1280,800};
+    for (NSSize viewport:{size,NSMakeSize(800,540)}) {
+        checkFacility(viewport,{-94,35,-31},Action::buildRocket);
+        checkFacility(viewport,{86,14,39},Action::buildPlane);
+        checkFacility(viewport,{51,6,-91},Action::orbitalMap);
+        checkFacility(viewport,{-44,20,71},Action::missionControl);
+        const auto roof=projected(viewport,{86,29,39});
+        check(d.pick({roof.x,roof.y+29},viewport)==Action::buildPlane,"Aircraft roof label");
+    }
+    check(d.pick({1180,40},size)==Action::resetView,"Camera reset button");
+    spaceport::drag(a.campus,size,333,-72,false);
+    a.campusSeconds=8;
+    capture(d,@"campus-orbit.png");
+    checkFacility(size,{-94,35,-31},Action::buildRocket);
+    spaceport::drag(a.campus,size,58,-16,true);
+    const auto key=three::V{-94,11,-31};
+    const auto cursor=projected(size,key);
+    spaceport::zoom(a.campus,size,cursor,-.67);
+    const auto target=projected(size,key);
+    check(std::hypot(target.x-cursor.x,target.y-cursor.y)<.01,"Cursor-anchored campus zoom");
+    capture(d,@"campus-pan.png");
+    checkFacility(size,key,Action::buildRocket);
+    check(spaceport::route(0).base!=spaceport::route(a.campusSeconds).base &&
+          a.time.currentTicks()==world && a.chase.yaw==flightEye.yaw && a.chase.zoom==flightEye.zoom,
+          "Campus changed the simulation or flight camera");
+    a.campus={};
+    spaceport::zoom(a.campus,size,projected(size,{51,11,-91}),-.95);
+    capture(d,@"campus-tracking.png");
+    checkFacility(size,{51,7,-91},Action::orbitalMap);
+    a.campus={};
+    spaceport::drag(a.campus,size,32,63,false);
+    capture(d,@"campus-horizon.png");
+    a.campus={};
     d.perform(Action::orbitalMap);
     check(!d.atlas->atCenter() && !d.atlas->lunar,"Tracking station");
     d.perform(Action::spaceCenter);

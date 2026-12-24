@@ -40,5 +40,5 @@ const Mesh& terrain(const Location&);
 // Return the same surface in a fixed local frame. Apply the returned pose
 // when drawing, so a moving camera need not rewrite each vertex.
 const Mesh& terrain(const Location&,three::Transform& pose);
-const Mesh& campusGround();
+
 } // namespace viewer::world

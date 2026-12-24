@@ -1,5 +1,6 @@
 #include "spheres.hpp"
 #include "world.hpp"
+#include "weather.hpp"
 #include <numbers>
 
 #include <cmath>
@@ -76,47 +77,12 @@ struct Texture {
     }
 };
 
-// The chart has fixed clouds for repeatable comparisons. A sheared field of
-// bands curves around a few storm centers. All scales are periodic in longitude.
-float weather(float u,float v) {
-    auto field=[](float x,float y,int frequency) {
-        x*=frequency; y*=frequency;
-        const int i=int(std::floor(x)),j=int(std::floor(y));
-        const float t=ramp(x-i),s=ramp(y-j);
-        auto h=[&](int a,int b) {
-            unsigned k=unsigned(a&(frequency-1))*0x9e3779b9u+unsigned(b)*0x85ebca6bu;
-            k=(k^(k>>16))*0x7feb352du;
-            k=(k^(k>>15))*0x846ca68bu;
-            return k*(2.f/4294967296.f)-1.f;
-        };
-        return (1-s)*((1-t)*h(i,j)+t*h(i+1,j))+s*((1-t)*h(i,j+1)+t*h(i+1,j+1));
-    };
-    struct Vortex {float u,v,r;};
-    constexpr Vortex cyclones[]={{.303f,.64f,.043f},{.823f,.632f,.065f},
-                                {.119f,.27f,.08f},{.681f,.35f,.047f}};
-    float x=u,y=.5f*v;
-    float band=0;
-    for (auto c:cyclones) {
-        const float a=x-c.u,b=y-.5f*c.v;
-        const float r2=(a*a+b*b)/(c.r*c.r);
-        if (r2>=1) continue;
-        const float r=std::sqrt(r2);
-        const float turn=(v>.5f?3.7f:-3.7f)*(1-r)*(1-r);
-        const float co=std::cos(turn),si=std::sin(turn);
-        x=c.u+co*a-si*b;
-        y=.5f*c.v+si*a+co*b;
-        band=.30f*(1-r)-.9f*ramp(1-13*r);
-    }
-    const float w=.017f*field(x,y,16)+.003f*field(x,y,64)+.001f*field(x,y,256);
-    y=2.3f*(y+w);
-    const float density=.48f*field(x,y,32)+.33f*field(x,y,64)+.27f*field(x,y,128)
-                       +.23f*field(x,y,256)+.21f*field(x,y,512)+.15f*field(x,y,1024);
-    return ramp((density+band+.025f)*1.65f)*ramp(12.f*std::min(v,1-v));
-}
-
 F4 albedo(int id,Vec3 n) {
     auto c=tintRGB(world::surfaceColor(id,n));
-    if (id==3) c*=c.z>c.x+44.f?F4{.39,.64,.85,0}:F4{.84,.85,.85,0};
+    if (id==3) {
+        c*=c.z>c.x+44.f?F4{.39,.64,.85,0}:F4{.84,.85,.85,0};
+        c.w=255*three::Weather::cloudCover(n);
+    }
     if (id==9 || id==1 || id==4) c.w=127.f+.045f*(world::height(id,n)-1450.);
     return c;
 }
@@ -137,10 +103,23 @@ struct SurfaceMap {
             for (int i=0;i<width;++i) {
                 const auto n=radius*equator[i]+Vec3{0,0,z};
                 auto c=albedo(id,n);
-                if (id==3) c.w=255*weather((i+.5f)/width,v);
                 base.pixels[j*width+i]=pack(c);
             }
         });
+        // Filter the cloud mask once while building the Earth atlas. A
+        // single distant pixel spans many kilometres of broken cloud. Keep
+        // coastlines sharp and let CloseMap resolve the finer weather.
+        if (id==3) {
+            const auto source=base;
+            strips(width/2,[&](int j) {
+                for (int i=0;i<width;++i) {
+                    float sum=0;
+                    for (int y=-1;y<=1;++y) for (int x=-1;x<=1;++x)
+                        sum+=(x?1:2)*(y?1:2)*source.at(i+x,std::clamp(j+y,0,width/2-1)).w;
+                    base.pixels[j*width+i].w=std::round(sum/16);
+                }
+            });
+        }
         levels.emplace_back(std::move(base));
         // Box-filter the smaller maps once. Tiny distant bodies then fetch
         // area averages rather than changing texels each time a pixel moves.
@@ -220,11 +199,6 @@ struct CloseMap {
                 const auto p=row+(x+span*((i+.5)/map.width-.5))*a;
                 const auto n=(1/std::sqrt(dot(p,p)))*p;
                 auto c=albedo(id,n);
-                if (body==3) {
-                    const float u=.5+std::atan2(n.y,n.x)/(2*pi);
-                    const float v=.5+std::asin(std::clamp(n.z,-1.,1.))/pi;
-                    c.w=255*weather(u,v);
-                }
                 map.pixels[j*map.width+i]=pack(c);
             }
         });
@@ -328,7 +302,7 @@ void shadeMap(const View& view,int id,Vec3 center,Vec3 sun,double radius,const M
     const double density=view.focal*tile.w/tile.width/std::max(.01,distance-1);
     const auto& tex=atlas(id,density);
     const auto& tileNoise=detailTile();
-    const float detail=ramp((density-120.)/250.);
+    const float detail=id==3?ramp((density-510.)/480.):ramp((density-120.)/250.);
     static thread_local CloseMap local;
     local.update(id,delta,distance);
     const auto& patch=local;

@@ -11,6 +11,7 @@ struct Weather {
     static constexpr int tileSide=512;
     static constexpr int cloudSide=1024;
     static const std::vector<float>& cloudTile();
+    static float cloudCover(V earthFixedNormal);
     static const std::vector<unsigned>& surfaceTile();
     int width=0,height=0;
     std::vector<unsigned> pixels;

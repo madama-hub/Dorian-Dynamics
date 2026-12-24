@@ -2,6 +2,14 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.44.1 · Ground and orbit
+
+[Zoom down to the working launch site](MAPS44.md) and back out through the lunar orbit. The same test checks apparent planet sizes, surface rotation, camera stability on rewind and selecting buildings from Tracking Station.
+
+## Perihelion 0.44 · Station operations and orbital views
+
+[Run an outpost](OUTPOST44.md) with several visiting spacecraft. Test a new arm, remove a lab and redistribute fuel and battery charge. The [arm and supply study](ARMS44.md) checks the inertia tensor, docking and inventory conservation. The [map comparison](MAPS44.md) follows the same pilot through two view changes. Sage Flats has a movable 3D camera and four clickable destinations.
+
 ## Perihelion 0.43 · Modular stations
 
 [Construct a station](ASSEMBLY43.md) over multiple launches, then compare the four port choices in Mission Control. The [inertia study](INERTIA43.md) checks an independent cylinder calculation, conservation at capture and time-step convergence in torque-free rotation. At the standard 0.125 s control interval, the measured angular velocity error after 30 s was 9.14 × 10⁻⁷ rad/s.

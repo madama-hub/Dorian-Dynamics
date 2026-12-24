@@ -1,6 +1,7 @@
 #pragma once
 
 #include "display.hpp"
+#include "tracking.hpp"
 
 namespace viewer::lunarView {
 inline constexpr int earth = 3, moon = 9;
@@ -41,8 +42,7 @@ struct Ellipse {
 inline double panelBottom(NSSize size) { return std::max(148.,size.height-486.); }
 inline double markerRadius(int i, const View& view, double depth) {
     if (depth<=1e6) return 0;
-    return i==earth ? std::clamp(view.focal*6.2e7/depth,13.,83.)
-                    : std::clamp(view.focal*1.88e7/depth,6.,32.);
+    return std::max(1.,tracking::diskRadius(i,view,depth));
 }
 struct Layout {
     Pixel a, m, sun;

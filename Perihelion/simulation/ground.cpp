@@ -33,7 +33,15 @@ double Ground::terrain(double x,double z) {
     const double range=std::hypot(x,z);
     const double ridges=470+225*std::sin(.0017*x+.0008*z)*std::cos(.0013*z)
         +90*std::cos(.0033*x-.004*z)+60*std::sin(.006*x+.007*z);
-    return smooth(std::hypot(dx,dz)/75.)*hills+smooth((range-800)/2300.)*ridges;
+    const double terrain=smooth(std::hypot(dx,dz)/75.)*hills+smooth((range-800)/2300.)*ridges;
+    // The hangars, roads and runway occupy a graded parcel just west of
+    // the launch site. The same ground height feeds contact and rendering.
+    const double east=x-campusEast;
+    const double campus=std::max(std::abs(east)/221.,std::abs(z)/154.);
+    const double strip=std::max(std::abs(east-183.)/57.,std::abs(z)/760.);
+    const double shoulder=std::min(campus,strip);
+    if (shoulder>=1.55) return terrain;
+    return std::lerp(-.12,terrain,smooth((shoulder-1.)/.55));
 }
 
 double Ground::horizontalSpeed() const { return std::hypot(vx,vz); }

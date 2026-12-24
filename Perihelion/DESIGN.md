@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.43 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.44.1 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -33,6 +33,10 @@
 **Implemented in 0.16 through 0.25.** [Continuous flight](experiments/01-solar-system/CONTINUOUS-FLIGHT.md) adds configurable rockets, an adaptive globe, native Metal rendering, shared atmospheric equations, torque-controlled 3D ascent, automatic orbital handoff and terrain-aware return. The solar timeline used in the chase view is provisional. Opening the map or planner accepts the result. Format 7 stores the achieved state and impulses.
 
 **Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
+
+**Implemented in 0.44.1.** The [surface approach](experiments/01-solar-system/MAPS44.md) tracks a point in the spinning Earth frame. The landscape and orbital globe share a projection and a 40–100 km altitude transition. The campus center is 460 m west of the launch pad. Its graded footprint is part of the shared terrain. Planet disks follow the tangent cone. Labels add a minimum one-point locator radius for tiny bodies. Selection keeps a separate hit area.
+
+**Implemented in 0.44.** [Station operations](experiments/01-solar-system/OUTPOST44.md) track one coasting center of mass per assembly. Each of four arms accepts three fittings, with a visiting spacecraft at most once at the outer tip. Version 21 reconstructs the occupied tips from the fleet. Each ship owns its hardware and fuel once. The active pilot and the remaining rigid body form the live docking pair. [Resource transfers](experiments/01-solar-system/ARMS44.md) conserve mass and stored energy during the exchange and preserve the common orbit. Removing a module preserves the hub position, retires the module and rebases the orbit on the remaining mass. These operations start a fresh history. The [orbital maps](experiments/01-solar-system/MAPS44.md) share camera framing, meshes and world time. The space center uses an independent display clock for camera motion and scenery.
 
 **Implemented in 0.43.** [Station construction](experiments/01-solar-system/ASSEMBLY43.md) uses four fixed ports on one core. The orbit follows the current center of mass while the ports remain fixed in core coordinates. A visitor locks one port for its transfer. Docking temporarily combines the full tensors of both bodies. Installation retires the carrier, returns the payload's available RCS fuel to the core up to capacity and retains the remaining payload mass at the selected port. Each committed installation starts a new flight history. Mission format 20 stores one assembly and each encounter's port, including the port used during rewind. Legacy missions open with an empty core layout. [Rigid-body checks](experiments/01-solar-system/INERTIA43.md) cover the shifted centroid, off-axis moments, conservation and order of convergence.
 

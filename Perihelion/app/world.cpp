@@ -167,6 +167,12 @@ Surface earth(V n) {
             }
             if (x>=-125 && x<=170 && z>=-90 && z<=12 &&
                 (z<=-12 || x<=12 || x>=78)) site=mix(0x87909b,0xa5abb2,.5+rough*.25);
+            const auto east=x-solar::Ground::campusEast;
+            const double extent=std::max(std::abs(east)/194.,std::abs(z)/126.);
+            if (extent<1.43) {
+                const double band=.5+.5*std::cos(.043*east+.019*z);
+                site=mix(mix(0x466948,0x809952,band),site,range(1.,1.43,extent));
+            }
             land=mix(site,land,w);
         }
     }
@@ -318,16 +324,8 @@ class Globe {
         while (keys[i] && keys[i]!=key) i=(i+1)&65535;
         return i;
     }
-    bool campus=false;
     V local(V p) const {
-        V v{dot(p,observer.east),dot(p,observer.up)-R,dot(p,observer.south)};
-        if (campus) {
-            // Grade the display campus before generating normals and trees.
-            // Each tree moves at its root, preserving the canopy's height.
-            const double r=std::max(std::abs(v.x)/157.,std::abs(v.z)/91.);
-            v.y=std::lerp(-.12,v.y,range(1.,1.62,r));
-        }
-        return v;
+        return {dot(p,observer.east),dot(p,observer.up)-R,dot(p,observer.south)};
     }
     double lodDistanceSquared(V cube) const {
         const auto d2=squared(cube-center)+h2;
@@ -757,12 +755,11 @@ class Globe {
                     if (squared(root-downrangeUp())*R*R<(low?46*46:54*54)) continue;
                     if (root.x>.99) {
                         const double east=root.y*R,south=-root.z*R;
-                        if (campus) {
-                            if (std::abs(east)<132 && std::abs(south)<78) continue;
-                        } else {
-                            if (east>=-133 && east<=178 && south>=-96 && south<=17) continue;
-                            if (!low && south<70 && std::abs(east)<105 && south>=0) continue;
-                        }
+                        const double x=east-solar::Ground::campusEast;
+                        if ((std::abs(x)<204 && std::abs(south)<135) ||
+                            (std::abs(x-183.)<56 && std::abs(south)<667)) continue;
+                        if (east>=-133 && east<=178 && south>=-96 && south<=17) continue;
+                        if (!low && south<70 && std::abs(east)<105 && south>=0) continue;
                     }
                     auto& stored=roots[scramble(seed)&(roots.size()-1)];
                     if (stored.normal!=root) stored={root,earth(root)};
@@ -798,11 +795,6 @@ class Globe {
     }
 
 public:
-    Mesh diorama() {
-        campus=true;
-        build(Location{});
-        return std::move(mesh);
-    }
     const Mesh& build(const Location& camera,bool anchored=false) {
         if (valid && !anchored && live==camera) return mesh;
         const auto location=anchor(camera);
@@ -870,7 +862,6 @@ public:
             patch(cell.a,cell.b,cell.c,cell.abc);
             patch(cell.c,cell.d,cell.a,cell.cda);
         }
-        if (campus) mesh.box({0,-.05,0},{244,.10,133},0x657583);
         if (above<370 && observer.body!=0 && (observer.body<5 || observer.body==9)) {
             if (observer.body==3) indexSoil();
             canopy.fill(0);
@@ -903,11 +894,6 @@ Color mapColor(int body,V n) {
     return body==3 ? mix(c,cirrus,clouds(n)) : c;
 }
 double height(int body,V n) { return sample(body,n).elevation; }
-
-const Mesh& campusGround() {
-    static const Mesh meadow=Globe{}.diorama();
-    return meadow;
-}
 
 static Globe& localGlobe() {
     static thread_local Globe globe;

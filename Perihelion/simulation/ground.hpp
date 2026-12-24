@@ -8,6 +8,8 @@ namespace solar {
 // Local frame at pad level. +x east, +y up, +z south. The vehicle's foot
 // is the contact point. Positive tilt is east and positive bank is south.
 struct Ground {
+    // Centre of the Sage Flats roundabout in metres from the live rocket pad.
+    static constexpr double campusEast=-460.;
     static constexpr double target=90, ceiling=120; // m, guidance targets
     static constexpr double padRadius=12, touchdownRadius=8;
     static constexpr double maxVertical=3, maxLateral=2, maxTilt=7;

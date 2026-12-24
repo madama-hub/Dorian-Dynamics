@@ -118,11 +118,11 @@ struct Resources {
             out.number(banks.aft); out.number(banks.forward); out.number(banks.radial);
         }
     }
-    void read(StateReader& in,const Rocket& design,int stage,double fuel) {
+    void read(StateReader& in,const Rocket& design,int stage,double fuel,double netReceipt=0.) {
         valve=in.flag(); crossfeed=in.flag();
         power.read(in);
         burned=in.number(); detached=in.number();
-        if (burned<0 || detached<0 || burned+detached>design.fuel()+1.e-5)
+        if (burned<0 || detached<0 || burned+detached>design.fuel()+netReceipt+1.e-5)
             throw std::invalid_argument("Invalid propellant usage.");
         custom=in.flag();
         banks={};
