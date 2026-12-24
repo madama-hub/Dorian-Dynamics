@@ -204,7 +204,7 @@ Timeline Timeline::restore(Ticks now, Ticks latest, double rate,
             const auto dv=norm(burn.deltaV);
             if (burn.step>latest/ticksPerStep || burn.fraction>=ticksPerStep ||
                 burn.ticks()<previous || burn.ticks()>latest ||
-                !(dv>0 && dv<=3000*std::sqrt(3.)+1e-8))
+                !((dv>0 || norm(burn.shift)>0) && norm(burn.shift)<=200 && dv<=3000*std::sqrt(3.)+1e-8))
                 throw std::invalid_argument("Invalid spacecraft impulse or execution order");
             previous=burn.ticks();
         }

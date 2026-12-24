@@ -142,11 +142,14 @@ double Rocket::height(int active) const {
     return meters;
 }
 
-RocketBody Rocket::body(int active,double activeFill,double payloadUsed,const Slosh& slosh) const {
+RocketBody Rocket::body(int active,double activeFill,double payloadUsed,const Slosh& slosh,
+                        const TankLayout* layout) const {
     RocketBody b;
     if (!valid() || active<0 || active>=int(stages.size()) || !std::isfinite(activeFill) ||
         !(payloadUsed>=0 && payloadUsed<payload)) return b;
     activeFill=std::clamp(activeFill,0.,1.);
+    const double radialCapacity=layout?stageCapacity(active)-stages[active].capacity():0.;
+    const double sideFill=radialCapacity>0?std::clamp(layout->radial/radialCapacity,0.,1.):activeFill;
     std::array<double,4> base{};
     double top=0;
     // The feed manifold draws from core and radial banks in proportion to
@@ -175,7 +178,9 @@ RocketBody Rocket::body(int active,double activeFill,double payloadUsed,const Sl
         cylinder(b,s.engines*engines[s.engine].mass,{top+1.5,0,0},2.2,3);
         for (int j=0;j<s.tanks;++j) {
             const Vec3 shell{top+3+(j+.5)*tank.height,0,0};
-            const double fill=i==active?std::clamp(s.tanks*activeFill-j,0.,1.):1.;
+            double fill=i==active?std::clamp(s.tanks*activeFill-j,0.,1.):1.;
+            if (layout && i==active) fill=std::clamp(j==0?layout->aft/tank.capacity:
+                                                       layout->forward/tank.capacity-(j-1),0.,1.);
             cylinder(b,tank.dryMass,shell,2.2,tank.height);
             liquid(i,j,-1,0,tank.capacity,fill,shell,2.2,tank.height);
         }
@@ -193,7 +198,7 @@ RocketBody Rocket::body(int active,double activeFill,double payloadUsed,const Sl
         const double h=stages[a.stage].height();
         const double length=std::min(h,fin?rootChord:booster?8.2:6.6);
         const double foot=base[a.stage]+std::clamp(a.station*h-.5*length,0.,h-length);
-        const double massPerCopy=partMass(a.kind)-(a.stage==active?(1-activeFill)*partFuel(a.kind):0.);
+        const double massPerCopy=partMass(a.kind)-(a.stage==active?(1-sideFill)*partFuel(a.kind):0.);
         for (int j=0;j<a.copies;++j) {
             const double angle=a.angle+2*pi*j/a.copies;
             // Same clamp, ray and nozzle offset as attached.cpp, expressed
@@ -214,7 +219,7 @@ RocketBody Rocket::body(int active,double activeFill,double payloadUsed,const Sl
             } else {
                 const Vec3 point=root+1.17*out;
                 const double capacity=partFuel(a.kind),radius=booster?.98:1.;
-                const double fill=a.stage==active?activeFill:1.;
+                const double fill=a.stage==active?sideFill:1.;
                 const auto fluid=liquid(a.stage,-1,group,j,capacity,fill,point,radius,length);
                 cylinder(b,partMass(a.kind)-capacity,point,radius,length);
                 const auto centroid=point+(fill*capacity/massPerCopy)*(fluid-point);

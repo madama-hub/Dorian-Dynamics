@@ -199,12 +199,142 @@ void DebrisField::fracture(Ascent& a) {
     pieces.push_back(loose);
 }
 
+namespace {
+V inverseInertia(const Fragment& p,V impulse) {
+    // Principal inertias of a uniform cylinder about the tracked CM.
+    if (p.landed) return {};
+    const auto body=p.orientation.conjugate().rotate(impulse);
+    const double r2=p.radius*p.radius;
+    const double side=p.mass*(3*r2+p.length*p.length)/12.;
+    return p.orientation.rotate({body.x/(.5*p.mass*r2),body.y/side,body.z/side});
+}
+
+// Capsule proxies stay inside the cylindrical hull. Project endpoints
+// first so parallel segments and collapsed cores (spheres) work as well.
+struct Spine {
+    V a,b;
+    double radius;
+    explicit Spine(const Fragment& p) {
+        const auto axis=p.orientation.rotate(nose);
+        radius=std::min(p.radius,.5*p.length);
+        a=p.state.position+(radius-p.aft)*axis;
+        b=p.state.position+(p.length-p.aft-radius)*axis;
+    }
+    V nearest(V point) const {
+        const auto d=b-a;
+        const double q=dot(d,d);
+        return q>0.?a+std::clamp(dot(d,point-a)/q,0.,1.)*d:a;
+    }
+};
+struct Pair {
+    V left,right;
+    double best=1.e30;
+    void consider(V a,V b) {
+        const auto d=dot(b-a,b-a);
+        if (d<best) { best=d; left=a; right=b; }
+    }
+    Pair(const Spine& l,const Spine& r) {
+        consider(l.a,r.nearest(l.a)); consider(l.b,r.nearest(l.b));
+        consider(l.nearest(r.a),r.a); consider(l.nearest(r.b),r.b);
+        const auto u=l.b-l.a,v=r.b-r.a,start=r.a-l.a;
+        const double a=dot(u,u),b=dot(u,v),c=dot(v,v),d=dot(u,start),e=dot(v,start);
+        const double det=a*c-b*b;
+        if (det>1.e-12*a*c) {
+            const double s=(d*c-b*e)/det,t=(d*b-a*e)/det;
+            if (s>=0 && s<=1 && t>=0 && t<=1) consider(l.a+s*u,r.a+t*v);
+        } else if (a>0 && c>0) {
+            // Parallel barrels have an entire interval of equally near
+            // points. Use its centroid to avoid a spurious end torque.
+            const double lo=std::max(0.,std::min(d,d+b)/a);
+            const double hi=std::min(1.,std::max(d,d+b)/a);
+            if (hi>lo) {
+                left=l.a+(.5*(lo+hi))*u;
+                right=r.nearest(left);
+                best=dot(right-left,right-left);
+            }
+        }
+    }
+};
+
+struct BodyPoint {
+    Fragment& p;
+    V lever;
+    V velocity() const { return p.state.velocity+rotation::cross(p.orientation.rotate(p.omega),lever); }
+    double weight(V n) const {
+        if (p.landed) return 0.;
+        const auto moment=rotation::cross(lever,n);
+        return 1./p.mass+dot(moment,inverseInertia(p,moment));
+    }
+    void apply(V impulse) {
+        if (p.landed) return;
+        p.state.velocity=p.state.velocity+(1./p.mass)*impulse;
+        const auto turn=inverseInertia(p,rotation::cross(lever,impulse));
+        p.omega=p.omega+p.orientation.conjugate().rotate(turn);
+    }
+};
+double extent(const Fragment& p) { return std::max(p.length-p.aft,p.aft)+p.radius; }
+}
+
+bool DebrisField::collide(Fragment& a,Fragment& b) {
+    if ((a.landed && b.landed) || norm(b.state.position-a.state.position)>extent(a)+extent(b))
+        return false;
+    const Spine left(a),right(b);
+    const auto span=left.radius+right.radius;
+    const Pair hit(left,right);
+    if (hit.best>span*span) return false;
+    auto n=hit.right-hit.left;
+    if (hit.best<1.e-16) n=b.state.position-a.state.position;
+    if (norm(n)<1.e-12) return false;
+    n=(1./norm(n))*n;
+    // Equal and opposite impulses about one common point preserve both
+    // linear and angular momentum. Grounded pieces are fixed obstacles.
+    const auto point=hit.left+(.5*(left.radius-right.radius+std::sqrt(hit.best)))*n;
+    BodyPoint pa{a,point-a.state.position},pb{b,point-b.state.position};
+    const double normal=dot(pb.velocity()-pa.velocity(),n);
+    if (normal>=0.) return false;
+    const auto push=[&](V axis,double speed) {
+        const auto impulse=speed*axis;
+        pa.apply((-1.)*impulse);
+        pb.apply(impulse);
+    };
+    const double impulse=-(1.+restitution)*normal/(pa.weight(n)+pb.weight(n));
+    push(n,impulse);
+    const auto relative=pb.velocity()-pa.velocity();
+    const auto tangent=relative-dot(relative,n)*n;
+    if (const double slip=norm(tangent);slip>1.e-9) {
+        const auto axis=(1./slip)*tangent;
+        push(axis,-std::min(friction*impulse,slip/(pa.weight(axis)+pb.weight(axis))));
+    }
+    return true;
+}
+
 void DebrisField::advance(double dt,const Ascent& a) {
     if (!(dt>0) || !moving()) return;
     // The launcher clock already covers every normal powered or coast
     // step. Count additional time only while following a terminal sample.
     if (broken() || (a.done() && !a.success())) elapsed+=dt;
-    for (auto& p:pieces) if (!p.landed) tick(p,dt,a);
+    auto pairs=[&](auto function) {
+        for (std::size_t i=0;i<pieces.size();i++)
+            for (std::size_t j=i+1;j<pieces.size();j++)
+                function(pieces[i],pieces[j]);
+    };
+    // A broad-phase sweep selects nearby bodies only. Bound the travel
+    // between collision checks to a quarter of the smaller proxy radius.
+    // The limit also bounds work for pathological imported states.
+    int count=1;
+    pairs([&](Fragment& p,Fragment& q) {
+        if (p.landed && q.landed) return;
+        const double speed=norm(q.state.velocity-p.state.velocity)+
+                           extent(p)*norm(p.omega)+extent(q)*norm(q.omega);
+        if (norm(q.state.position-p.state.position)>extent(p)+extent(q)+dt*speed) return;
+        const double radius=std::min({p.radius,q.radius,p.length*.5,q.length*.5});
+        count=std::max(count,int(std::min(256.,std::ceil(4.*dt*speed/radius))));
+        collide(p,q);
+    });
+    for (int i=0;i<count;i++) {
+        for (auto& p:pieces) if (!p.landed) tick(p,dt/count,a);
+        pairs(collide);
+    }
 }
 
 void DebrisField::write(StateWriter& out) const {

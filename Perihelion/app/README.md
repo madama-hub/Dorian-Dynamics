@@ -1,4 +1,6 @@
-# Perihelion 0.36 · From orbital mechanics to a Mac window
+# Perihelion 0.40 · From orbital mechanics to a Mac window
+
+[Docking controls and reference flight](../experiments/01-solar-system/FLIGHT40.md). In a launched orbit **O** introduces a nearby service module and starts approach. **F** switches pilots while separate. **O** releases the joined vehicles. **U** shows electrical supply, feed controls on ascent and a service link while docked. Click **End encounter** once separate to continue to the maneuver planner or reentry. The live **M** map works throughout.
 
 [Follow a launch from the rotating ground to orbit](../experiments/01-solar-system/PHYSICS36.md). On the pad the selected angle controls the launch plane. Earth’s spin changes the resulting inclination. During ascent **/** shows the hottest attached part in kelvin and the critical part’s fraction of its allowable load. **M** previews a gravity-only coast using the same orbital solver as playback.
 

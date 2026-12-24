@@ -1,4 +1,5 @@
 #include "mission.hpp"
+#include "orbital_flight.hpp"
 #include "drawing.hpp"
 
 #import <AVFoundation/AVFoundation.h>
@@ -191,8 +192,8 @@ void draw(const Display& display,CVPixelBufferRef buffer,bool dynamics) {
     CVPixelBufferUnlockBaseAddress(buffer,0);
 }
 
-void record(NSURL* output,bool dynamics,bool pilot) {
-    const int frameCount=(dynamics || pilot)?dynamicsFrames:frames;
+void record(NSURL* output,bool dynamics,bool pilot,bool docking) {
+    const int frameCount=docking?20*fps:(dynamics || pilot)?dynamicsFrames:frames;
     if ([NSFileManager.defaultManager fileExistsAtPath:output.path])
         throw std::runtime_error("Refusing to overwrite an existing movie");
     NSError* error=nil;
@@ -221,17 +222,31 @@ void record(NSURL* output,bool dynamics,bool pilot) {
     [writer startSessionAtSourceTime:kCMTimeZero];
     Display display;
     display.perform(Action::atlas);
-    if (!dynamics && !pilot) {
+    if (docking) {
+        orbitalFlight::practiceDocking(*display.atlas);
+        display.perform(Action::play);
+        display.perform(Action::hide);
+    } else if (!dynamics && !pilot) {
         display.perform(Action::orbitMission);
         display.perform(Action::hide);
     }
     auto& a=*display.atlas;
-    const int speed=(dynamics || pilot)?1:a.ascent->rates[a.ascent->rate];
+    const int speed=(dynamics || pilot || docking)?1:a.ascent->rates[a.ascent->rate];
     nanoseconds previous{};
     try {
         for (int i=0;i<frameCount;++i) @autoreleasepool {
             const double screen=double(i)/fps;
-            if (pilot) pilotFrame(display,i);
+            if (docking) {
+                if (i==16*fps) {
+                    if (!a.orbitalPilot() || !a.orbital->pilot.dock.joined)
+                        throw std::runtime_error("Missed capture");
+                    a.perform(Action::serviceModule);
+                }
+                if (i) history::advance(a,milliseconds(125));
+                const double t=screen/20.;
+                a.chase={.72-1.42*t,.04-.22*std::sin(std::numbers::pi*t),
+                         .84-.23*std::sin(std::numbers::pi*t),0};
+            } else if (pilot) pilotFrame(display,i);
             else if (dynamics) dynamicsFrame(display,i);
             else {
                 if (i==int(ignition*fps)) display.perform(Action::groundLaunch);
@@ -276,16 +291,17 @@ int main(int argc,char** argv) {
     @autoreleasepool {
         const bool dynamics=argc==3 && std::string_view(argv[2])=="--dynamics";
         const bool pilot=argc==3 && std::string_view(argv[2])=="--pilot";
-        if (argc!=2 && !dynamics && !pilot) {
-            std::cerr << "Usage: flight_film destination.mp4 [--dynamics|--pilot]\n";
+        const bool docking=argc==3 && std::string_view(argv[2])=="--docking";
+        if (argc!=2 && !dynamics && !pilot && !docking) {
+            std::cerr << "Usage: flight_film destination.mp4 [--dynamics|--pilot|--docking]\n";
             return 2;
         }
         auto url=[NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]]];
         try {
             if (![url.pathExtension.lowercaseString isEqualToString:@"mp4"])
                 throw std::runtime_error("Please specify an .mp4 destination");
-            record(url,dynamics,pilot);
-            std::cout << "Saved " << url.path.UTF8String << " (" << ((dynamics || pilot)?dynamicsFrames:frames) << " frames at " << fps << " fps)\n";
+            record(url,dynamics,pilot,docking);
+            std::cout << "Saved " << url.path.UTF8String << " (" << (docking?20*fps:(dynamics || pilot)?dynamicsFrames:frames) << " frames at " << fps << " fps)\n";
         } catch (const std::exception& e) {
             std::cerr << e.what() << '\n';
             return 1;

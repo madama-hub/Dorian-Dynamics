@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.40 · Docking, contact and vehicle systems
+
+[Start the assisted rendezvous](FLIGHT40.md), refuel, separate and rewind across docking. This release combines the planned 0.37–0.40 work. Run the independent studies on [compliant touchdown and fragment impacts](CONTACT40.md), [propellant and battery balance](RESOURCES40.md) and [fin damage, ablation and stall](DAMAGE40.md). From the repository root use `open -n Perihelion/Perihelion.app --args --docking` then **Space**.
+
 ## Perihelion 0.36 · Flight on a rotating Earth
 
 [Fly the reference mission and repeat the measurements](PHYSICS36.md). The live orbit and map use the same gravity solver, including J₂. The flight study covers [six-degree-of-freedom recovery](BOOSTER36.md), [wing drag compared with measured glides](AERO36.md) and [heat and structural loads on individual rocket parts](PARTS36.md). The older entries below record the models and results of their respective releases.

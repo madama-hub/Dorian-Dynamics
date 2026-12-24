@@ -5,6 +5,7 @@
 #include "snapshot_file.hpp"
 #include "ground.hpp"
 #include "mission.hpp"
+#include "orbital_flight.hpp"
 #include "placement.hpp"
 #include "lab.hpp"
 #include "tracking.hpp"
@@ -66,6 +67,7 @@ NSString* openedNotice(const Display& d) {
 
 @interface OrbitView : NSView
 - (void)practiceRecovery;
+- (void)practiceDocking;
 - (void)control:(Action)action;
 - (BOOL)validateFileItem:(NSMenuItem*)item;
 - (BOOL)recoverBeforeQuit;
@@ -86,6 +88,11 @@ NSString* openedNotice(const Display& d) {
 }
 
 - (BOOL)isOpaque { return YES; }
+- (void)practiceDocking {
+    if (display.atlas) orbitalFlight::practiceDocking(*display.atlas);
+    lastUpdate=Clock::now();
+    self.needsDisplay=YES;
+}
 - (void)practiceRecovery {
     if (display.atlas) missionView::practiceRecovery(*display.atlas);
     lastUpdate=Clock::now();
@@ -107,7 +114,7 @@ NSString* openedNotice(const Display& d) {
     if (display.atlas && display.atlas->plane) return @"Aircraft. Return takes off. Up raises the nose. Down lowers it. Q E roll, A D yaw. Shift and Control change throttle. V landing gear, hold B to brake, F flaps, G guidance, T stabilization, Y reaction wheels, U fuel tanks, M map. Comma rewinds, period returns to latest.";
     if (display.atlas && display.atlas->blueprint) return @"Build rocket. Select stages with 1 to 4, A switches staging, T opens the flight lab, Command S saves the rocket, Command O opens a file, Return rolls out, Escape cancels.";
     if (display.atlas && display.atlas->exploring) return @"Surface explorer. Drag to rotate. Scroll to zoom. Escape returns.";
-    if (display.atlas && display.atlas->orbitalPilot()) return @"Orbital flight. R arms RCS. H N forward and back, J L left and right, I K down and up. Return keeps the flight. B plans a maneuver. P prepares descent.";
+    if (display.atlas && display.atlas->orbitalPilot()) return @"O starts rendezvous, toggles approach or undocks. F switches spacecraft. U opens systems. Orbital flight. R arms RCS. H N forward and back, J L left and right, I K down and up. Return keeps the flight. B plans a maneuver. P prepares descent.";
     if (display.atlas && display.atlas->orbital && !display.atlas->entry) return @"3D orbital coast. M toggles the map. K keeps the flight. B plans a maneuver. D prepares descent. Space pauses. F and S change speed.";
     if (display.atlas && display.atlas->mission()) return @"Mission. W S pitch down and up, Q E roll, A D yaw. G guidance, T stabilization, V gimbal, Y wheels. R arms RCS. H N forward and back, J L left and right, I K down and up. B separates. Tab tracks debris. Space pauses. Plus and minus change speed.";
     if (display.atlas && display.atlas->ground) return @"Launch site. Return launches, A toggles automatic control, arrows control throttle and steering, X cuts power, R resets, Escape returns.";
@@ -328,6 +335,7 @@ NSString* openedNotice(const Display& d) {
         action==Action::rewind || action==Action::latest || action==Action::start ||
         action==Action::takeControl || action==Action::scrub || action==Action::insertionTime ||
         action==Action::play || (action==Action::groundLaunch && display.atlas && display.atlas->orbital) ||
+        action==Action::serviceModule || action==Action::flyModule || action==Action::endService ||
         action==Action::resumeLast || action==Action::switchStage || action==Action::orbitalMap) [self clearStick];
     if (action==Action::save || action==Action::open || action==Action::resumeLast) {
         if (!fileActionsAllowed(display)) NSBeep();
@@ -515,7 +523,12 @@ NSString* openedNotice(const Display& d) {
     const int yaw=key('d')-key('a');
     if (a.plane) a.plane->setStick(pitch,roll,yaw);
     if (a.pilotingBooster()) a.boosterControls().setStick(pitch,roll,yaw);
-    else if (a.ascent || a.orbitalPilot()) {
+    else if (a.orbitalPilot() && a.orbital->pilot.dock.flyModule) {
+        auto& d=a.orbital->pilot.dock;
+        d.spinInput={double(roll),double(yaw),double(-pitch)};
+        d.jets.translation={double(key('h')-key('n')),double(key('i')-key('k')),double(key('j')-key('l'))};
+        if (d.spinInput!=perihelion::Vec3{} || d.jets.translation!=perihelion::Vec3{}) d.assist=false;
+    } else if (a.ascent || a.orbitalPilot()) {
         if (a.ascent) a.ascent->setStick(pitch,roll,yaw);
         else a.orbital->pilot.setStick(pitch,roll,yaw);
         auto& jets=a.ascent?a.ascent->jets:a.orbital->pilot.jets;
@@ -684,7 +697,7 @@ NSString* openedNotice(const Display& d) {
             auto& a=*display.atlas;
             const bool rocket=bool(a.ascent);
             const bool orbit=a.orbitalPilot();
-            const bool rcs=!a.pilotingBooster() && (orbit?a.orbital->pilot.jets.rcs:rocket && a.ascent->jets.rcs);
+            const bool rcs=!a.pilotingBooster() && (orbit?(a.orbital->pilot.jets.rcs || a.orbital->pilot.dock.flyModule):rocket && a.ascent->jets.rcs);
             if (event.isARepeat) return;
             if (keyCode==27 && (a.flightData || a.flightSettings || a.showFuel)) {
                 [self control:a.showFuel?Action::fuelPanel:a.flightData?Action::flightData:Action::flightSettings];
@@ -703,7 +716,8 @@ NSString* openedNotice(const Display& d) {
             switch(keyCode) {
                 case 'g': action=Action::groundAuto; break;
                 case 't': action=Action::cycleSas; break;
-                case 'f': if (a.plane) action=Action::cycleFlaps; break;
+                case 'f': if (a.plane) action=Action::cycleFlaps; else if (orbit) action=Action::flyModule; break;
+                case 'o': if (orbit) action=Action::serviceModule; break;
                 case 'y': action=Action::toggleWheels; break;
                 case 'u': action=Action::fuelPanel; break;
                 case 'r': if (rocket || orbit) action=Action::toggleRcs; break;
@@ -981,6 +995,8 @@ NSString* openedNotice(const Display& d) {
     if (self.launchSnapshot) {
         [self.map openSnapshot:self.launchSnapshot];
         self.launchSnapshot=nil;
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--docking"]) {
+        [self.map practiceDocking];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--recovery"]) {
         [self.map practiceRecovery];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--flight"]) {

@@ -208,10 +208,11 @@ void write(StateWriter& w,const Ascent& a) {
     w.flag(a.recovery);
     if (a.recovery) a.booster.write(w);
     a.parts.write(w);
+    a.resources.write(w);
 }
 
 Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible,bool stack,bool sloshing,
-                  bool recoverable,bool parts) {
+                  bool recoverable,bool parts,bool systems) {
     require(design.valid());
     flexible=flexible && modern;
     stack=stack && flexible;
@@ -330,6 +331,7 @@ Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible,
     }
     if (parts && stack && sloshing && recoverable) {
         a.parts.read(r,design,a.stage()-1);
+        if (systems) a.resources.read(r,design,a.stage()-1,a.stageFuel());
         if (const auto* worst=a.parts.critical()) require(worst->usage()<1 || a.stress.failed());
     } else {
         a.parts.reset(design,a.stage()-1);
@@ -380,9 +382,10 @@ void write(StateWriter& w,const EntryFlight& e) {
     w.word(e.burn.delaySteps);
     w.number(e.burn.prograde); w.number(e.burn.radial); w.number(e.burn.normal);
     writeTelemetry(w,e);
+    e.shield.write(w);
 }
 
-EntryFlight readEntry(StateReader& r,bool flexible,bool rotating) {
+EntryFlight readEntry(StateReader& r,bool flexible,bool rotating,bool systems) {
     using Phase=EntryFlight::Phase;
     const auto p=r.vector(),v=r.vector();
     require(norm(p)>0 && norm(p)<1e15 && norm(v)<1e6);
@@ -409,6 +412,10 @@ EntryFlight readEntry(StateReader& r,bool flexible,bool rotating) {
     e.valid=valid;
     e.burn=burn;
     readTelemetry(r,e);
+    if (systems) {
+        e.shield.read(r);
+        require(!e.shield.failed || (e.phase!=Phase::chute && !e.success()));
+    }
     if (valid) {
         verifyAir(e,1.5,flexible);
         if (!flexible) Private::rebaseEntry(e);

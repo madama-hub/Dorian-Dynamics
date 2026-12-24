@@ -1,6 +1,7 @@
 #pragma once
 
 #include "earth.hpp"
+#include "damage.hpp"
 #include <algorithm>
 #include <chrono>
 
@@ -20,6 +21,7 @@ struct EntryFlight {
     Phase phase=Phase::ready;
     Maneuver burn{0,0,0,0};
     perihelion::Tracer state;
+    Shield shield{};
     double epoch=0; // inertial seconds at the deorbit burn
     double load=0, peakLoad=0, dynamicPressure=0, peakQ=0;
     double heatRate=0, peakHeatRate=0, heatLoad=0; // W/m², W/m², J/m²

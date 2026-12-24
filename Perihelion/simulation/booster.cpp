@@ -40,7 +40,7 @@ constexpr double finRadius=2.7,finTravel=25.*rad,finSlopeArea=4.;
 constexpr double jetExhaust=2200.; // m/s, attitude couples fed by stage fuel
 constexpr V jetLimit{4200.,18500.,18500.}; // N m
 struct Wrench { V force,torque; };
-Wrench grid(V flow,V omega,double q,double arm,V command) {
+Wrench grid(V flow,V omega,double q,double arm,V command,const BoosterHeat& damage) {
     const double speed=norm(flow);
     if (speed<.1) return {};
     const V local=flow+cross(omega,{arm,0,0});
@@ -48,7 +48,19 @@ Wrench grid(V flow,V omega,double q,double arm,V command) {
     auto lift=[&](double angle) {return k*std::clamp(angle,-.58,.58);};
     const V force{0,lift(command.z-local.y/speed),lift(-command.y-local.z/speed)};
     const double axial=2.*finRadius*lift(command.x-finRadius*omega.x/speed);
-    return {force,cross({arm,0,0},force)+V{axial,0,0}};
+    if (!damage.lost) return {force,cross({arm,0,0},force)+V{axial,0,0}};
+    // Each transverse pair carries half the corresponding lift at each
+    // hinge. Losing one leaves its partner with an uncompensated moment.
+    Wrench out{};
+    for (int i=0;i<4;i++) if (!damage.failedFin(i)) {
+        const double y=i==0?1.:i==2?-1.:0.;
+        const double z=i==1?-1.:i==3?1.:0.;
+        const V at{arm,finRadius*y,finRadius*z};
+        const V applied{0,z*z*.5*force.y-z*axial/(4.*finRadius),y*y*.5*force.z+y*axial/(4.*finRadius)};
+        out.force=out.force+applied;
+        out.torque=out.torque+cross(at,applied);
+    }
+    return out;
 }
 
 V airResistance(V velocity,double length,bool legs,V axis,double density,double soundSpeed) {
@@ -91,7 +103,8 @@ double Booster::clearance() const {
     const double base=dot(vertical,origin);
     const double end=base+std::max(0.,-length*cosine)+2.2*sine;
     const double foot=base-dot(vertical,lowestFoot(vertical));
-    return altitude()-terrainHeight-(legs?std::max(end,foot):end);
+    const double h=altitude()-terrainHeight-(legs?std::max(end,foot):end);
+    return touchTime>=0.?std::max(0.,h):h;
 }
 
 void Booster::sampleGround(int plane,Terrain terrain) {
@@ -114,11 +127,11 @@ void Booster::separate(const Fragment& p,const Rocket& d,double seconds,int plan
     targetYaw=yaw;
     targetRoll=roll;
     sampleGround(plane,terrain);
-    if (clearance()<=0.) contact();
+    if (touchdownGap(plane,terrain)<=0.) touch(plane,terrain);
 }
 
 void Booster::setAutomatic(bool enabled) {
-    if (!active()) return;
+    if (!active() || touchTime>=0.) return;
     automatic=enabled;
     targetTilt=tilt;
     targetYaw=yaw;
@@ -127,7 +140,7 @@ void Booster::setAutomatic(bool enabled) {
 }
 
 void Booster::adjust(double power,double pitchDegrees,double yawDegrees) {
-    if (!active()) return;
+    if (!active() || touchTime>=0.) return;
     if (automatic) setAutomatic(false);
     throttle=std::clamp(throttle+power,0.,1.);
     targetTilt=std::clamp(targetTilt+pitchDegrees,-180.,180.);
@@ -135,7 +148,7 @@ void Booster::adjust(double power,double pitchDegrees,double yawDegrees) {
 }
 
 void Booster::setStick(double pitchUp,double rollRight,double yawRight) {
-    if (!active()) return;
+    if (!active() || touchTime>=0.) return;
     auto axis=[](double x){return std::clamp(x,-1.,1.);};
     const V cmd{axis(rollRight),axis(yawRight),-axis(pitchUp)};
     if (automatic && cmd!=V{}) setAutomatic(false);
@@ -143,20 +156,11 @@ void Booster::setStick(double pitchUp,double rollRight,double yawRight) {
 }
 
 void Booster::toggleLegs() {
-    if (active()) legs=!legs;
+    if (active() && touchTime<0.) legs=!legs;
 }
 
-void Booster::contact() {
+void Booster::legacyContact() {
     const auto angle=std::acos(std::clamp(std::cos(rad*tilt)*std::cos(rad*yaw),-1.,1.))/rad;
-    if (active()) {
-        state.position=state.position-clearance()*up(state.position);
-        const auto vertical=up(state.position);
-        const auto lever=lowestFoot(orientation().conjugate().rotate(vertical))-origin;
-        const auto tip=state.velocity+orientation().rotate(cross(attitude.omega,lever));
-        const auto speed=legs && angle<=maxTilt?tip:state.velocity;
-        contactVertical=dot(vertical,speed);
-        contactHorizontal=norm(speed-contactVertical*vertical);
-    }
     if (!legs) reason="Landing legs retracted";
     else if (std::abs(contactVertical)>maxVertical) reason="Vertical impact too fast";
     else if (contactHorizontal>maxHorizontal) reason="Too much sideways speed";
@@ -169,10 +173,170 @@ void Booster::contact() {
     stick={};
 }
 
+namespace {
+const std::array<V,4> feet{{
+    {-Booster::legHeight,side,-side}, {-Booster::legHeight,-side,-side},
+    {-Booster::legHeight,-side,side}, {-Booster::legHeight,side,side}
+}};
+
+// Signed radial clearance of a pad at its full extension. Follow the
+// terrain under each individual foot, including on an inclined launch.
+double gap(V r,int plane,Booster::Terrain terrain) {
+    return norm(r)-earthRadius-(terrain?terrain(launchFrame(up(r),plane)):0.);
+}
+
+double skinGap(const Booster& b,int plane,Booster::Terrain terrain,double length) {
+    const auto vertical=b.orientation().conjugate().rotate(up(b.state.position));
+    const auto radial=std::hypot(vertical.y,vertical.z);
+    const V rim{vertical.x<0?length:0.,radial>0?-2.2*vertical.y/radial:0.,
+                radial>0?-2.2*vertical.z/radial:0.};
+    return gap(b.state.position+b.orientation().rotate(rim-b.origin),plane,terrain);
+}
+
+struct Reaction {
+    V force{},torque{}; // rotating launch axes and body axes respectively
+    contact::Pads compression{},load{};
+    contact::Shear shear{};
+    double stroke=0;
+};
+
+// Evaluate the slope of a bilinear height patch at each of its four
+// corners using the two edge chords meeting there. Foot arrays run in
+// counterclockwise order looking aft along -X in mesh coordinates.
+Reaction suspension(perihelion::Tracer state,V origin,Quaternion q,V rate,int plane,
+                    Booster::Terrain terrain,const contact::Shear& memory,double dt) {
+    Reaction result;
+    std::array<V,4> ground;
+    std::array<double,4> depth;
+    for (int i=0;i<4;i++) {
+        const auto tip=state.position+q.rotate(feet[i]-origin);
+        depth[i]=-gap(tip,plane,terrain);
+        ground[i]=tip+depth[i]*up(tip);
+    }
+    const auto axis=q.rotate({1,0,0});
+    for (int i=0;i<4;i++) {
+        if (depth[i]<0.) continue;
+        auto n=cross(ground[(i+1)%4]-ground[i],ground[(i+3)%4]-ground[i]);
+        if (norm(n)<1.e-9) continue;
+        n=up(n);
+        auto vertical=up(ground[i]);
+        if (dot(n,vertical)<0.) n=(-1.)*n;
+        const double cos=std::max(.1,dot(n,axis));
+        const double overlap=depth[i]*dot(n,vertical);
+        result.compression[i]=overlap/cos;
+        result.stroke=std::max(result.stroke,result.compression[i]);
+        const auto lever=feet[i]-origin+result.compression[i]*V{1,0,0};
+        const auto tip=state.velocity+q.rotate(cross(rate,lever));
+        const double vn=dot(tip,n);
+        // Compliance along the terrain normal, with axial stroke used
+        // for the actuator travel limit and the displayed mesh.
+        const double force=contact::normal(overlap,-vn);
+        result.load[i]=force;
+        const auto slip=tip-vn*n;
+        const auto grip=contact::friction(memory[i],slip,n,force,.5*dt);
+        result.shear[i]=contact::friction(memory[i],slip,n,force,dt).anchor;
+        const auto reaction=force*n+grip.force;
+        result.force=result.force+reaction;
+        result.torque=result.torque+cross(lever,q.conjugate().rotate(reaction));
+    }
+    return result;
+}
+
+V angularDerivative(Quaternion pose,V omega,V torque,V inertia,V spin) {
+    const auto frameRate=pose.conjugate().rotate(spin);
+    const auto inertial=omega+frameRate;
+    return quotient(torque-cross(inertial,product(inertia,inertial)),inertia)+cross(omega,frameRate);
+}
+}
+
+double Booster::touchdownGap(int plane,Terrain terrain) const {
+    // At altitude the inertial and footprint clearances differ by only a
+    // few metres. Avoid extra terrain samples outside the approach region.
+    const double height=clearance();
+    if (height>40.) return height;
+    double best=skinGap(*this,plane,terrain,length);
+    if (legs) for (auto foot:feet)
+        best=std::min(best,gap(state.position+orientation().rotate(foot-origin),plane,terrain));
+    return best;
+}
+
+void Booster::finish(Strike s) {
+    strike=s;
+    switch(s) {
+        case Strike::retracted: reason="Landing legs retracted"; break;
+        case Strike::body: reason="Booster body struck terrain"; break;
+        case Strike::bottom: reason="Landing leg bottomed out"; break;
+        case Strike::none: reason=""; break;
+    }
+    phase=s==Strike::none?Phase::landed:Phase::crashed;
+    state.velocity=attitude.omega=attitude.torque={};
+    throttle=thrust=0.;
+    stick=lateralForce={};
+}
+
+void Booster::touch(int plane,Terrain terrain) {
+    touchTime=age;
+    const auto vertical=up(state.position);
+    double best=1.e30;
+    auto tip=state.velocity;
+    if (legs) for (auto foot:feet) {
+        const auto offset=foot-origin;
+        const double height=gap(state.position+orientation().rotate(offset),plane,terrain);
+        if (height<best) {
+            best=height;
+            tip=state.velocity+orientation().rotate(cross(attitude.omega,offset));
+        }
+    }
+    contactVertical=dot(vertical,tip);
+    contactHorizontal=norm(tip-contactVertical*vertical);
+    if (!legs) return finish(Strike::retracted);
+    if (skinGap(*this,plane,terrain,length)<=0) return finish(Strike::body);
+    phase=Phase::landing;
+    throttle=thrust=0.;
+    stick=lateralForce={};
+}
+
+// Engine shutdown at first contact. The rigid-body state remains live during
+// sliding, bouncing and rocking. Run the same midpoint rule with a shorter
+// step so a stiff pad can unload without skipping a force reversal.
+void Booster::settle(double h,int plane,Terrain terrain) {
+    const auto spin=launchFrame({0,0,earth::omega},-plane);
+    const auto q=orientation();
+    const auto w=attitude.omega;
+    const auto I=inertia();
+    const auto [r,v]=state;
+    const auto a=suspension(state,origin,q,w,plane,terrain,shear,0.);
+    const auto midQ=(q*Quaternion::fromRotation((.5*h)*w)).normalized();
+    const auto midW=w+(.5*h)*angularDerivative(q,w,a.torque,I,spin);
+    const auto midR=r+(.5*h)*v;
+    const auto midV=v+(.5*h)*(earth::rotatingAcceleration(r,v,plane)+(1./mass())*a.force);
+    const auto mid=suspension({midR,midV},origin,midQ,midW,plane,terrain,shear,h);
+    attitude.torque=mid.torque;
+    attitude.omega=w+h*angularDerivative(midQ,midW,mid.torque,I,spin);
+    attitude.orientation=(q*Quaternion::fromRotation(h*midW)).normalized();
+    state={r+h*midV,v+h*(earth::rotatingAcceleration(midR,midV,plane)+(1./mass())*mid.force)};
+    // Store the full-step friction memory, sampled with the same mid velocity.
+    shear=mid.shear;
+    compression=mid.compression;
+    normalLoad=mid.load;
+    peakStroke=std::max({peakStroke,a.stroke,mid.stroke});
+    age+=h;
+    sampleGround(plane,terrain);
+    readAngles();
+    const auto air=atmosphere::sample(altitude());
+    damage.advance(h,0.,air.temperature,air.density,midQ.conjugate().rotate(midV),0.,0.);
+    if (peakStroke>=contact::travel) return finish(Strike::bottom);
+    if (skinGap(*this,plane,terrain,length)<=0.) return finish(Strike::body);
+    const auto loaded=std::count_if(normalLoad.begin(),normalLoad.end(),[](double f){return f>0.;});
+    quiet=(loaded>=3 && speed()<.01 && norm(attitude.omega)<.001)?quiet+h:0.;
+    if (quiet>=.25) finish(Strike::none);
+}
+
 void Booster::advance(double dt,const Rocket& d,int plane,Terrain terrain) {
     while (active() && dt>0.) {
-        const double h=std::min(dt,1./32.);
-        step(h,d,plane,terrain);
+        const double h=std::min(dt,touchTime>=0.?contact::substep:1./32.);
+        if (touchTime>=0.) settle(h,plane,terrain);
+        else step(h,d,plane,terrain);
         dt-=h;
     }
 }
@@ -187,7 +351,10 @@ void Booster::planTrim(const Rocket& d,int plane,Terrain terrain) {
     auto miss=[&](double kg) {
         auto trial=*this;
         trial.trimStop=fuel-kg;
-        trial.advance(360.,d,plane,terrain);
+        // Aim the first contact. The free rocking after engine cutoff
+        // does not belong in the range predictor.
+        while (trial.touchTime<0. && trial.age<age+360.)
+            trial.advance(1./32.,d,plane,terrain);
         const auto p=trial.state.position;
         return earthRadius*std::atan2(p.y,p.x)-padRange;
     };
@@ -207,8 +374,12 @@ void Booster::planTrim(const Rocket& d,int plane,Terrain terrain) {
 }
 
 void Booster::step(double h,const Rocket& d,int plane,Terrain terrain) {
-    const double oldClearance=clearance();
-    if (oldClearance<=0.) return contact();
+    const double oldClearance=touchdownGap(plane,terrain);
+    if (oldClearance<=0.) {
+        touch(plane,terrain);
+        if (active()) advance(h,d,plane,terrain);
+        return;
+    }
     const auto [r,v]=state;
     const auto frame=horizon(r);
     const auto local=frame.conjugate().rotate(v);
@@ -216,7 +387,7 @@ void Booster::step(double h,const Rocket& d,int plane,Terrain terrain) {
     const auto gravity=earth::rotatingAcceleration(r,v,plane);
     const double rated=d.stageThrust(0,air.pressure);
     const double exhaust=d.stageExhaustSpeed(0,air.pressure);
-    const double height=oldClearance;
+    const double height=std::max(0.,clearance());
     const bool descending=local.x<0.;
     const double landingFuel=.19*dry;
     if (fuel<=landingFuel || (descending && (height<12000 || (height<45000 && speed()<1450))))
@@ -311,7 +482,7 @@ void Booster::step(double h,const Rocket& d,int plane,Terrain terrain) {
                   aim(error.z,rate.z,(jetLimit.z+authority)/inertia0.z)};
     const auto requested=product(inertia0,alpha)+cross(rate,product(inertia0,rate));
     const auto flow=q0.conjugate().rotate(v);
-    const auto free=grid(flow,rate,q,arm,{});
+    const auto free=grid(flow,rate,q,arm,{},damage);
     const auto need=requested-free.torque;
 
     // Split lateral authority between aerodynamic steering and nozzle
@@ -325,7 +496,7 @@ void Booster::step(double h,const Rocket& d,int plane,Terrain terrain) {
     const auto finMid=.5*(fins+newFins);
     const auto nozzleMid=.5*(gimbal+newGimbal);
     const auto dir=V{std::sqrt(std::max(0.,1.-dot(nozzleMid,nozzleMid))),nozzleMid.y,nozzleMid.z};
-    const auto finStart=grid(flow,rate,q,arm,finMid);
+    const auto finStart=grid(flow,rate,q,arm,finMid,damage);
     const auto engineMoment=cross({-lever,0,0},dir);
     const auto remainder=requested-finStart.torque-main*engineMoment;
     auto clamp=[](double x,double bound){return std::clamp(x,-bound,bound);};
@@ -344,9 +515,7 @@ void Booster::step(double h,const Rocket& d,int plane,Terrain terrain) {
     // equation, then subtract the changing body components of Earth spin.
     const auto spin=launchFrame({0,0,earth::omega},-plane);
     auto derivative=[&](Quaternion pose,V omega,V torque,V inertia) {
-        const auto frameRate=pose.conjugate().rotate(spin);
-        const auto inertial=omega+frameRate;
-        return quotient(torque-cross(inertial,product(inertia,inertial)),inertia)+cross(omega,frameRate);
+        return angularDerivative(pose,omega,torque,inertia,spin);
     };
     const auto midPose=(q0*Quaternion::fromRotation((.5*h)*rate)).normalized();
     const auto midRate=rate+(.5*h)*derivative(q0,rate,actuator+finStart.torque,inertia0);
@@ -355,7 +524,7 @@ void Booster::step(double h,const Rocket& d,int plane,Terrain terrain) {
     const auto midR=r+(.5*h)*v;
     const auto midAir=atmosphere::sample(norm(midR)-earthRadius);
     const auto midFlow=midPose.conjugate().rotate(midV);
-    const auto grids=grid(midFlow,midRate,.5*midAir.density*dot(midV,midV),arm,finMid);
+    const auto grids=grid(midFlow,midRate,.5*midAir.density*dot(midV,midV),arm,finMid,damage);
     const auto midDrag=airResistance(midV,length,legs,midPose.rotate({1,0,0}),midAir.density,midAir.soundSpeed);
     lateralForce=grids.force;
     const auto midMass=mass()-.5*used;
@@ -368,16 +537,22 @@ void Booster::step(double h,const Rocket& d,int plane,Terrain terrain) {
     state={r+h*midV,v+h*acc};
     readAngles();
     fuel-=used;
-    if (used>0) {
+    const auto updateOrigin=[&]() {
         // Recover the lower stage's own first moment from the same
         // draining tanks used in ascent, excluding the detached payload.
         const auto all=d.body(0,fuel/d.stageCapacity(0));
         const auto top=d.body(1);
         origin=(1/mass())*(all.mass*all.center-top.mass*(V{length,0,0}+top.center));
-    }
+    };
+    if (used>0.) updateOrigin();
     age+=h;
     sampleGround(plane,terrain);
-    const double nextClearance=clearance();
+    const auto heat=[&](double seconds){
+        const double speed=norm(midV);
+        damage.advance(seconds,atmosphere::heating(norm(midR)-earthRadius,speed,1.),
+                       midAir.temperature,midAir.density,midFlow,throttle,.5*midAir.density*speed*speed);
+    };
+    const double nextClearance=touchdownGap(plane,terrain);
     if (nextClearance<=0.) {
         // Interpolate the first contact, refunding only the unflown part
         // of this final finite burn. Keep impact velocity for the report.
@@ -387,14 +562,17 @@ void Booster::step(double h,const Rocket& d,int plane,Terrain terrain) {
         attitude.omega=rate+s*(attitude.omega-rate);
         readAngles();
         fuel+=(1.-s)*used;
+        if (used>0.) updateOrigin();
         age-=(1.-s)*h;
         sampleGround(plane,terrain);
-        contact();
-    }
+        heat(s*h);
+        touch(plane,terrain);
+        if (active()) advance((1.-s)*h,d,plane,terrain);
+    } else heat(h);
 }
 
 void Booster::write(StateWriter& out) const {
-    out.word(0x36444f46u); // 6DOF marker. Older records began with the phase.
+    out.word(0x344c4547u); // Four-leg contact with thermal grid-fin state
     out.word(int(phase));
     if (!launched()) return;
     out.flag(automatic); out.flag(legs); out.flag(entryComplete);
@@ -406,12 +584,18 @@ void Booster::write(StateWriter& out) const {
     out.vector(attitude.omega); out.vector(attitude.torque);
     out.vector(gimbal); out.vector(fins); out.vector(lateralForce);
     out.number(targetRoll); out.number(trimStop);
+    out.number(touchTime); out.number(peakStroke); out.number(quiet); out.word(int(strike));
+    for (int i=0;i<4;i++) {
+        out.number(compression[i]); out.number(normalLoad[i]); out.vector(shear[i]);
+    }
+    damage.write(out);
 }
 
 void Booster::read(StateReader& in,const Rocket& design) {
     *this={};
     const auto tag=in.word();
-    const bool rigid=tag==0x36444f46u;
+    const bool suspension=tag==0x344c4547u;
+    const bool rigid=suspension || tag==0x36444f46u;
     require(rigid || tag<=std::uint64_t(Phase::crashed));
     phase=rigid?Phase(in.integer(0,int(Phase::crashed))):Phase(tag);
     if (!launched()) return;
@@ -448,11 +632,33 @@ void Booster::read(StateReader& in,const Rocket& design) {
         attitude.orientation=horizon(state.position)*pointing(tilt,yaw,roll);
         targetRoll=roll;
     }
+    if (suspension) {
+        touchTime=in.number(); peakStroke=in.number(); quiet=in.number();
+        strike=Strike(in.integer(0,int(Strike::bottom)));
+        require((touchTime==-1 || (touchTime>=0 && touchTime<=age)) &&
+                peakStroke>=0 && peakStroke<1e6 && quiet>=0 && quiet<.26);
+        for (int i=0;i<4;i++) {
+            compression[i]=in.number(); normalLoad[i]=in.number(); shear[i]=in.vector();
+            require(compression[i]>=0 && compression[i]<=peakStroke && normalLoad[i]>=0 &&
+                    normalLoad[i]<1e14 && norm(shear[i])<1e8);
+        }
+        damage.read(in);
+        if (touchTime<0) require(peakStroke==0 && quiet==0 && strike==Strike::none &&
+                                normalLoad==contact::Pads{} && shear==contact::Shear{});
+        else {
+            require(thrust==0 && throttle==0 && (legs || strike==Strike::retracted));
+            require((strike!=Strike::none)==(phase==Phase::crashed));
+            require((peakStroke>=contact::travel)==(strike==Strike::bottom));
+            require(done() || (phase==Phase::landing && quiet<.25));
+            if (success()) require(quiet>=.25);
+        }
+    }
     if (done()) {
         const auto saved=phase;
         require(speed()==0 && thrust==0 && throttle==0);
-        contact();
+        if (touchTime<0) legacyContact();
+        else finish(strike);
         require(saved==phase);
-    } else require(contactVertical==0 && contactHorizontal==0);
+    } else if (touchTime<0) require(contactVertical==0 && contactHorizontal==0);
 }
 } // namespace solar

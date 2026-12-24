@@ -12,11 +12,15 @@ I read the English Steam distribution of Kerbal Space Program 1.12.5, build 0319
 - **Documented** means a setting, a comment or a historical change mentioned in the shipped text. A release note can document an engineering problem without proving how the final executable handles it.
 - **Proposed** means a choice for our own engine. No game code, assets or data enter the simulator. The study involved no binary analysis, game execution or timing measurements. The exact runtime equations, scheduling, defaults after patches and stability of any solver cannot be established from this evidence.
 
+## Combined release in 0.40
+
+[The four proposed studies below now share a single build](../experiments/01-solar-system/FLIGHT40.md). The booster can tip on compliant feet, released fragments exchange impulses, valves can strand fuel, a battery can run down, heat survives staging in a reduced model, and a nearby service module can dock, transfer RCS propellant and undock. The measured airfoil data cover a limited range. Full hull collisions, general resource plumbing, a fleet of persistent orbital vehicles and multiple docking ports remain outside this release. These limitations matter for sandbox play. A matched comparison would still need identical inputs and measured trajectories.
+
 ## After 0.36
 
 The [0.36 flight study](../experiments/01-solar-system/PHYSICS36.md) addresses five gaps from the earlier comparison. We now have a rotating Earth with J₂, a rigid recoverable stage, one measured sailplane polar, heat and stress on attached rocket parts, and an integrated orbit forecast. These changes do not establish which simulator better predicts the flight of a real vehicle.
 
-The following order is **proposed**. Each step should leave a reproducible vehicle, initial conditions, input sequence and measured errors in the study folder. For comparisons between simulators use the same dimensionless conditions where possible. Record differences in planetary radius, gravity, atmosphere and vehicle geometry before interpreting results.
+This was the **proposed** order before combining the release. Each step should leave a reproducible vehicle, initial conditions, input sequence and measured errors in the study folder. For comparisons between simulators use the same dimensionless conditions where possible. Record differences in planetary radius, gravity, atmosphere and vehicle geometry before interpreting results.
 
 | Proposed study | Player-visible result | Evidence to collect |
 | --- | --- | --- |

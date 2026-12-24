@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.36 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.40 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -34,7 +34,9 @@
 
 **Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
 
-**Implemented in 0.36.** [The flight physics study](experiments/01-solar-system/PHYSICS36.md) defines the launch, Earth-fixed and inertial transforms. The spacecraft propagator accepts an optional second zonal harmonic. Orbital forecasts use the timeline’s exact step anchor and resolve executed impulses before advancing the same trajectory as flight. A rotating rigid first stage, attached-part heat and load states and a glide-calibrated wing model join the simulation. See [the next proposed vehicle experiments](design/KSP-STUDY.md#after-036).
+**Implemented in 0.40.** [Integrated vehicle systems](experiments/01-solar-system/FLIGHT40.md) combine the four proposed 0.37–0.40 studies in one release. Finite suspension loads continue through first contact. Electrical and fuel limits constrain actuation. Reduced thermal states cross staging and entry. One independently controlled service module uses local relative dynamics. Capture shifts the tracked reference from the rocket to the joined center of mass, and release reverses that convention. Both changes are events on the existing timeline. Numerical tests remain independent of the renderer. The original launch module and the exercise module each have one nose port.
+
+**Implemented in 0.36.** [The flight physics study](experiments/01-solar-system/PHYSICS36.md) defines the launch, Earth-fixed and inertial transforms. The spacecraft propagator accepts an optional second zonal harmonic. Orbital forecasts use the timeline’s exact step anchor and resolve executed impulses before advancing the same trajectory as flight. A rotating rigid first stage, attached-part heat and load states and a glide-calibrated wing model join the simulation. See [the original vehicle study proposals](design/KSP-STUDY.md#after-036).
 
 **Implemented in 0.35.1.** Each opaque part selects its own finish. Only the vegetation pass can discard leaf pixels. The atmospheric pass integrates extinction between two spherical boundaries. These calculations are for display. See the [model comparison](design/KSP-STUDY.md#comparing-the-flight-models-in-0351) for the separate physics limits.
 

@@ -11,6 +11,7 @@ using solar::Timeline;
 using Word = std::uint64_t;
 // The low word is the RK4 subdivision count. Old snapshots had a zero
 // high word. Their recorded impulses must continue using the old field.
+constexpr Word shiftBit=Word{1}<<33;
 constexpr Word zonalBit=Word{1}<<32;
 constexpr std::size_t stateBytes = solar::initial.size()*6*sizeof(Word);
 
@@ -68,6 +69,8 @@ std::string SolarSnapshot::encodeTimeline(const Timeline& time) const {
     Writer out;
     const auto count=1+time.latestTicks()/Timeline::ticksPerStep/Timeline::perDay;
     const auto& flight=time.run().flight();
+    const bool shifted=flight && std::any_of(flight->burns.begin(),flight->burns.end(),
+                                           [](const auto& event){return event.shift!=Vec3{};});
     const bool timed=flight && std::any_of(flight->burns.begin(),flight->burns.end(),
                                          [](const auto& event){return event.fraction!=0;});
     if (flight) out.bytes=timed?pulseHeader:flight->launched?launchHeader:
@@ -96,7 +99,7 @@ std::string SolarSnapshot::encodeTimeline(const Timeline& time) const {
     if (flight) {
         out.word(craftView);
         out.number(solar::earthRadius);
-        out.word(solar::flightSubsteps | (flight->zonal?zonalBit:Word{0}));
+        out.word(solar::flightSubsteps | (flight->zonal?zonalBit:Word{0}) | (shifted?shiftBit:Word{0}));
         out.word(flight->insertion);
         out.word(flight->orbit.altitudeKm);
         out.word(flight->orbit.inclinationTenths);
@@ -114,6 +117,7 @@ std::string SolarSnapshot::encodeTimeline(const Timeline& time) const {
                 out.word(burn.step);
                 if (timed) out.word(burn.fraction);
                 out.vector(burn.deltaV);
+                if (shifted) out.vector(burn.shift);
             }
         }
     }
@@ -179,7 +183,8 @@ SolarSnapshot SolarSnapshot::decode(std::string_view data) {
         check(!saved.craftView || (!saved.lunar && !saved.inner && id==399));
         check(in.number()==solar::earthRadius);
         const auto solver=in.word();
-        check((solver & ~zonalBit)==solar::flightSubsteps);
+        const bool shifted=solver & shiftBit;
+        check((solver & ~(zonalBit|shiftBit))==solar::flightSubsteps && (!shifted || impulses));
         auto& f=flight.emplace();
         f.zonal=(solver & zonalBit)!=0;
         f.launched=launch;
@@ -196,12 +201,12 @@ SolarSnapshot SolarSnapshot::decode(std::string_view data) {
             if (timed) f.launched=in.flag();
             const auto count=in.word();
             check((launch || count) && count<=solar::maxBurns &&
-                  in.bytes.size()==count*(timed?5:4)*sizeof(Word));
+                  in.bytes.size()==count*((timed?5:4)+(shifted?3:0))*sizeof(Word));
             f.burns.reserve(count);
             bool fractional=false;
             for (Word i=0;i<count;++i) {
                 const auto step=in.word(),fraction=timed?in.word():Word{0};
-                f.burns.push_back({step,in.vector(),fraction});
+                f.burns.push_back({step,in.vector(),fraction,shifted?in.vector():Vec3{}});
                 fractional|=fraction!=0;
             }
             check(fractional==timed);

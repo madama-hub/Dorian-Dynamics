@@ -666,7 +666,7 @@ struct Loads {
     double lift=0,drag=0;
     bool stalled=false;
     Stress stress{};
-    Loads(const Aircraft& d,const Geometry& g,double q,V wind,double thrust,Deflection u) {
+    Loads(const Aircraft& d,const Geometry& g,double q,V wind,double thrust,Deflection u,double mach) {
         const auto& wing=wings[d.wing];
         auto apply=[&](V at,V f) {
             force=force+f;
@@ -700,18 +700,18 @@ struct Loads {
             const auto alpha=std::atan2(n.x,wind.x);
             const auto linear=zeroLiftBias*span.z+wing.slope*alpha+.014*flap;
             const double maxLift=wing.maxLift+.011*flap;
-            const double excess=std::max(0.,std::abs(linear)-maxLift);
-            const double cl=limit(linear,maxLift)/(1.+.8*excess);
             const aero::Polar polar{.018,aspect};
             const double flow=dot(n,n);
-            const double cd=polar.drag(cl,flow,.16*std::min(excess,5.)+.00008*flap*flap);
+            const auto response=aero::section(alpha,linear,maxLift,mach*std::sqrt(flow));
+            const double cl=response.lift;
+            const double cd=polar.drag(cl,flow,response.dragRise+.00008*flap*flap);
             // |span × wind|² accounts for the velocity component across
             // the span. The lift vector stays perpendicular to the flow.
             const auto f=(q*area*cl*std::sqrt(flow))*n;
             apply(at,f);
             lift+=dot(f,normal);
             resistance(at,area*cd);
-            stalled|=excess>0 && q*flow>0;
+            stalled|=response.stalled && q*flow>0;
             return f;
         };
         const V main=panel(g.wing,{0,0,1},wing.area,wing.span*wing.span/wing.area,u.flap);
@@ -799,15 +799,23 @@ void actuate(PlaneFlight& f,const Geometry& g,double q,V wind,double fill,double
     const Geometry ref(stock,fill);
     Deflection neutral{};
     neutral.flap=f.deflection.flap;
-    const double trim=Loads(stock,ref,q,wind,f.thrust*ref.c.power/g.c.power,neutral).torque.z;
+    const double mach=f.speed()/atmosphere::sample(f.y).soundSpeed;
+    const double trim=Loads(stock,ref,q,wind,f.thrust*ref.c.power/g.c.power,neutral,mach).torque.z;
     const double correction=f.automatic && d!=stock?
-        std::lerp(trim,Loads(d,g,q,wind,f.thrust,neutral).torque.z,.6):trim;
+        std::lerp(trim,Loads(d,g,q,wind,f.thrust,neutral,mach).torque.z,.6):trim;
     // Held commands are independent rates about the current body axes.
     // Releasing captures the pose. With no input, use the short rotation
     // into the target frame. No heading or pitch derivatives are needed.
     V goal,feedback=w;
     if (stick!=V{}) {
-        goal=rad*V{100*stick.y,-30*stick.z,35*stick.x};
+        // Taper SAS pitch commands into high incidence before lift breaks
+        // away. The pilot can still unload immediately, or fly direct.
+        const double raw=35*stick.x;
+        const double a=std::copysign(1.,raw)*f.alpha;
+        const double onset=(wing.maxLift+.011*u.flap-std::copysign(zeroLiftBias+.014*u.flap,raw))
+                            /wing.slope/rad;
+        const double pitchLimit=std::max(0.,35.-4.*std::max(0.,a-.70*onset));
+        goal=rad*V{100*stick.y,-30*stick.z,limit(raw,pitchLimit)};
         f.hold=f.orientation;
         f.pitchTarget=f.pitch; f.bankTarget=f.bank;
     } else {
@@ -877,7 +885,7 @@ PitchRig pitchRig(const Aircraft& d,double fill,double speed,Deflection u) {
         [=](double angle,double rate,double actual) {
             auto controls=u;
             controls.elevator=actual;
-            const Loads l(d,g,q,{std::cos(angle),-std::sin(angle),0},g.c.power,controls);
+            const Loads l(d,g,q,{std::cos(angle),-std::sin(angle),0},g.c.power,controls,speed/atmosphere::sample(0).soundSpeed);
             return PitchLoad{l.torque.z-damping*rate,l.stress};
         },
         [=](double error,double rate) {
@@ -898,7 +906,7 @@ Stability analyze(const Aircraft& d,double fill,double speed,double alphaDeg,Def
     const Geometry g(d,std::clamp(fill,0.,1.));
     const double q=atmosphere::pressure(0,speed);
     auto sample=[&](double angle) {
-        return Loads(d,g,q,{std::cos(angle),-std::sin(angle),0},g.c.power,u);
+        return Loads(d,g,q,{std::cos(angle),-std::sin(angle),0},g.c.power,u,speed/atmosphere::sample(0).soundSpeed);
     };
     constexpr double eps=1e-4; // radians, centered about zero incidence
     const auto value=sample(alphaDeg*rad);
@@ -941,7 +949,7 @@ void PlaneFlight::step() {
     const V wind=v>0?axes.body((1/v)*V{vx,vy,vz}):V{1,0,0};
     // Sample the held deflections first. Servo motion over this interval
     // becomes available at the next 120 Hz force evaluation.
-    const Loads loads(design,geometry,q,wind,thrust,deflection);
+    const Loads loads(design,geometry,q,wind,thrust,deflection,v/atmosphere::sample(y).soundSpeed);
     alpha=std::atan2(-wind.y,wind.x)/rad;
     stalled=loads.stalled && phase==Phase::flying;
     moment=loads.torque;

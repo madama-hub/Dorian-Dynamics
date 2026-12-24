@@ -2,6 +2,8 @@
 
 #include "actuators.hpp"
 #include "booster.hpp"
+#include "damage.hpp"
+#include "docking.hpp"
 #include "rocket.hpp"
 #include <cstdint>
 
@@ -13,6 +15,9 @@ struct OrbitControl {
     using Vec3=perihelion::Vec3;
     static constexpr std::int64_t tick=125'000'000; // physical ns, eight impulses/second
     Actuators jets;
+    Docking dock;
+    Resources resources;
+    Shield shield;
     Booster booster; // shares the pilot clock after insertion
     Slosh slosh;
     Attitude attitude;
@@ -35,7 +40,7 @@ struct OrbitControl {
     RocketBody body(const Rocket& design,int active) const {
         const double capacity=design.stageCapacity(active);
         const double fill=capacity>0?(fuel-design.fuel(active+1))/capacity:0.;
-        return design.body(active,fill,Actuators::capacity-jets.propellant,slosh);
+        return design.body(active,fill,Actuators::capacity-jets.propellant,slosh,resources.layout());
     }
     double mass(const Rocket& design,int active) const {
         return design.mass(active)-design.fuel(active)+fuel-(Actuators::capacity-jets.propellant);
@@ -50,7 +55,7 @@ struct OrbitControl {
 
     // One fixed interval. Return the impulse per unit mass in inertial
     // axes, to be recorded once by the orbital trajectory solver.
-    Vec3 step(RocketBody rigid) {
+    Vec3 step(RocketBody rigid,double power=1.) {
         constexpr int subdivisions=4;
         constexpr double h=.125/subdivisions;
         constexpr double rate=.3490658503988659; // 20 degrees/s in rate mode
@@ -73,7 +78,7 @@ struct OrbitControl {
                     request=std::clamp((2.-norm(spin))/.5,0.,1.)*request;
             }
             const double before=jets.propellant;
-            jets.advance(request,spin,0.,h);
+            PowerBus::actuate(jets,request,spin,0.,h,power);
             const Vec3 external=jets.torque-jets.wheelTorque;
             // Advance total angular momentum (bus + wheels + liquid) in inertial
             // space. Wheel exchange is internal. Express it in the new

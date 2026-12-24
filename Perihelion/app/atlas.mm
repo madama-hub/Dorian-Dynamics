@@ -299,6 +299,43 @@ void Atlas::dispatch(Action action) {
     // A pre-0.29 save can reopen directly on the pad or runway. Preserve
     // airborne checkpoints and offer edits before a fresh launch.
     if (flyingView() && (plane || mission())) {
+        if (ascent && !ascent->done()) {
+            auto& system=ascent->resources;
+            if (action==Action::openFeed) return ascent->setFeed(!system.valve);
+            if (action==Action::crossfeed) return ascent->setCrossfeed(!system.crossfeed);
+            if (action==Action::generator) return ascent->setGenerator(!system.power.generator);
+        }
+        if (orbitalPilot() && !pilotingBooster()) {
+            auto& p=orbital->pilot;
+            auto& d=p.dock;
+            if (action==Action::generator) {
+                p.resources.power.generator=!p.resources.power.generator;
+                return;
+            }
+            if (action==Action::serviceModule) {
+                if (!d.active) {
+                    const auto& design=*orbital->vehicle;
+                    d.start(p.attitude,p.body(design,orbital->active),design.height(orbital->active),
+                            orbital->time.displayCraft().position);
+                    orbital->rateIndex=std::min(2,orbital->rateIndex);
+                    chase={};
+                }
+                if (d.joined) d.release=true;
+                else {
+                    d.assist=!d.assist;
+                    d.spinInput=d.jets.translation={};
+                }
+                return;
+            }
+            if (d.active && action==Action::flyModule && !d.joined) {
+                d.flyModule=!d.flyModule;
+                d.assist=false;
+                p.stick=p.jets.translation=d.spinInput=d.jets.translation={};
+                return;
+            }
+            if (action==Action::serviceLink && d.joined) { d.link=!d.link; return; }
+            if (d.active && !d.joined && action==Action::endService) {d={}; return;}
+        }
         if (action==Action::flightData) { flightData=!flightData; flightSettings=showFuel=false; return; }
         if (action==Action::flightSettings) { flightSettings=!flightSettings; flightData=showFuel=false; return; }
         if (action==Action::fuelPanel) { showFuel=!showFuel; flightData=flightSettings=false; return; }

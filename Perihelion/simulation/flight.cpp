@@ -31,8 +31,10 @@ void Flight::applyBurns(std::uint64_t step) {
     if (burns.empty() || burns.back().step<step || burns.front().step>step) return;
     auto it=std::lower_bound(burns.begin(),burns.end(),step,
         [](const Burn& b,std::uint64_t t) { return b.step<t; });
-    for (;it!=burns.end() && it->step==step && !it->fraction;++it)
+    for (;it!=burns.end() && it->step==step && !it->fraction;++it) {
         state.velocity=state.velocity+it->deltaV;
+        state.position=state.position+it->shift;
+    }
 }
 
 namespace {
@@ -107,6 +109,7 @@ perihelion::Tracer Flight::sample(const perihelion::Simulation& world,Ticks thro
             probe=segment(probe,world,seconds(cursor),seconds(it->fraction-cursor),zonal);
             if (norm(probe.position)<=earthRadius) return probe;
             probe.velocity=probe.velocity+it->deltaV;
+            probe.position=probe.position+it->shift;
             cursor=it->fraction;
         }
     }
@@ -169,18 +172,19 @@ void Timeline::branchFlight() {
     latest_=now_;
 }
 
-bool Timeline::pulse(Vec3 dv) {
-    if (!run_.inFlight() || !(norm(dv)>0 && norm(dv)<=3000*std::sqrt(3.)+1e-8)) return false;
+bool Timeline::pulse(Vec3 dv,Vec3 shift) {
+    if (!run_.inFlight() || !((norm(dv)>0 || norm(shift)>0) && norm(shift)<=200 && norm(dv)<=3000*std::sqrt(3.)+1e-8)) return false;
     auto& flight=*run_.flight_;
     if (flight.burns.size()>=maxBurns && flight.burns.back().ticks()<=now_) return false;
     const auto before=displayCraft();
     const auto velocity=before.velocity+dv;
-    if (!(norm(before.position)>earthRadius && norm(velocity)<1e6) || velocity==before.velocity)
+    if (!(norm(before.position+shift)>earthRadius && norm(velocity)<1e6) ||
+        (velocity==before.velocity && before.position+shift==before.position))
         return false;
     branchFlight();
     const auto fraction=now_%ticksPerStep;
-    flight.burns.push_back({run_.current_.steps(),dv,fraction});
-    if (!fraction) flight.state.velocity=velocity;
+    flight.burns.push_back({run_.current_.steps(),dv,fraction,shift});
+    if (!fraction) flight.state={before.position+shift,velocity};
     return true;
 }
 

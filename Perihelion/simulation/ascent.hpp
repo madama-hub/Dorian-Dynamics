@@ -3,6 +3,7 @@
 #include "flight.hpp"
 #include "attitude.hpp"
 #include "rocket.hpp"
+#include "resources.hpp"
 #include "part_health.hpp"
 #include "debris.hpp"
 #include "booster.hpp"
@@ -62,6 +63,7 @@ struct Ascent {
     std::array<FlexJoint,3> joints{}; // indexed by original lower stage
     FlexJoint joint; // highest loaded attached joint for the summary display
     Actuators jets;
+    Resources resources;
     Slosh slosh;
     DebrisField debris;
     bool recovery=false;
@@ -75,6 +77,10 @@ struct Ascent {
     int stage() const { return active+1; }
     double stageFuel() const { return std::max(0.,fuel-reserve); }
     double recoveryReserve() const;
+    double availableFuel() const;
+    void setFeed(bool open);
+    void setCrossfeed(bool open);
+    void setGenerator(bool enabled);
     void setRecovery(bool enabled);
     double rcsUsed() const { return Actuators::capacity-jets.propellant; }
     double mass() const { return dry+fuel-rcsUsed(); }
@@ -110,7 +116,7 @@ private:
     // Stored numerically in saved flights. Append new codes at the end.
     enum class Failure {
         none, aborted, badDesign, liftoff, impact, timeout, empty, transverse,
-        low, high, impulse, insufficientFuel, spin, structure, count
+        low, high, impulse, insufficientFuel, spin, structure, feed, power, count
     };
     Failure failure=Failure::none;
     int active=0;

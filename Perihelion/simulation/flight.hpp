@@ -54,6 +54,8 @@ struct Burn {
     std::uint64_t step{};     // absolute whole world step at or before the impulse
     perihelion::Vec3 deltaV{};
     std::uint64_t fraction{}; // elapsed ticks in that step, zero at a boundary
+    // Change of tracked reference (bus CM to assembly CM, or back).
+    perihelion::Vec3 shift{};
     std::uint64_t ticks() const;
     bool operator==(const Burn&) const = default;
 };

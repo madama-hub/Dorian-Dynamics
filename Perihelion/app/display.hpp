@@ -45,6 +45,7 @@ enum class Action {
     testRudder, testFlap, testGimbalY, testGimbalZ, testGraph,
     rudderLeft, rudderRight, rudderCenter, cycleFlaps, toggleGimbal,
     testDynamics, cycleSas, cycleDebris, flightData, centerStick, toggleWheels, toggleRcs, fullThrottle, flightSettings,
+    serviceModule, flyModule, endService, serviceLink, openFeed, crossfeed, generator,
     fuelPanel, tankPrevious, tankNext, tankLess, tankMore, transferLeft, transferRight,
     flightHistory, takeControl, toggleGear, mapCraft, mapBooster, recovery, switchStage, toggleLegs
 };

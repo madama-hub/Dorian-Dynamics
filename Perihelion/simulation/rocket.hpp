@@ -62,6 +62,13 @@ struct TankState {
     int surface=-1;
 };
 
+// Actual kilograms on the active stage when a valve has disturbed
+// the usual forward-first drain. Radial tanks share a common fill ratio.
+struct TankLayout {
+    double aft=0, forward=0, radial=0;
+    bool operator==(const TankLayout&) const = default;
+};
+
 struct RocketBody {
     using Vec3=perihelion::Vec3;
     // Optional output from the common force pass. Entry zero is the
@@ -111,7 +118,7 @@ struct Rocket {
     double stageExhaustSpeed(int index,double pressure=101325.) const;
     double dragArea(int active=0) const;
     RocketBody body(int active=0,double activeFill=1.,double payloadUsed=0.,
-                    const Slosh& slosh={}) const;
+                    const Slosh& slosh={},const TankLayout* layout=nullptr) const;
     double height(int active=0) const;
     bool operator==(const Rocket&) const = default;
 };

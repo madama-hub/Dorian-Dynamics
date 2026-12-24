@@ -2,6 +2,13 @@
 
 **Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
 
+## Flight systems in 0.40
+
+- [contact.hpp](Perihelion/simulation/contact.hpp) implements the contact law. [booster.cpp](Perihelion/simulation/booster.cpp) integrates leg loads. [debris.cpp](Perihelion/simulation/debris.cpp) handles impacts between detached fragments.
+- [resources.hpp](Perihelion/simulation/resources.hpp) routes propellant and integrates battery charge. [damage.hpp](Perihelion/simulation/damage.hpp) defines the detached fin and heat shield states. [polar.hpp](Perihelion/simulation/polar.hpp) includes the section stall and drag models.
+- [docking.hpp](Perihelion/simulation/docking.hpp) integrates the service module, capture, shared connections and release. [orbital_flight.mm](Perihelion/app/orbital_flight.mm) synchronizes the hardware clock with the primary trajectory. [checkpoint.mm](Perihelion/app/checkpoint.mm) and [history.mm](Perihelion/app/history.mm) preserve those states through saves and rewind.
+- [Flight guide](Perihelion/experiments/01-solar-system/FLIGHT40.md) · [Conservation tests](Perihelion/simulation/tests/docking.cpp) · [Mac practice flights](Perihelion/app/tests/recovery.mm)
+
 ## Flight physics in 0.36
 
 - [earth.hpp](Perihelion/simulation/earth.hpp) transforms rotating and inertial states. [tracer.cpp](Perihelion/engine/src/tracer.cpp) evaluates differential gravity and the optional J₂ correction. [flight.cpp](Perihelion/simulation/flight.cpp) advances the probe and predicts the map path. [earth.cpp](Perihelion/simulation/tests/earth.cpp) checks the frame changes, nodal drift and forecast.
@@ -68,7 +75,7 @@ The synthetic examples further down explain the foundational code. They run in s
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.36 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.40 belong to episode 01.
 
 ```text
 Dorian Dynamics/

@@ -1,4 +1,5 @@
 #include "part_health.hpp"
+#include "damage.hpp"
 #include "ascent.hpp"
 #include "atmosphere.hpp"
 #include <algorithm>
@@ -270,5 +271,97 @@ void PartHealth::read(StateReader& in,const Rocket& d,int active) {
             throw std::invalid_argument("Invalid part temperature or load.");
     }
     *this=std::move(next);
+}
+} // namespace solar
+
+namespace solar {
+void BoosterHeat::inherit(const PartHealth& stack) {
+    *this={};
+    // The deployable fins are folded against the upper first-stage tank
+    // during ascent. Optional mount surfaces remain separate hardware.
+    for (const auto& p:stack.nodes)
+        if (!p.stage && p.kind==PartReading::Kind::tank) support=p.temperature;
+    temperature.fill(support);
+}
+
+void BoosterHeat::advance(double dt,double flux,double ambient,double density,Vec3 flow,
+                          double throttle,double dynamicPressure) {
+    const double speed=norm(flow);
+    const auto v=speed>0?(1./speed)*flow:Vec3{};
+    const std::array<double,4> incidence{v.y,-v.z,-v.y,v.z};
+    const double side=std::hypot(v.y,v.z);
+    const double convection=17.*std::sqrt(density/atmosphere::seaLevel);
+    auto loss=[&](double t) {
+        return convection*(t-ambient)+emissivity*sigma*(fourth(t)-fourth(ambient));
+    };
+    // Two midpoint evaluations. Report temperature at the surviving material
+    // limit if the last step would leave the validated integration interval.
+    const auto t0=temperature;
+    const auto base=support;
+    for (double h:{.5*dt,dt}) {
+        double power=12.*(flux*(.055+.42*side)+500.*throttle-loss(support));
+        for (int i=0;i<4;++i) {
+            if (failedFin(i)) continue;
+            const double watts=190.*(support-temperature[i]);
+            power-=watts;
+            const double fraction=.35+.38*side+.30*std::max(0.,incidence[i]);
+            temperature[i]=std::clamp(t0[i]+h*(flux*fraction+watts-loss(temperature[i]))/4800.,1.,limit);
+        }
+        support=std::clamp(base+h*power/(12.*9700.),1.,4000.);
+    }
+    for (int i=0;i<4;++i) {
+        const double strength=1.-.75*std::clamp((temperature[i]/limit-.60)/.40,0.,1.);
+        const auto demand=dynamicPressure*(.25+std::max(0.,incidence[i]));
+        if (temperature[i]>=limit || demand>=400000.*strength) lost|=1<<i;
+    }
+}
+
+void BoosterHeat::write(StateWriter& out) const {
+    for (auto t:temperature) out.number(t);
+    out.number(support);
+    out.word(lost);
+}
+void BoosterHeat::read(StateReader& in) {
+    for (auto& t:temperature) t=in.number();
+    support=in.number();
+    lost=in.integer(0,15);
+    if (support<1. || support>4000.) throw std::invalid_argument("Invalid booster support temperature.");
+    for (int i=0;i<4;++i)
+        if (temperature[i]<1. || temperature[i]>limit || (temperature[i]>=limit && !failedFin(i)))
+            throw std::invalid_argument("Invalid booster fin temperature.");
+}
+
+void Shield::inherit(const PartHealth& stack) {
+    *this={};
+    for (const auto& p:stack.nodes)
+        if (p.kind==PartReading::Kind::module) temperature=p.temperature;
+}
+
+void Shield::advance(double dt,double flux,double ambient,double density) {
+    if (failed || dt<=0.) return;
+    auto power=[&](double t) {
+        return flux+17.*std::sqrt(density/atmosphere::seaLevel)*(ambient-t)
+               +emissivity*sigma*(fourth(ambient)-fourth(t));
+    };
+    // Heat the skin to pyrolysis, spend excess energy on ablation, then
+    // heat the unprotected substrate if the coating runs out mid-step.
+    const double mid=std::clamp(temperature+.5*dt*power(temperature)/capacity,
+                                1.,ablator>0.?pyrolysis:limit);
+    const double energy=dt*power(mid);
+    const double excess=energy-capacity*std::max(0.,pyrolysis-temperature);
+    const double loss=std::clamp(excess/latent,0.,ablator);
+    ablator-=loss;
+    temperature=std::clamp(temperature+(energy-latent*loss)/capacity,1.,ablator>0.?pyrolysis:limit);
+    failed=temperature>=limit;
+}
+
+void Shield::write(StateWriter& out) const {
+    out.number(temperature); out.number(ablator); out.flag(failed);
+}
+void Shield::read(StateReader& in) {
+    temperature=in.number(); ablator=in.number(); failed=in.flag();
+    if (temperature<1. || temperature>(ablator>0.?pyrolysis:limit) ||
+        ablator<0. || ablator>fresh || failed!=(temperature>=limit))
+        throw std::invalid_argument("Invalid heat shield.");
 }
 } // namespace solar

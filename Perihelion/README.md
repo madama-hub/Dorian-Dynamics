@@ -1,6 +1,10 @@
 # Perihelion
 
-**0.36 · Launch, recover and predict the orbit**
+**0.40 · Dock a service module, share resources and return**
+
+[Fly the docking exercise](experiments/01-solar-system/FLIGHT40.md) with `open -n Perihelion/Perihelion.app --args --docking` from the repository root. Press **Space** to approach, **F** to switch vehicles before capture, **U** for power and RCS transfers and **O** to undock. In a normal launched orbit, **O** starts a rendezvous.
+
+[Watch the landing legs settle](experiments/01-solar-system/CONTACT40.md) · [Isolate a fuel tank](experiments/01-solar-system/RESOURCES40.md) · [Compare a shielded and damaged return](experiments/01-solar-system/DAMAGE40.md)
 
 [Follow a reference flight](experiments/01-solar-system/PHYSICS36.md) from a rotating launchpad. **/** shows the hottest attached part and highest load fraction during ascent. The booster steers with moving grid fins, engine gimbal and propellant-limited jets. [See how the aircraft drag model compares with measured glides](experiments/01-solar-system/AERO36.md).
 

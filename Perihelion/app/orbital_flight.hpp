@@ -4,6 +4,7 @@
 namespace viewer::orbitalFlight {
 solar::OrbitControl legacyPilot(const solar::Timeline&,const solar::Rocket&,int active);
 bool insert(Atlas&);
+void practiceDocking(Atlas&);
 void resume(Atlas&);
 void beginEntry(Atlas&);
 void perform(Atlas&,Action);

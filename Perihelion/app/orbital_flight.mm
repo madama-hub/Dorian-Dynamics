@@ -22,33 +22,50 @@ void coast(Atlas::OrbitalView& view,Ns duration,bool replaying=false) {
         auto& p=view.pilot;
         const auto start=p.remainder;
         p.remainder=(start+ns)%Pilot::tick;
+        // Orbit uses a constant effective radiative environment. Integrate
+        // at the hardware cadence even while the flight controls are at rest.
+        for (auto next=Pilot::tick-start;next<=ns;next+=Pilot::tick)
+            p.shield.advance(.125,0.,240.,0.);
         const auto plane=time.run().flight()->orbit.inclinationTenths/10;
         auto terrain=[](perihelion::Vec3 up) { return world::height(solar::earthIndex,up); };
         for (auto next=Pilot::tick-start;p.booster.active() && next<=ns;next+=Pilot::tick)
             p.booster.advance(Pilot::tick*1.e-9,*view.vehicle,plane,terrain);
-        solar::RocketBody body;
-        double propellant=-1.;
+        constexpr double h=.125;
+        const double draw=320.+(p.jets.wheels?280.:0.)+(p.jets.rcs?100.:0.);
+        auto& dock=p.dock;
         for (auto next=Pilot::tick-start;next<=ns;next+=Pilot::tick) {
-            if (p.settled()) {
+            if (p.settled() && !dock.active) {
                 p.clearOutput();
+                p.resources.power.advance(h*(1+(ns-next)/Pilot::tick),750.,draw);
                 break;
             }
-            const bool movingFuel=p.slosh.active();
-            if (p.jets.propellant!=propellant || movingFuel) {
-                body=p.body(*view.vehicle,view.active);
-                // Refresh once more on the first fully settled sample.
-                propellant=movingFuel?-1.:p.jets.propellant;
-            }
             const auto prior=p;
-            const auto dv=p.step(body);
-            // Replay runs the same hardware and liquid dynamics. The
-            // accepted impulses are already in the trajectory history.
-            if (replaying || dv==perihelion::Vec3{}) continue;
+            const double power=p.resources.power.advance(h,750.,draw);
+            auto body=p.body(*view.vehicle,view.active);
+            if (dock.active) {
+                dock.bus.advance(h,1450.,dock.joined?180.:420.);
+                if (dock.joined && dock.link) {
+                    const auto angular=dock.combined(body).momentum(p.attitude.omega);
+                    dock.supply(h,p.resources.power,p.jets);
+                    body=p.body(*view.vehicle,view.active);
+                    p.attitude.omega=dock.combined(body).acceleration(angular,{});
+                }
+            }
+            auto dv=p.step(dock.joined?dock.combined(body):body,power);
+            perihelion::Vec3 shift{};
+            if (dock.active) {
+                const auto event=dock.step(h,p.attitude,p.body(*view.vehicle,view.active),
+                                           view.vehicle->height(view.active),dv);
+                dv=dv+event.dv;
+                shift=event.shift;
+            }
+            const bool impulse=dv!=perihelion::Vec3{} || shift!=perihelion::Vec3{};
+            if (!dock.active && (!impulse || replaying)) continue;
             time.advanceFlight(Ns(next-elapsed),view.fraction);
             elapsed=next;
-            if (time.finished() || time.run().flight()->landed() || !time.pulse(dv)) {
-                // A rejected impulse (e.g. event capacity reached) must
-                // neither spend fuel nor leave a fictitious jet plume.
+            // Replay integrates hardware but the timeline already carries
+            // all accepted impulses and changes of mass center.
+            if (!replaying && impulse && !time.pulse(dv,shift)) {
                 p=prior;
                 p.remainder=0;
                 p.jets.translation={};
@@ -56,6 +73,7 @@ void coast(Atlas::OrbitalView& view,Ns duration,bool replaying=false) {
                 view.paused=true;
                 return;
             }
+            if (dock.active) dock.anchor=time.displayCraft().position;
         }
     }
     time.advanceFlight(Ns(ns-elapsed),view.fraction);
@@ -111,6 +129,8 @@ bool insert(Atlas& a) {
     o.vehicle=s.design;
     o.active=s.stage()-1;
     auto& p=o.pilot;
+    p.resources=s.resources;
+    p.shield.inherit(s.parts);
     p.jets=s.jets;
     p.booster=s.booster;
     p.attitude=s.attitude;
@@ -162,6 +182,8 @@ void beginEntry(Atlas& a) {
     const auto& t=a.orbital?a.orbital->time:a.time;
     auto& entry=a.entry.emplace(t.displayCraft());
     entry.epoch=t.flightSeconds();
+    if (a.orbital && a.orbital->vehicle) entry.shield=a.orbital->pilot.shield;
+    else if (a.mapPilot) entry.shield=a.mapPilot->shield;
     entry.terrain=[](perihelion::Vec3 up) { return world::height(solar::earthIndex,up); };
 }
 
@@ -170,6 +192,29 @@ void advance(Atlas& a,std::chrono::nanoseconds elapsed,bool replaying) {
     if (o.paused || elapsed.count()<=0) return;
     coast(o,elapsed*o.rate(),replaying);
     if (o.time.finished() || o.time.run().flight()->landed()) o.paused=true;
+}
+
+void practiceDocking(Atlas& a) {
+    // Use the ordinary history so this shortcut can rewind to the pad.
+    a.perform(Action::orbitMission);
+    a.perform(Action::groundLaunch);
+    history::advance(a,std::chrono::seconds(280));
+    if (!a.orbitalPilot()) return;
+    // Coast to the day side. Fly a short RCS correction, so the transfer
+    // ledger has a real deficit when docking. Record the input edges.
+    auto& o=*a.orbital;
+    o.rateIndex=5;
+    history::advance(a,std::chrono::seconds(84));
+    o.rateIndex=0;
+    history::edit(a);
+    o.pilot.jets.rcs=true;
+    o.pilot.jets.translation={1,0,0};
+    history::advance(a,std::chrono::seconds(4));
+    history::edit(a);
+    o.pilot.jets.translation={};
+    o.pilot.jets.rcs=false;
+    a.perform(Action::serviceModule);
+    a.orbital->paused=true;
 }
 
 void perform(Atlas& a, Action action) {

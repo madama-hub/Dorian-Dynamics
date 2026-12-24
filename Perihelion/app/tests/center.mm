@@ -289,9 +289,16 @@ void layouts() {
     forward.advance(20s);
     std::cout << "Forward panel outcome " << int(forward.phase) << " strike " << int(forward.strike)
               << " at " << forward.seconds() << " s, " << forward.y << " m, " << forward.pitch << " deg\n";
-    // With independent wheel reactions this configuration noses over.
-    // The hull hits before wheel compression reaches the collapse limit.
-    check(forward.phase==solar::PlaneFlight::Phase::crashed && forward.pitch<-75 &&
+    // Project the nose ring through the actual pose. The incidence after
+    // stall changes the crash angle, so test contact and intact gear directly.
+    const auto cg=forward.centers().mass;
+    const auto tip=perihelion::Vec3{.5*solar::airframes[ac.airframe].length,
+                                     solar::landingGears[ac.gear].height+.1-.14,0};
+    const auto axis=forward.orientation.rotate({1,0,0});
+    const double nose=forward.y+cg.y+forward.orientation.rotate(tip-cg).y
+                      -.005*std::hypot(axis.x,axis.z);
+    std::cout<<"Nose clearance "<<nose<<" m, gear load "<<forward.gearLoad<<'\n';
+    check(forward.phase==solar::PlaneFlight::Phase::crashed && nose<=0 && forward.gearLoad<1. &&
           forward.strike==solar::PlaneFlight::Strike::gear && forward.y>0,
           "Forward panels should cause a nose strike");
     capture(d,@"plane-forward.png");

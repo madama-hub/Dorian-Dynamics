@@ -206,7 +206,7 @@ int Ascent::criticalJoint() const {
 
 RocketBody Ascent::body() const {
     if (!design.valid()) return {};
-    return design.body(active,stageFuel()/design.stageCapacity(active),rcsUsed(),slosh);
+    return design.body(active,stageFuel()/design.stageCapacity(active),rcsUsed(),slosh,resources.layout());
 }
 
 double Ascent::mach() const { return speed()/atmosphere::sample(altitude()).soundSpeed; }
@@ -218,6 +218,27 @@ void Ascent::setRecovery(bool enabled) {
 double Ascent::recoveryReserve() const {
     return recovery && active==0 && design.stages.size()>1?.05*design.stageCapacity(0):0.;
 }
+
+double Ascent::availableFuel() const {
+    return resources.available(stageFuel(),recoveryReserve());
+}
+
+void Ascent::setFeed(bool open) {
+    if (done()) return;
+    resources.valve=open;
+    thrust=commandedThrust();
+}
+
+void Ascent::setCrossfeed(bool open) {
+    if (done() || !design.valid()) return;
+    resources.connect(open,design,active,stageFuel());
+    thrust=commandedThrust();
+}
+
+void Ascent::setGenerator(bool enabled) {
+    if (!done()) resources.power.generator=enabled;
+}
+
 double Ascent::isp() const {
     return design.stageExhaustSpeed(active,atmosphere::sample(altitude()).pressure)/9.80665;
 }
@@ -226,7 +247,7 @@ double Ascent::commandedThrust(bool legacy) const {
     if (waiting || (phase!=Phase::booster && phase!=Phase::upper)) return 0;
     const double p=legacy?atmosphere::seaPressure:atmosphere::sample(altitude()).pressure;
     return std::min({throttle*design.stageThrust(active,p),(active==0?5.5:4.)*g0*mass(),
-                     std::max(0.,stageFuel()-recoveryReserve())*design.stageExhaustSpeed(active,p)/dt});
+                     availableFuel()*design.stageExhaustSpeed(active,p)/dt});
 }
 
 std::array<Vec3,3> Ascent::localBasis() const {
@@ -391,13 +412,18 @@ Attitude Ascent::turn(RocketBody body,Vec3 midV,double density,double dragFactor
         for (int j=spine.first;j<spine.end;++j)
             shift=shift+flexShift(joints[j],spine.section[j].upper,body.mass);
         const auto initial=bodyLoads(body,attitude,thrust,density,v,deflection,dragFactor,shift);
-        jets.advance(effort,attitude.omega,pressureAtm,h);
+        // The hull generator feeds a common bus. At depletion, apply
+        // only the funded share of a control interval. The engine is
+        // mechanically driven and its gimbal holds the last angle.
+        const double demandW=320.+(jets.wheels?280.:0.)+(jets.rcs?100.:0.)+(thrust>0.?150.:0.);
+        const auto powered=resources.power.advance(h,750.+1200.*thrust/body.power,demandW);
+        PowerBus::actuate(jets,effort,attitude.omega,pressureAtm,h,powered);
         const auto angular=body.acceleration(jets.torque+initial.thrustMoment+initial.aeroMoment,attitude.omega);
         const auto q=attitude.orientation;
         Attitude half{q*Quaternion::fromRotation((.5*h)*attitude.omega),
                       attitude.omega+(.5*h)*angular,jets.torque};
         jetImpulse=jetImpulse+h*half.orientation.rotate(jets.force);
-        slew(deflection,torque,authority,.5*h);
+        slew(deflection,torque,authority,.5*h*powered);
         const auto applied=bodyLoads(body,half,thrust,density,v,deflection,dragFactor,shift);
         const auto alpha=body.acceleration(jets.torque+applied.thrustMoment+applied.aeroMoment,half.omega);
         const auto specific=(1/body.mass)*(applied.thrustForce+applied.aeroForce+jets.force);
@@ -416,7 +442,7 @@ Attitude Ascent::turn(RocketBody body,Vec3 midV,double density,double dragFactor
         if (body.advanceSlosh(slosh,h,specific,half.omega,alpha) || body.liquidMomentum!=Vec3{})
             attitude.omega=body.acceleration(total-body.liquidMomentum,{});
         attitude.torque=jets.torque; // gimbal included in thrustMoment
-        slew(deflection,torque,authority,.5*h);
+        slew(deflection,torque,authority,.5*h*powered);
         // A half-radian sweep per translation step already gives about
         // 1% midpoint impulse error for steady rotation, 1-sinc(0.25).
         if (!(dt*norm(attitude.omega)<=.5)) {
@@ -437,6 +463,7 @@ bool Ascent::separate() {
         // Use the ordinary separation recoil exactly once. Ownership of
         // the departing mass passes from passive debris to the pilot.
         booster.separate(debris.pieces.back(),design,seconds(),planeDegrees,terrain);
+        booster.damage.inherit(parts);
         debris.pieces.pop_back();
     }
     // Drop both the spent core tanks and any radial tanks attached there.
@@ -454,6 +481,7 @@ bool Ascent::separate() {
     const auto bend=Quaternion::fromRotation({0,-released.yaw,released.pitch});
     attitude.orientation=(attitude.orientation*bend).normalized();
     attitude.omega=bend.conjugate().rotate(attitude.omega+Vec3{0,-released.yawRate,released.pitchRate});
+    resources.separate(stageFuel());
     attach(active+1);
     readAngles();
     lastSeparationTime=seconds();
@@ -474,7 +502,8 @@ void Ascent::fail(Failure code) {
         "Vehicle hit the ground", "No insertion within one hour", "Out of propellant",
         "Insufficient transverse speed", "Below 200 km at insertion", "Above 500 km at insertion",
         "Insertion needs over 500 m/s", "Too little fuel for insertion",
-        "Spin exceeds the 4 rad/s solver limit", "Structural load limit exceeded"
+        "Spin exceeds the 4 rad/s solver limit", "Structural load limit exceeded",
+        "No reachable propellant", "No power for insertion"
     };
     static_assert(messages.size()==int(Failure::count));
     phase=Phase::failed;
@@ -504,6 +533,7 @@ double Ascent::radialSpeed() const {
 void Ascent::launch() {
     if (phase!=Phase::ready) return;
     if (!design.valid()) return fail(Failure::badDesign);
+    if (!resources.valve) return fail(Failure::feed);
     if (throttle*design.twr()<=1) return fail(Failure::liftoff);
     attach(0);
     phase=Phase::booster;
@@ -537,7 +567,10 @@ void Ascent::step() {
     const double used=thrust*dt/exhaust;
     // Freeze the geometry at mean fill for one translation step. The fuel
     // change and any separation are reflected on the next step.
-    const auto body=design.body(active,(stageFuel()-.5*used)/design.stageCapacity(active),rcsUsed(),slosh);
+    auto half=resources;
+    if (half.layout()) half.draw(design,active,stageFuel(),recoveryReserve(),.5*used);
+    const auto body=design.body(active,(stageFuel()-.5*used)/design.stageCapacity(active),
+                                rcsUsed(),slosh,half.layout());
     // Explicit midpoint for position, velocity and the decreasing burn mass.
     const auto acceleration=earth::rotatingAcceleration(r,v,planeDegrees)+specificForce(r,v,m,thrust,attitude,body,deflection);
     const auto midR=r+(.5*dt)*v, midV=v+(.5*dt)*acceleration;
@@ -546,6 +579,7 @@ void Ascent::step() {
     const auto oldJoint=joint;
     const auto oldJoints=joints;
     const auto previousJets=jets;
+    const auto previousPower=resources.power;
     const auto previousSlosh=slosh;
     Vec3 jetImpulse{};
     Deflection midDeflection;
@@ -558,6 +592,7 @@ void Ascent::step() {
         joint=oldJoint;
         joints=oldJoints;
         jets=previousJets;
+        resources.power=previousPower;
         slosh=previousSlosh;
         if (steps%hz) path.push_back(r);
         load=norm(loads().aeroForce)/(mass()*g0);
@@ -570,7 +605,8 @@ void Ascent::step() {
     if (booster.active()) booster.advance(dt,design,planeDegrees,terrain);
     r=r+dt*midV+(.5*dt/meanMass)*jetImpulse;
     v=v+dt*(earth::rotatingAcceleration(midR,midV,planeDegrees)+force);
-    fuel=std::max(reserve,fuel-used);
+    const double consumed=resources.draw(design,active,stageFuel(),recoveryReserve(),used);
+    fuel=std::max(reserve,fuel-consumed);
     ++steps;
     readAngles();
     peakLoad=std::max(peakLoad,norm(force)/g0);
@@ -643,8 +679,10 @@ void Ascent::circularize() {
     if (altitude()<200000) return fail(Failure::low);
     if (altitude()>500000) return fail(Failure::high);
     if (dv>500) return fail(Failure::impulse);
+    if (!resources.power.online()) return fail(Failure::power);
     if (needed>stageFuel()) return fail(Failure::insufficientFuel);
-    fuel-=needed;
+    if (needed>availableFuel()) return fail(Failure::feed);
+    fuel-=resources.draw(design,active,stageFuel(),recoveryReserve(),needed);
     insertionDv=dv;
     state.velocity=state.velocity+impulse;
     phase=Phase::orbit;

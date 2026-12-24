@@ -32,7 +32,8 @@ struct Frame {
     solar::Stress damage{};
     const solar::Fragment* follow=nullptr;
     const solar::Booster* recovery=nullptr;
-    Transform lower{};
+    Transform lower{},module{};
+    bool encounter=false;
     bool onBooster=false;
     V focusOffset{};
     BendChain bends{};
@@ -145,7 +146,16 @@ Frame frame(const Atlas& a) {
             f.active=o.active;
             // The inclination rotation is already in the pilot quaternion.
             const auto rotation=solar::Quaternion::fromRotation({0,0,-solar::earth::omega*o.time.flightSeconds()});
-            f.pose=f.rigid(state.position,rotation*o.pilot.displayOrientation(),0);
+            const auto pose=rotation*o.pilot.displayOrientation();
+            const auto& d=o.pilot.dock;
+            if (d.active && !a.pilotingBooster()) {
+                const auto body=o.pilot.body(*o.vehicle,o.active);
+                const V offset=d.joined?pose.rotate(d.lever):rotation.rotate(d.d);
+                const auto center=state.position-(d.joined?d.mass()/(body.mass+d.mass()):0.)*offset;
+                f.pose=f.rigid(center,pose,0,body.center);
+                f.module=f.rigid(center+offset,d.joined?pose*d.alignment:rotation*d.target.orientation,0);
+                f.encounter=true;
+            } else f.pose=f.rigid(state.position,pose,0, o.pilot.body(*o.vehicle,o.active).center);
         } else {
             // A directly placed tracer has no physical attitude state.
             f.size=6;
@@ -264,6 +274,11 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
             target=target+blend*(mid+V{0,f.framing*chase.lift,0}-target);
             framing=std::lerp(framing,std::max(framing,separation+.5*(last.length+length)),blend);
         }
+    }
+    if (f.encounter) {
+        const auto bus=f.pose.base+.5*f.size*f.pose.y;
+        target=.5*(bus+f.module.base)+V{0,f.size*chase.lift,0};
+        framing=std::max(f.size,norm(f.module.base-bus)+.5*f.size+9.);
     }
     double span=std::max(80.,height-(a.blueprint?253:range?322:instruments?204:215)*scale);
     if (a.airframe) span=std::min(span,width-2*std::clamp(width*.248,198*scale,248*scale)-45*scale);
@@ -417,14 +432,14 @@ void fragments(Renderer& buffer,const solar::Ascent& s,const Frame& f) {
 
 // Mesh axes are +Y along the tank and +X east at launch. Each foot
 // terminates exactly on the contact circle used by the dynamics.
-void legs(Mesh& m,bool deployed) {
+void legs(Mesh& m,bool deployed,const solar::Booster* b=nullptr) {
     constexpr Color carbon=0x202c36, silver=0xabb7bd, gold=0xf39b41;
     for (int i=0;i<4;++i) {
         const double angle=(45+i*90)*rad;
         const V out{std::cos(angle),0,std::sin(angle)},side{-out.z,0,out.x};
         const V root=2.14*out+V{0,3.8,0};
         const V piston=2.16*out+V{0,6.6,0};
-        const V foot=deployed?solar::Booster::legRadius*out+V{0,-solar::Booster::legHeight+.11,0}
+        const V foot=deployed?solar::Booster::legRadius*out+V{0,-solar::Booster::legHeight+.11+(b?b->compression[i]:0.),0}
                              :2.56*out+V{0,9.24,0};
         const V joint=.28*root+.72*foot;
         for (const int s:{-1,1}) {
@@ -447,25 +462,26 @@ void lowerStage(Renderer& buffer,const Frame& f) {
     const auto& s=f.rocket->stages.front();
     const auto& pose=f.lower;
     if (!f.onBooster && norm(pose.base-f.pose.base)>s.height()*1500) return;
-    // Cache the barrel and legs. The fins and plume follow the actuators
+    // Cache the barrel. The legs, fins and plume follow the actuators
     // sampled at the simulation playhead, including during rewind.
     struct Geometry { std::optional<solar::Rocket> design; Mesh body; };
-    static thread_local Geometry variants[2];
-    auto& [design,body]=variants[b.legs?1:0];
+    static thread_local Geometry variant;
+    auto& [design,body]=variant;
     if (design!=*f.rocket) {
         body.clear();
         design=*f.rocket;
         spentStage(body,s);
         attached::stage(body,*f.rocket,0);
-        legs(body,b.legs);
         // Interstage rim and dark inner dome.
         const auto length=s.height();
         body.cylinder({0,length-.21,0},{0,length+.035,0},2.18,2.18,0x293841,32);
         body.cylinder({0,length+.04,0},{0,length+.13,0},1.95,1.67,0x87919b,32);
     }
     Mesh panels;
+    legs(panels,b.legs,&b);
     const auto length=s.height();
     for (int i=0;i<4;++i) {
+            if (b.damage.failedFin(i)) continue;
             const V out{std::cos(i*90*rad),0,std::sin(i*90*rad)};
             const V axis{-out.z,0,out.x};
             const V root=V{0,length-1.6,0}+2.15*out;
@@ -510,6 +526,44 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
     Mesh exhaust,smoke,flash;
     if (f.rocket) {
         lowerStage(buffer,f);
+        if (f.encounter) {
+            // Service module local +Y is the docking axis. The ring at
+            // y=3 m is the physical port used by the proximity solver.
+            static const Mesh depot=[] {
+                Mesh m;
+                auto segment=[&](double start,double end,double a,double b,Color color) {
+                    m.cylinder({0,start,0},{0,end,0},a,b,color,36);
+                };
+                segment(-2.8,-2.36,1.22,1.55,0x263244);
+                segment(-2.36,1.85,1.55,1.55,0xd4dde2);
+                for (double y:{-2.32,-1.92,.98,1.64})
+                    segment(y,y+.12,1.579,1.579,0x405169);
+                segment(1.85,2.52,1.55,.88,0xb8c3cc);
+                segment(2.52,2.87,.86,.86,0x272d38);
+                segment(2.87,3.,.94,.94,0xefa644);
+                segment(3.,3.005,.68,.68,0x172636);
+                for (int side:{-1,1}) {
+                    m.beam({side*1.52,0,0},{side*8.15,0,0},.102,0x99acba);
+                    for (int k=0;k<4;++k) {
+                        const auto x=side*(3.08+1.53*k);
+                        m.box({x,0,0},{1.51,3.98,.12},0x9ca9af);
+                        for (int j=0;j<6;++j) for (int i=0;i<3;++i)
+                            m.box({x+.476*(i-1),.638*(j-2.5),0},{.46,.625,.135},
+                                (i+j)%3?0x193767:0x274884);
+                    }
+                }
+                for (int k=0;k<8;++k) {
+                    V dir{std::cos(k*45*rad),0,std::sin(k*45*rad)};
+                    m.beam(1.54*dir+V{0,-1.48,0},1.54*dir+V{0,.61,0},.065,0xaab8c0);
+                    m.beam(1.54*dir+V{0,1.24,0},1.58*dir+V{0,1.24,0},.135,0x102234);
+                }
+                return m;
+            }();
+            buffer.draw(depot,f.module);
+            Mesh port;
+            port.cylinder({0,f.size-.12,0},{0,f.size+.24,0},.68,.87,0xebb165,32);
+            buffer.draw(port,pose);
+        }
         if (f.onBooster && norm(pose.base-f.lower.base)>f.size*1500) return;
         if (!a.blueprint && a.ascent && !a.ascent->debris.pieces.empty()) {
             fragments(buffer,*a.ascent,f);

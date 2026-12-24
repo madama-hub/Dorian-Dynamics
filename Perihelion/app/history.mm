@@ -56,6 +56,7 @@ void release(Atlas& a) {
         a.ascent->jets.translation={};
     }
     if (a.orbital) {
+        a.orbital->pilot.dock.spinInput=a.orbital->pilot.dock.jets.translation={};
         a.orbital->pilot.stick={};
         a.orbital->pilot.jets.translation={};
     }
@@ -167,6 +168,8 @@ bool vehicleInput(Action v) {
         case Action::toggleGimbal: case Action::toggleRcs: case Action::toggleWheels:
         case Action::throttleUp: case Action::throttleDown: case Action::fullThrottle:
         case Action::groundCut: case Action::groundAuto: case Action::separate: case Action::abortAscent:
+        case Action::serviceModule: case Action::flyModule: case Action::endService:
+        case Action::openFeed: case Action::crossfeed: case Action::generator: case Action::serviceLink:
         case Action::transferLeft: case Action::transferRight: case Action::tankLess: case Action::tankMore:
             return true;
         default: return false;
@@ -342,6 +345,11 @@ void perform(Atlas& a,Action action) {
     const auto prior=kind(a);
     auto& t=a.tape;
     if (live) {
+        // A two-vehicle encounter stays on the live timeline. The M map
+        // is safe throughout. End the encounter before parking one craft.
+        if (a.orbitalPilot() && a.orbital->pilot.dock.active &&
+            (action==Action::keepOrbit || action==Action::groundLaunch ||
+             action==Action::planBurn || action==Action::returnMission)) return;
         if (action==Action::recovery) {
             if (a.ascent && a.ascent->phase==solar::Ascent::Phase::ready)
                 a.ascent->setRecovery(!a.ascent->recovery);

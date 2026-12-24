@@ -95,6 +95,65 @@ void breakup(Stress failure) {
     replay(a.debris,a);
 }
 
+void collisions() {
+    // At the instant of impact compare a one-dimensional unequal-mass
+    // collision against restitution and momentum, independently of drift.
+    Fragment a,b;
+    a.mass=200.; b.mass=400.;
+    a.radius=b.radius=1.; a.length=b.length=2.; a.aft=b.aft=1.;
+    a.state={{-1,0,0},{8.,0,0}};
+    b.state={{1,0,0},{-1.,0,0}};
+    const auto linear=[&]{return a.mass*a.state.velocity+b.mass*b.state.velocity;};
+    const auto initial=linear();
+    const double mean=initial.x/(a.mass+b.mass),e=DebrisField::restitution;
+    check(DebrisField::collide(a,b) && !DebrisField::collide(a,b),"Normal impulse double counted");
+    check(std::abs(a.state.velocity.x-(mean-6*e))<1.e-12 &&
+          std::abs(b.state.velocity.x-(mean+3*e))<1.e-12,"Incorrect restitution");
+
+    // Offset strike with slip. Compute conserved angular momentum around
+    // the local origin, including the body spins in their principal axes.
+    a.state={{-.8,-.6,0},{7.,3.,1.}};
+    b.state={{.8,.6,0},{-.5,1.,-.3}};
+    const auto before=linear();
+    auto spin=[](const Fragment& p) {
+        return p.orientation.rotate(rotation::product(p.omega,p.mass*V{.5,7./12,7./12}));
+    };
+    auto angular=[&] {
+        return rotation::cross(a.state.position,a.mass*a.state.velocity)+
+               rotation::cross(b.state.position,b.mass*b.state.velocity)+spin(a)+spin(b);
+    };
+    auto energy=[&] {
+        const auto square=[](V v){return v.x*v.x+v.y*v.y+v.z*v.z;};
+        const auto kinetic=[&](const Fragment& p){
+            const auto w=p.orientation.rotate(p.omega),h=spin(p);
+            return .5*(p.mass*square(p.state.velocity)+w.x*h.x+w.y*h.y+w.z*h.z);
+        };
+        return kinetic(a)+kinetic(b);
+    };
+    const auto L=angular();
+    const auto K=energy();
+    check(DebrisField::collide(a,b) && norm(a.omega)>.1 &&
+          norm(linear()-before)<1.e-9 && norm(angular()-L)<1.e-9 &&
+          energy()<K,"Glancing strike violated momentum or kinetic energy");
+    std::cout<<"Offset strike residuals "<<norm(linear()-before)<<" kg m/s, "
+             <<norm(angular()-L)<<" kg m2/s, dissipated "<<K-energy()<<" J\n";
+
+    // A standard ascent step is long enough for the pieces to pass
+    // completely through each other without intermediate collision checks.
+    a.omega=b.omega={};
+    a.mass=b.mass=100;
+    a.state={{earthRadius+300000.,-5.,0.},{0.,100.,0.}};
+    b.state={{earthRadius+300000.,5.,0.},{0.,-100.,0.}};
+    DebrisField field;
+    field.pieces={a,b};
+    field.advance(dt,Ascent{});
+    const auto& left=field.pieces.front();
+    const auto& right=field.pieces.back();
+    check(left.state.position.y<right.state.position.y &&
+          std::abs(left.state.velocity.y+100*e)<.001 &&
+          std::abs(right.state.velocity.y-100*e)<.001,"Fragments tunneled through each other");
+}
+
 double circularError(double step) {
     // At 300 km the model is vacuum. Compare against exact equatorial J2
     // motion over a fixed duration without borrowing the orbit solver.
@@ -116,6 +175,7 @@ double circularError(double step) {
 int main() {
     try {
         separation();
+        collisions();
         breakup({Member::fin,1.05,0,1});
         breakup({Member::engine,1.05});
         breakup({Member::stage,1.05});

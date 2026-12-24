@@ -1,6 +1,8 @@
 #pragma once
 
 #include "debris.hpp"
+#include "damage.hpp"
+#include "contact.hpp"
 
 namespace solar {
 // Detached rigid stage. State is the mass center in the rotating launch
@@ -23,6 +25,9 @@ struct Booster {
     double separatedAt=0,fuel=0,throttle=0,thrust=0;
     double tilt=0,yaw=0,roll=0; // degrees from local vertical toward east, north, axial
     double terrainHeight=0,contactVertical=0,contactHorizontal=0;
+    BoosterHeat damage{};
+    contact::Pads compression{},normalLoad{}; // m, N in the drawing's foot order
+    double touchTime=-1,peakStroke=0; // s from release, m
     const char* reason="";
 
     bool launched() const { return phase!=Phase::stowed; }
@@ -53,7 +58,15 @@ private:
     bool entryComplete=false;
     void readAngles();
     void planTrim(const Rocket&,int planeDegrees,Terrain);
-    void contact();
+    void legacyContact();
+    enum class Strike { none, retracted, body, bottom };
+    Strike strike=Strike::none;
+    contact::Shear shear{};
+    double quiet=0;
+    void finish(Strike);
+    void touch(int plane,Terrain);
+    void settle(double dt,int plane,Terrain);
+    double touchdownGap(int plane,Terrain) const;
     void sampleGround(int planeDegrees,Terrain);
     void step(double dt,const Rocket&,int planeDegrees,Terrain);
 };

@@ -1,3 +1,4 @@
+#include <bit>
 #include "cockpit.hpp"
 #include "hud.hpp"
 #include "atmosphere.hpp"
@@ -75,6 +76,7 @@ Sample sample(const Atlas& a) {
         const auto& vehicle=a.ascent?a.ascent->design:*a.orbital->vehicle;
         s.fuel=b.fuel/std::max(1.,vehicle.stageCapacity(0));
         s.status=@[@"Stowed",@"Booster coast",@"Braking",@"Landing",@"Touchdown",@"Impact"][int(b.phase)];
+        if (b.active() && b.touchTime>=0) s.status=@"Settling";
         if (b.success() && world::padDistance(frame(b.state.position))<=world::apronRadius-b.legRadius)
             s.status=@"On pad 02";
         if (b.done() && !b.success()) s.alert=[NSString stringWithUTF8String:b.reason];
@@ -94,7 +96,10 @@ Sample sample(const Atlas& a) {
         s.status=part?(part->landed?@"At rest":@"Debris"):s.ready?@"Launchpad":f.done()?@"Flight ended":
                 f.waiting?@"Stage empty":f.phase==Rocket::Phase::coast?@"Coasting":
                 [NSString stringWithFormat:@"Stage %d",f.stage()];
-        if (f.done() && !f.success()) {
+        if (!f.done() && !f.resources.power.online()) s.alert=@"Battery depleted";
+        else if (!f.done() && !f.resources.valve) s.alert=@"Main valve closed";
+        else if (!f.done() && !f.resources.crossfeed && f.availableFuel()<=1.e-7) s.alert=@"Isolated tank empty";
+        else if (f.done() && !f.success()) {
             s.alert=[NSString stringWithUTF8String:f.reason];
             if (const auto* p=f.parts.critical(); p && p->usage()>=1.)
                 s.alert=[NSString stringWithFormat:@"%s · %@",p->name().c_str(),
@@ -109,6 +114,7 @@ Sample sample(const Atlas& a) {
         s.ready=f.phase==solar::EntryFlight::Phase::ready; s.done=f.done(); s.paused=f.paused;
         s.time=f.seconds(); s.rate=f.rate;
         s.status=@[@"Return",@"Deorbit",@"Entry",@"Canopy",@"Landed",@"Impact"][int(f.phase)];
+        if (f.shield.failed) s.alert=@"Heat shield failed";
         if (s.ready && !f.valid) s.alert=@"Return unavailable";
     } else {
         const auto& f=*a.orbital;
@@ -118,7 +124,14 @@ Sample sample(const Atlas& a) {
         if (f.vehicle) {
             const auto q=f.pilot.displayOrientation();
             s.nose=q.rotate({1,0,0}); s.top=q.rotate({0,-1,0}); s.right=q.rotate({0,0,-1});
-            if (f.pilot.jets.rcs && !f.pilot.jets.propellant) s.alert=@"RCS empty";
+            const auto& d=f.pilot.dock;
+            if (d.active) s.status=d.joined?@"Assembled":d.flyModule?@"Service module":@"Upper stage";
+            if (d.flyModule) {
+                s.nose=d.target.orientation.rotate({1,0,0}); s.top=d.target.orientation.rotate({0,-1,0});
+                s.right=d.target.orientation.rotate({0,0,-1});
+            }
+            if (!f.pilot.resources.power.online()) s.alert=@"Battery depleted";
+            else if (f.pilot.jets.rcs && !f.pilot.jets.propellant) s.alert=@"RCS empty";
             else if (f.pilot.jets.saturation()>.999) s.alert=@"Wheel saturated";
         }
     }
@@ -230,7 +243,9 @@ struct HUD {
         const auto* booster=a.pilotingBooster()?a.recoveryStage():nullptr;
         if (!booster && a.showFuel && (craft || a.orbitalPilot())) {
             const bool edit=a.plane && s.ready;
-            const double bottom=y-(edit?214:a.plane && !s.done?176:132);
+            const bool ascent=a.ascent && !s.done;
+            const bool connected=a.orbitalPilot() && a.orbital->pilot.dock.joined;
+            const double bottom=y-(edit?214:a.plane && !s.done?176:ascent || connected?250:a.orbitalPilot()?206:132);
             card(NSMakeRect(x,bottom,224,y-bottom));
             const auto levels=a.ascent?a.ascent->tanks():a.orbitalPilot()?
                 a.orbital->pilot.body(*a.orbital->vehicle,a.orbital->active).propellant:std::vector<solar::TankState>{};
@@ -251,6 +266,24 @@ struct HUD {
                 const auto offset=a.plane?a.plane->slosh.offset(i):levels[i].offset;
                 text(@"Fuel shift",x+19,y-107,12,muted);
                 text(kg>0?value(@"%.1f mm",1000*norm(offset)):@"Empty",x+205,y-107,12,kg>0?gold:muted,1,true);
+            }
+            if (ascent || a.orbitalPilot()) {
+                const auto& grid=ascent?a.ascent->resources:a.orbital->pilot.resources;
+                if (paint) {
+                    text(@"Battery",x+19,y-136,12,muted);
+                    text(value(@"%.1f kJ",grid.power.charge*.001),x+205,y-136,12,grid.power.online()?mint:danger,1,true);
+                }
+                button(A::generator,NSMakeRect(x+10,y-182,204,30),
+                       grid.power.generator?@"Generator on":@"Generator off",grid.power.generator);
+                if (ascent) {
+                    button(A::openFeed,NSMakeRect(x+9,y-218,102,31),grid.valve?@"Valve open":@"Closed",grid.valve);
+                    button(A::crossfeed,NSMakeRect(x+113,y-218,102,31),grid.crossfeed?@"Crossfeed":@"Isolated",grid.crossfeed);
+                    if (paint) text(value(@"Available   %.1f kg",a.ascent->availableFuel()),x+112,y-233,11,muted,.5,true);
+                } else if (connected) {
+                    const auto& d=a.orbital->pilot.dock;
+                    button(A::serviceLink,NSMakeRect(x+10,y-218,204,31),d.link?@"Sharing power + RCS":@"Connect services",d.link);
+                    if (paint) text(value(@"Received   %.2f kg",d.transferred),x+112,y-233,11,muted,.5,true);
+                }
             }
             if (edit) {
                 button(A::tankLess,NSMakeRect(x+9,y-156,102,31),@"−10%",true);
@@ -303,7 +336,7 @@ struct HUD {
                 item(A::cycleSas,@"Stabilization",@"T",p.sas);
                 item(A::toggleWheels,@"Reaction wheels",@"Y",p.jets.wheels);
                 item(A::toggleRcs,@"RCS",@"R",p.jets.rcs);
-                item(A::fuelPanel,@"Fuel tanks",@"U");
+                item(A::fuelPanel,@"Systems",@"U");
             }
             item(A::resetView,@"Center camera",s.ready && a.ascent?@"":@"C");
             item(A::hide,@"Hide instruments",@"`");
@@ -311,14 +344,14 @@ struct HUD {
         }
         if (!a.flightData || !paint) return;
         // The entire instrument panel is optional, including its hit area.
-        const double ht=std::min(h-192.,booster?303.:a.plane?390.:craft?389.:a.orbitalPilot() || a.entry?200.:110.);
+        const double ht=std::min(h-192.,booster?352.:a.plane?390.:craft?389.:a.orbitalPilot() || a.entry?300.:110.);
         card(NSMakeRect(x,y-ht,224,ht));
         double rowY=y-22;
         auto row=[&](NSString* key,NSString* val, Color c=white) {
             if (rowY<y-ht+12) return;
             text(key,x+15,rowY,12,muted);
             text(val,x+209,rowY,12,c,1,true,0,true);
-            rowY-=booster?std::min(22.,(ht-32)/12.):craft?std::min(22.,(ht-54)/15.):22.;
+            rowY-=booster?std::min(22.,(ht-32)/15.):craft?std::min(22.,(ht-54)/15.):22.;
         };
         auto number=[&](NSString* name,NSString* fmt,double n) { row(name,value(fmt,n)); };
         if (booster) {
@@ -335,6 +368,9 @@ struct HUD {
             number(@"Thrust",@"%.1f kN",b.thrust*.001);
             number(@"Mass",@"%.0f kg",b.mass());
             number(@"Fuel",@"%.0f kg",b.fuel);
+            number(@"Max travel",@"%.0f mm",b.peakStroke*1000);
+            number(@"Foot load",@"%.1f kN",*std::max_element(b.normalLoad.begin(),b.normalLoad.end())*.001);
+            number(@"Fins lost",@"%.0f",std::popcount(unsigned(b.damage.lost)));
             row(@"Landing legs",b.legs?@"Down":@"Up",b.legs?mint:muted);
             return;
         }
@@ -349,6 +385,13 @@ struct HUD {
             if (a.orbitalPilot()) {
                 const auto& p=a.orbital->pilot;
                 number(@"Body rate",@"%.1f°/s",norm(p.attitude.omega)/rad);
+                number(@"Battery",@"%.1f kJ",p.resources.power.charge*.001);
+                number(@"Shield",@"%.0f K",p.shield.temperature);
+                if (p.dock.active) {
+                    number(@"Module RCS",@"%.2f kg",p.dock.jets.propellant);
+                    number(@"Module charge",@"%.1f kJ",p.dock.bus.charge*.001);
+                    if (p.dock.joined) number(@"Capture loss",@"%.2f J",p.dock.lostEnergy);
+                }
                 number(@"Fuel",@"%.0f kg",p.fuel);
                 number(@"RCS",@"%.2f kg",p.jets.propellant);
                 row(@"Wheels",p.jets.wheels?value(@"%.0f%%",p.jets.saturation()*100):@"Off");
@@ -363,6 +406,8 @@ struct HUD {
         if (a.entry) {
             auto& f=*a.entry;
             number(@"Load",@"%.1f g",f.load);
+            number(@"Shield",@"%.0f K",f.shield.temperature);
+            number(@"Ablator",@"%.2f kg/m²",f.shield.ablator);
             number(@"Heating",@"%.1f kW/m²",f.heatRate*.001);
             number(@"Peak q",@"%.1f kPa",f.peakQ*.001);
             number(@"Heat load",@"%.2f MJ/m²",f.heatLoad*1.e-6);
@@ -423,6 +468,7 @@ struct HUD {
         const auto* booster=a.pilotingBooster()?recovery:nullptr;
         const bool craft=a.ascent || a.plane || booster;
         const bool orbit=a.orbital && !a.entry && !booster;
+        const auto* dock=orbit && a.orbitalPilot() && a.orbital->pilot.dock.active?&a.orbital->pilot.dock:nullptr;
         const bool landed=s.done && craft;
         const auto r=std::clamp(h*.094,50.,79.);
         const auto y=r+20;
@@ -448,6 +494,17 @@ struct HUD {
             if (s.alert.length) {
                 card(NSMakeRect(c-142,alertY-16,284,32));
                 text(s.alert,c,alertY,13,danger,.5,false,0,true);
+            } else if (dock && !a.showFuel && !a.flightSettings && !a.flightData) {
+                const auto& p=a.orbital->pilot;
+                const auto& rocket=*a.orbital->vehicle;
+                const auto body=p.body(rocket,a.orbital->active);
+                const auto length=rocket.height(a.orbital->active);
+                NSString* readout=dock->joined?
+                    [NSString stringWithFormat:@"Docked    ·    %.0f kg    ·    %@",body.mass+dock->mass(),dock->link?@"Linked":@"Isolated"]:
+                    [NSString stringWithFormat:@"%@   %.2f m     %.2f m/s     %.1f°",dock->rejected?@"Miss":dock->assist?@"Approach":@"Ports",
+                        norm(dock->gap(p.attitude,body,length)),norm(dock->portSpeed(p.attitude,body,length)),dock->angle(p.attitude)/rad];
+                card(NSMakeRect(c-149,alertY-16,298,32));
+                text(readout,c,alertY,12,dock->rejected?gold:mint,.5,true);
             } else if (orbit && a.orbital->provisional && (a.time.run().flight() || a.time.latestTicks()>a.time.currentTicks())) {
                 card(NSMakeRect(c-170,alertY-16,340,32));
                 text(@"Keeping this orbit replaces the previous flight history",c,alertY,12,gold,.5);
@@ -532,11 +589,15 @@ struct HUD {
                 button(A::cycleSas,NSMakeRect(21,71,82,30),pilot.sas?@"SAS":@"Direct",pilot.sas);
                 button(A::toggleRcs,NSMakeRect(106,71,89,30),@"RCS",pilot.jets.rcs);
                 card(NSMakeRect(18,112,180,34),17);
-                button(A::fuelPanel,NSMakeRect(21,115,174,28),@"Fuel tanks",a.showFuel);
+                button(A::fuelPanel,NSMakeRect(21,115,174,28),@"Systems",a.showFuel);
             }
             card(NSMakeRect(18,20,180,40),20);
-            button(A::planBurn,NSMakeRect(22,24,90,32),@"Maneuver");
-            button(A::returnMission,NSMakeRect(113,24,81,32),@"Deorbit");
+            if (dock) {
+                button(A::serviceModule,NSMakeRect(22,24,172,32),dock->joined?@"Undock":dock->assist?@"Cancel approach":@"Auto approach",dock->assist);
+            } else {
+                button(A::planBurn,NSMakeRect(22,24,90,32),@"Maneuver");
+                button(A::returnMission,NSMakeRect(113,24,81,32),@"Deorbit");
+            }
         }
         auto right=[&](A action,NSString* title,double y,bool primary=false) {
             card(NSMakeRect(w-150,y,132,40),20);
@@ -553,11 +614,14 @@ struct HUD {
             if (!landed || reviewing) right(A::switchStage,@"Upper stage",68);
         } else if (craft && (s.ready || s.done))
             right(a.plane?A::buildPlane:A::buildRocket,@"Hangar",68);
-        else if (orbit) right(A::keepOrbit,@"Keep orbit",68);
+        else if (dock && !dock->joined) right(A::flyModule,dock->flyModule?@"Fly rocket":@"Fly module",68);
+        else if (orbit && !dock) right(A::keepOrbit,@"Keep orbit",68);
         else if (a.ascent && !a.ascent->done() && a.ascent->stage()<int(a.ascent->design.stages.size()))
             right(A::separate,@"Separate",68,a.ascent->waiting);
         if (!booster && !a.flightData && !a.flightSettings && !a.showFuel) {
             if (recovery) right(A::switchStage,recovery->done()?@"View booster":@"Fly booster",116);
+            if (orbit && a.orbitalPilot() && (!dock || !dock->joined))
+                right(dock?A::endService:A::serviceModule,dock?@"End encounter":@"Rendezvous",recovery?164:116);
             if (a.ascent && !a.ascent->debris.pieces.empty())
                 right(A::cycleDebris,@"Cycle view",recovery?164:116);
         }

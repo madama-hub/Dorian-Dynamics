@@ -131,9 +131,12 @@ void spinningContact() {
     b.setAutomatic(false);
     b.toggleLegs();
     b.advance(.1,d,0,nullptr);
-    check(b.phase==Booster::Phase::crashed && std::abs(b.contactVertical)<2. &&
-          std::abs(b.contactHorizontal-.75*Booster::legRadius)<.001,
-          "Landing ignored the tangential speed of a spinning foot");
+    check(b.active() && b.touchTime>=0 && std::abs(b.contactVertical)<2. &&
+          std::abs(b.contactHorizontal-.75*Booster::legRadius)<.001 &&
+          std::abs(b.attitude.omega.x)<.3 && b.peakStroke>0.,
+          "Spinning feet failed to exchange torque with the ground");
+    b.advance(5.,d,0,nullptr);
+    check(b.success(),"Skidding booster failed to settle");
 }
 
 void release() {
@@ -178,7 +181,7 @@ void recovery() {
     check(a.success() && a.altitude()>200000 && a.altitude()<500000 &&
           s.state==fixed && s.seconds()+s.separatedAt<a.seconds(),"Missed simultaneous orbit");
     resume(a);
-    std::cout<<"Touchdown T+"<<s.separatedAt+s.seconds()<<" s at "<<s.contactVertical
+    std::cout<<"First contact T+"<<s.separatedAt+s.touchTime<<" s, settled T+"<<s.separatedAt+s.seconds()<<" s at "<<s.contactVertical
              <<" m/s vertical, "<<s.contactHorizontal<<" m/s lateral, "<<s.fuel
              <<" kg left. Shelf miss "<<offset<<" m. Orbit "<<a.altitude()<<" m at T+"<<a.seconds()<<" s\n";
 }

@@ -133,6 +133,12 @@ std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
         list.push_back({Action::cycleDebris,NSMakeRect(w-165,66,141,34),@"Cycle debris"});
     }
     if (a.orbital && !a.entry && !a.pilotingBooster()) {
+        if (a.orbitalPilot() && a.orbital->pilot.dock.active) {
+            const auto& d=a.orbital->pilot.dock;
+            list.push_back({Action::serviceModule,NSMakeRect(w-177,24,153,34),
+                            d.joined?@"Undock":d.assist?@"Cancel approach":@"Auto approach"});
+            return list;
+        }
         if (!s.done) list.push_back({Action::planBurn,NSMakeRect(w-236,24,101,34),@"Plan burn"});
         list.push_back({Action::keepOrbit,NSMakeRect(w-129,24,105,34),@"Keep orbit"});
     }
@@ -271,6 +277,20 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
     text(followed,107,h-56,14,white,0,false,0,true);
     const auto seconds=static_cast<long long>(s.seconds+1.e-7);
     text([NSString stringWithFormat:@"T+%02lld:%02lld",seconds/60,seconds%60],297,h-56,12,dim,1,true);
+    if (a.orbitalPilot() && a.orbital->pilot.dock.active && !a.pilotingBooster()) {
+        const auto& d=a.orbital->pilot.dock;
+        const auto earth=a.mapBodies()[solar::earthIndex].position;
+        const auto bus=view.project(earth+s.state.position);
+        const auto module=view.project(earth+s.state.position+d.d);
+        if (!d.joined && module.depth>0 && bus.depth>0 &&
+            std::hypot(module.x-bus.x,module.y-bus.y)>16) {
+            dotAt(module.x,module.y,4,gold,.95);
+            if (a.flightTracking.labels) text(@"Module",module.x,module.y+14,11,gold,.5);
+        }
+        box(NSMakeRect(w*.5-95,110,190,27),13,panel,.86,.14);
+        text(d.joined?@"Docked":[NSString stringWithFormat:@"Module   ·   %@",distance(norm(d.d))],
+             w*.5,123,12,gold,.5,true);
+    }
     const auto scale=a.flightCamera.distance/view.focal;
     const auto decade=std::pow(10.,std::floor(std::log10(114*scale)));
     const auto length=decade*(114*scale>=5*decade?5:114*scale>=2*decade?2:1);

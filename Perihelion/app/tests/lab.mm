@@ -168,11 +168,11 @@ void plane() {
     check(!a.plane->sas && !a.plane->automatic,"Direct control");
     d.perform(A::cycleSas);
     check(a.plane->sas && !a.plane->automatic,"SAS pitch hold");
-    // Impose a reproducible 12-degree incidence in level horizontal flow.
+    // Impose a reproducible 9-degree incidence in level horizontal flow.
     a.plane.emplace(original);
     auto& f=*a.plane;
     f.automatic=false; f.phase=solar::PlaneFlight::Phase::flying;
-    f.throttle=0; f.vx=110; f.y=250; f.pitch=f.pitchTarget=12;
+    f.throttle=0; f.vx=110; f.y=250; f.pitch=f.pitchTarget=9;
     f.advance(10ms);
     check(f.done() && f.stress.failed() && f.y>0,"Wing failure");
     capture(d,@"wing-failure.png");

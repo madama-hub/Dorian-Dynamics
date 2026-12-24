@@ -27,6 +27,8 @@ struct Fragment {
 
 struct DebrisField {
     static constexpr double separationSpeed=.8; // m/s relative spring release
+    static constexpr double restitution=.18,friction=.35;
+    static bool collide(Fragment& a,Fragment& b);
     std::vector<Fragment> pieces;
     double elapsed=0; // seconds simulated beyond a failed or aborted ascent
     int coreIndex() const;

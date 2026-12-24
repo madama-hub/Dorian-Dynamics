@@ -20,11 +20,14 @@ double transferSpeed(double r) {
     return std::sqrt(mu()*(2/r-2/(r+rp)));
 }
 
-double beta(double t,double deployedAt) {
-    if (deployedAt<0) return capsuleBeta;
+double beta(double t,double deployedAt,const Shield& shield) {
+    // Unit capsule Cd, projected area equal to the ablating reference area.
+    // Keep the parachute area schedule fixed as mass is lost.
+    const double betaNow=capsuleBeta+(shield.ablator-Shield::fresh);
+    if (deployedAt<0) return betaNow;
     const double u=std::clamp((t-deployedAt)/openingTime,0.,1.);
     // Increase effective area gradually to avoid instantaneous opening loads.
-    return capsuleBeta*std::pow(canopyBeta/capsuleBeta,u);
+    return betaNow*std::pow(canopyBeta/capsuleBeta,u);
 }
 } // namespace
 
@@ -70,10 +73,13 @@ double EntryFlight::surface(Vec3 position,double ahead) const {
 void EntryFlight::telemetry(double elapsed) {
     dynamicPressure=atmosphere::pressure(altitude(),speed());
     const double flux=atmosphere::heating(altitude(),speed(),1.5);
-    heatLoad+=.5*(heatRate+flux)*elapsed;
+    const double mean=.5*(heatRate+flux);
+    const auto air=atmosphere::sample(altitude());
+    shield.advance(elapsed,mean,air.temperature,air.density);
+    heatLoad+=mean*elapsed;
     heatRate=flux;
     peakHeatRate=std::max(peakHeatRate,heatRate);
-    load=dynamicPressure/(beta(t,deployedAt)*standardGravity);
+    load=dynamicPressure/(beta(t,deployedAt,shield)*standardGravity);
     peakQ=std::max(peakQ,dynamicPressure);
     peakLoad=std::max(peakLoad,load);
 }
@@ -82,7 +88,7 @@ void EntryFlight::step() {
     // Classical RK4 with drag opposite the full 3D air-relative velocity.
     auto acceleration=[&](Vec3 x, Vec3 v, double time) {
         const double r=norm(x);
-        return earth::gravity(x)+atmosphere::drag(r-earthRadius,v-earth::spin(x),beta(time,deployedAt));
+        return earth::gravity(x)+atmosphere::drag(r-earthRadius,v-earth::spin(x),beta(time,deployedAt,shield));
     };
     const double oldTime=t, h=height();
     const auto x=state.position, v=state.velocity;
@@ -117,7 +123,7 @@ void EntryFlight::step() {
             phase=Phase::entry;
             rate=std::min(rate,32);
         }
-        if (phase==Phase::entry && nextHeight<=chuteHeight && speed()<=chuteSpeed) {
+        if (!shield.failed && phase==Phase::entry && nextHeight<=chuteHeight && speed()<=chuteSpeed) {
             phase=Phase::chute;
             deployedAt=t;
             rate=std::min(rate,16);

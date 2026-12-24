@@ -128,15 +128,20 @@ void stability() {
 }
 
 void overload() {
-    const auto low=analyze(Aircraft{},1,75,12,{}),high=analyze(Aircraft{},1,110,12,{});
+    // At 12 degrees the nonlinear wing now unloads enough for the tail
+    // to become critical. Stay inside the exactly linear interval for the
+    // independent bending calculation and test the tail separately.
+    const auto tail=analyze(Aircraft{},1,110,12,{}).stress;
+    check(tail.member==Member::tail && tail.failed(),"Nonlinear wing / tail load sharing");
+    const auto low=analyze(Aircraft{},1,75,7,{}),high=analyze(Aircraft{},1,120,7,{});
     check(low.stress.member==Member::wing && !low.stress.failed() &&
           high.stress.member==Member::wing && high.stress.failed(),"Root load threshold");
     // One half-wing carries half the total, acting at the centroid of its
     // tapered area, with the lift normal projected onto the local vertical.
     const double arm=6*(1+2*.38)/(3*(1+.38));
-    const double root=.5*atmosphere::pressure(0,110)*24*(.21+4.9*12*rad)*std::cos(12*rad)*arm;
+    const double root=.5*atmosphere::pressure(0,120)*24*(.21+4.9*7*rad)*std::cos(7*rad)*arm;
     check(std::abs(high.stress.ratio-root/205000)<1.e-12,"Root bending analytical load");
-    auto f=flight(110,12);
+    auto f=flight(120,7);
     f.advance(tick);
     check(f.stress.failed() && f.phase==PlaneFlight::Phase::crashed && f.y>0 &&
           f.strike==PlaneFlight::Strike::none,"Structural failure in free flight");
@@ -148,7 +153,7 @@ void overload() {
     const auto mount=analyze(extended,1,75,10,{}).stress;
     check(mount.member==Member::mount && mount.group==0 && mount.copy==0 &&
           mount.failed(),"Long boom root failure");
-    std::cout << "Wing root at 110 m/s " << root << " N m, ratios (75/110 m/s) "
+    std::cout << "Wing root at 120 m/s " << root << " N m, ratios (75/120 m/s) "
               << low.stress.ratio << ", " << high.stress.ratio << '\n';
 }
 }

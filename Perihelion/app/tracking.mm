@@ -286,6 +286,7 @@ NSString* name(const Atlas& a,int i) {
         if (a.plane) return @"Aircraft";
         if (a.entry) return @"Capsule";
         if (a.followedPiece()) return @"Debris";
+        if (a.orbitalPilot() && a.orbital->pilot.dock.joined) return @"Assembly";
         if (a.recoveryStage()) return @"Upper stage";
         return a.ascent?@"Launcher":a.ground?@"Hopper":@"Spacecraft";
     }
