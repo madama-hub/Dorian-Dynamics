@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Perihelion VERSION 0.44.1 LANGUAGES CXX)
+project(Perihelion VERSION 0.45.0 LANGUAGES CXX)
 include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -156,7 +156,7 @@ if(APPLE)
   set(CMAKE_OBJCXX_STANDARD_REQUIRED YES)
   add_library(mac_map app/display.mm app/atlas.mm app/station.mm app/fleet.mm app/mission_control.mm app/lunar.mm app/spacecraft.mm app/maneuver.mm
               app/ground.mm app/mission.mm app/spheres.cpp app/snapshot_file.mm app/checkpoint.mm
-              app/history.mm app/transport.mm
+              app/history.mm app/transport.mm app/pause_menu.mm
               app/builder.mm app/aviation.mm app/cockpit.mm app/aircraft_models.cpp app/attached.cpp app/placement.mm app/clearance.cpp app/tracking.mm app/map_models.mm app/lab.mm
               app/spaceport.mm app/flight_map.mm app/mesh.cpp app/models.cpp app/landscape.mm app/raster.cpp app/world.cpp app/gpu.mm
               app/effects.cpp app/weather.cpp app/lighting.cpp app/orbital_flight.mm)
@@ -178,7 +178,7 @@ if(APPLE)
     add_executable(clearance_tests app/tests/clearance.cpp)
     target_link_libraries(clearance_tests PRIVATE mac_map)
     add_test(NAME part_clearance COMMAND clearance_tests)
-    foreach(check IN ITEMS articulation lab orbit_control recovery station fleet construction outpost)
+    foreach(check IN ITEMS articulation lab orbit_control recovery station fleet construction outpost pause_menu flight_keys)
       add_executable(${check}_tests app/tests/${check}.mm)
       target_link_libraries(${check}_tests PRIVATE mac_map)
       add_test(NAME ${check} COMMAND ${check}_tests)

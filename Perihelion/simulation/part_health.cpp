@@ -104,14 +104,16 @@ void PartHealth::reset(const Rocket& d,int active) {
 
 void PartHealth::retain(const Rocket& d,int active) {
     // Staging deletes a subsequence. Rebuild the contact graph and axial
-    // positions, but preserve the exact thermal state of surviving skins.
+    // positions, preserving surviving temperatures and radial reactions.
     auto before=std::move(nodes);
     reset(d,active);
     auto it=before.begin();
     for (auto& p:nodes) {
         while (it!=before.end() && it->stage<active) ++it;
         if (it==before.end()) break;
-        p.temperature=it++->temperature;
+        p.temperature=it->temperature;
+        p.ratio=it->ratio;
+        ++it;
     }
 }
 
@@ -173,7 +175,7 @@ bool PartHealth::heat(double dt,double flux,double ambient,double density,Vec3 f
 }
 
 Stress PartHealth::evaluate(const Ascent& a,const RocketBody& body,const RocketLoads& loads,
-                            const RocketBody::Reactions& reactions) {
+                            const RocketBody::Reactions& reactions,double elapsed) {
     const auto& d=a.design;
     const int active=a.stage()-1;
     const Vec3 acceleration=(1./body.mass)*(loads.thrustForce+loads.aeroForce+a.jets.force);
@@ -196,8 +198,10 @@ Stress PartHealth::evaluate(const Ascent& a,const RocketBody& body,const RocketL
     const auto core=body.surfaces.front().point;
     bool includeCore=false;
     size_t mounted=1;
-    for (auto& p:nodes) if (p.kind>=Kind::fin)
-        p.ratio=reactions.surfaces[mounted++].ratio/p.strength();
+    for (auto& p:nodes) if (p.kind>=Kind::fin) {
+        const double demand=reactions.surfaces[mounted++].ratio/p.strength();
+        p.ratio=structure::response(p.ratio,demand,elapsed,structure::radialTau);
+    }
     size_t tank=0;
     while (tank<body.propellant.size() && body.propellant[tank].group<0) ++tank;
     for (auto it=nodes.rbegin();it!=nodes.rend();++it) {

@@ -2,6 +2,13 @@
 
 **Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
 
+## Runway and flight controls in 0.45
+
+- [Runway coordinates](Perihelion/simulation/runway.hpp) define the strip in metres from the launch pad. [Relief](Perihelion/simulation/relief.hpp) supplies terrain height. [Aircraft](Perihelion/simulation/aircraft.cpp) integrates wheel contact, forces and guidance. [Aviation](Perihelion/app/aviation.mm) handles launch, a practice approach and capture during an existing flight.
+- [Atlas](Perihelion/app/atlas.mm) commits the flight epoch at recovery. [Fleet](Perihelion/app/fleet.mm) samples ships on that clock. [Runway measurements](Perihelion/experiments/01-solar-system/RUNWAY45.md) show how the coordinates and velocity transform were checked.
+- [Mac input](Perihelion/app/main.mm) routes a key to the [menu](Perihelion/app/pause_menu.mm) first, then to [flight controls](Perihelion/app/flight_keys.hpp). [Cockpit](Perihelion/app/cockpit.mm) reads the live state. [Flight history](Perihelion/app/history.mm) records changes such as requesting a landing.
+- [Structural study](Perihelion/experiments/01-solar-system/STRUCTURE45.md) explains how each mount responds to force and torque, how a joint bends and which loads still cause immediate failure.
+
 ## Station operations and cameras in 0.44
 
 - In 0.44.1 [the orbital camera](Perihelion/app/tracking.mm) follows the rotating launch site. [Landscape](Perihelion/app/landscape.mm) draws the view in local metres. [World](Perihelion/app/world.cpp) and [ground contact](Perihelion/simulation/ground.cpp) share the elevation model. [Map tests](Perihelion/app/tests/tracking.mm) exercise the descent, building selection and return to orbit.

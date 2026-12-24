@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+
 namespace solar {
 struct Rocket;
 struct Aircraft;
@@ -22,6 +25,23 @@ struct Stress {
     bool failed() const { return ratio>=1.; }
     bool operator==(const Stress&) const = default;
 };
+
+namespace structure {
+// Independent ultimate force (N) and bending moment (N m) of a mount.
+// A short lever arm cannot protect a fastener from pure force.
+inline double mountLoad(double force,double moment,double forceLimit,double momentLimit) {
+    return std::max(force/forceLimit,moment/momentLimit);
+}
+
+// Exact integration of tau * dr/dt + r = demand for a held normalized
+// load over dt seconds. Unloading releases stress. A gross overload can
+// still tear through a mount in one step. All thresholds are design values.
+inline constexpr double aircraftTau=.055,radialTau=.18,rupture=1.6;
+inline double response(double previous,double demand,double dt,double tau) {
+    if (demand>=rupture) return demand;
+    return std::lerp(previous,demand,-std::expm1(-dt/tau));
+}
+} // namespace structure
 
 // Neutral pitch derivative dM/d(alpha) in N m per radian at zero
 // incidence, controls fixed. Negative slope is restoring.

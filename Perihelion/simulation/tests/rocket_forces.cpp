@@ -27,6 +27,21 @@ void boosters() {
     const auto force=wet.loads(wet.power,0,{});
     const double error=norm(force.thrustMoment-Vec3{0,expected,0});
     check(error<1e-8,"Booster line-of-thrust moment");
+    // At full thrust the axial fastener force is the booster's own
+    // thrust minus the share that accelerates its mass. Moving the root
+    // outboard changes the lever arm with no change to the axial load.
+    constexpr double axialLoad=450000.-6450000.*20000./442000.;
+    auto mounted=[](const RocketBody& b) {
+        RocketBody::Reactions details;
+        b.loads(b.power,0,{},{},{},1.,&details);
+        return details.surfaces[1].ratio;
+    };
+    auto longMount=r;
+    longMount.parts[0].offset=3.;
+    const double forceError=std::abs(mounted(wet)-axialLoad/2.4e6);
+    const double bendingError=std::abs(mounted(longMount.body())-(3+1.17)*axialLoad/5.5e6);
+    check(forceError<1.e-13 && bendingError<1.e-13,"Mount force and bending criteria");
+    std::cout << "Booster mount force and bending ratio errors " << forceError << ", " << bendingError << '\n';
     const auto c=centers(r);
     check(c.power==6450000 && !c.hasLift && std::abs(c.mass.z-lever*20000/442000)<1e-12 &&
           std::abs(c.thrust.z-lever*450000/6450000)<1e-12 && std::abs(c.thrust.y)<1e-12,

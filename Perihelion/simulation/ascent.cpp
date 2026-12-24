@@ -350,13 +350,13 @@ RocketLoads Ascent::loadDetails(const RocketBody& b,RocketBody::Reactions* detai
                      atmosphere::dragFactor(mach()),shift,details);
 }
 
-void Ascent::refreshLoads() {
+void Ascent::refreshLoads(double elapsed) {
     const auto b=body();
     RocketBody::Reactions details;
     const auto f=loadDetails(b,&details);
     load=norm(f.thrustForce+f.aeroForce+jets.force)/(mass()*g0);
     if (done()) return;
-    stress=parts.evaluate(*this,b,f,details);
+    stress=parts.evaluate(*this,b,f,details,elapsed);
     if (joint.ratio()>stress.ratio) stress={Member::stage,joint.ratio()};
     if (stress.failed()) {
         fail(Failure::structure);
@@ -692,7 +692,7 @@ void Ascent::step() {
         phase=Phase::coast;
     }
     thrust=commandedThrust();
-    refreshLoads();
+    refreshLoads(dt);
     if (steps%hz==0 || (done() && failure!=Failure::structure)) path.push_back(r);
 }
 

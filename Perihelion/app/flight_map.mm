@@ -29,14 +29,14 @@ double entryTime(const solar::EntryFlight& f) {
     return f.done() || f.phase==solar::EntryFlight::Phase::ready?f.seconds():f.elapsedNs()*1.e-9;
 }
 
-// Project a flat local exercise onto the sphere without interpreting a long
-// runway as gained altitude. Velocity is the derivative of this same map.
-template<class T>
-Sample local(const T& f,NSString* name,bool ready) {
+// Ground hops start at the rocket pad and point east. The runway has a
+// separate surveyed origin and points north.
+Sample hop(const solar::Ground& f) {
     const Vec3 base{R,f.x,-f.z},horizontal{0,f.vx,-f.vz};
     const auto up=unit(base);
     const auto v=f.vy*up+((R+f.y)/norm(base))*(horizontal-dot(horizontal,up)*up);
-    return {{(R+f.y)*up,v},name,f.seconds(),f.rates[f.rate],ready,f.paused,f.done(),true};
+    return {{(R+f.y)*up,v},@"Hop range",f.seconds(),f.rates[f.rate],
+            f.phase==solar::Ground::Phase::ready,f.paused,f.done(),true};
 }
 
 Sample read(const Atlas& a) {
@@ -69,8 +69,12 @@ Sample read(const Atlas& a) {
         return {f.time.displayCraft(),@"Orbital coast",f.seconds(),double(f.rate()),false,f.paused,
                 f.time.run().flight()->landed()};
     }
-    auto projected=a.plane?local(*a.plane,@"Aircraft",a.plane->phase==solar::PlaneFlight::Phase::ready):
-                           local(*a.ground,@"Hop range",a.ground->phase==solar::Ground::Phase::ready);
+    if (a.plane) {
+        const auto& f=*a.plane;
+        return {solar::earth::inertial(f.earthFixed(),earthTime(a)),@"Aircraft",f.seconds(),
+                f.rates[f.rate],f.phase==solar::PlaneFlight::Phase::ready,f.paused,f.done(),true};
+    }
+    auto projected=hop(*a.ground);
     projected.state=solar::earth::inertial(projected.state,earthTime(a));
     return projected;
 }
@@ -128,7 +132,7 @@ std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
     const double y=h-64;
     std::vector<Button> list{
         {Action::spacecraft,NSMakeRect(155,y,95,38),
-         a.flightTracking.target==tracking::vehicleId && a.orbitalPilot()?@"Inspect":@"Vehicle"},
+         a.flightTracking.target==tracking::vehicleId && (a.orbitalPilot() || a.plane)?@"Inspect":@"Vehicle"},
         {Action::orbitalMap,NSMakeRect(256,y,104,38),@"Flight   M"},
         {Action::fit,NSMakeRect(23,24,76,34),@"Earth"},
         {a.flightTracking.target==tracking::siteId?Action::mapEarth:Action::mapBase,
@@ -140,7 +144,7 @@ std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
         list.push_back({Action::slower,NSMakeRect(w*.5-95,24,36,34),@"−"});
         list.push_back({s.ready?Action::groundLaunch:Action::play,NSMakeRect(w*.5-55,24,110,34),
             s.ready?(a.entry?@"Deorbit":a.plane?@"Take off":@"Launch"):
-                [NSString stringWithFormat:@"%@   %g×",s.paused?@"Play":@"Pause",s.rate]});
+                [NSString stringWithFormat:@"%@   %g×",s.paused?@"Resume":@"Menu",s.rate]});
         list.push_back({Action::faster,NSMakeRect(w*.5+59,24,36,34),@"+"});
     }
     if (a.recoveryStage() && !a.transferActive()) {
@@ -296,7 +300,7 @@ void paths(const Atlas& a,const View& view,NSSize size,std::vector<NSRect> occup
     const auto sample=a.flightMap?read(a):Sample{a.time.displayCraft(),@"Spacecraft",0,1,false,
                                                  a.time.paused(),a.time.run().flight()->landed()};
     auto track=[&](Sample s,Color color,bool active,bool orbital) {
-        if (s.done || s.ready) return;
+        if (s.local || s.done || s.ready) return;
         // A live orbit resumes from its exact timeline anchor. During thrust
         // or descent, show the gravity-only continuation from the current fix.
         const auto g=orbital?clock(a).forecast():solar::coastArc(s.state,a.mapBodies());
@@ -397,7 +401,8 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
     for (auto x:{30.,30.+length/scale}) line(x,81,x,89,dim,.9,1.4);
     text(distance(length),42+length/scale,85,11,white,0,true);
     box(NSMakeRect(w*.5-127,70,254,31),15,panel,.85,.14);
-    text([NSString stringWithFormat:@"%@   ·   %.1f m/s",distance(norm(r)-R),norm(v)],w*.5,85,12,
+    text([NSString stringWithFormat:@"%@   ·   %.1f m/s",distance(a.plane?a.plane->height():norm(r)-R),
+         a.plane?a.plane->speed():norm(v)],w*.5,85,12,
          a.pilotingBooster()?coral:mint,.5,true,0,true);
     for (auto& b:buttons(a,s,size)) {
         const auto& rect=b.rect;

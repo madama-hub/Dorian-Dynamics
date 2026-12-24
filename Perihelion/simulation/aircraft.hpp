@@ -5,6 +5,7 @@
 #include "centers.hpp"
 #include "controls.hpp"
 #include "slosh.hpp"
+#include "runway.hpp"
 #include <array>
 #include <chrono>
 
@@ -74,16 +75,17 @@ struct Wheel {
 double wheelRadius(const Aircraft&,int index);
 perihelion::Vec3 wheelHub(const Aircraft&,int index,double extension=1.,double compression=.06);
 
-// Local, flat and windless. Forward is +X, up +Y and right +Z at launch.
+// Local dynamics in windless air. At Sage Flats +X is north, +Y up, +Z east.
 // Degrees: pitch nose up, bank right wing down, heading from +X toward +Z.
 struct PlaneFlight {
     enum class Phase { ready, roll, flying, landed, crashed, rollout };
     enum class Strike { none, wing, jet, tank, tail, gear };
-    static constexpr double runwayStart=-100,runwayEnd=2100,runwayHalfWidth=30;
+    static constexpr double runwayStart=runway::first,runwayEnd=runway::last,runwayHalfWidth=runway::halfWidth;
     static constexpr int hz=120;
     static constexpr std::array rates{.25,.5,1.,2.,4.,8.};
     PlaneFlight() : PlaneFlight(Aircraft{}) {}
     explicit PlaneFlight(Aircraft aircraft);
+    static PlaneFlight finalApproach(Aircraft design={});
 
     Aircraft design;
     Phase phase=Phase::ready;
@@ -91,6 +93,8 @@ struct PlaneFlight {
     // Guidance commands attitude hold. With guidance off the pilot can
     // command angles (sas) or actual elevator and aileron targets (!sas).
     bool paused=false,automatic=true,sas=true,stalled=false;
+    bool landingGuide=false;
+    bool fromApproach=false; // reset origin, independent of guidance takeover
     int rate=2;
     double x=0,y=0,z=0,vx=0,vy=0,vz=0;
     // Active rotations from body xyz into the local world. Euler angles
@@ -110,6 +114,9 @@ struct PlaneFlight {
     perihelion::Vec3 moment{}; // applied r × F including surfaces, N m (+roll, -yaw, +pitch)
     Deflection deflection{}; // actual angles in degrees, independent of targets
     Stress stress{};
+    // Right/left wing roots, tail, airframe, then each mount by group and copy.
+    using LoadResponse=std::array<double,4+2*maxAttachments>;
+    LoadResponse loadResponse{};
     double rudderTarget=0; // manual bias, +/-25 degrees
     int flapTarget=0; // 0, 15 or 30 degrees
     double throttle=1,fuel=0,thrust=0,lift=0,drag=0,alpha=0; // kg, N, degrees
@@ -119,7 +126,9 @@ struct PlaneFlight {
     double mass() const { return design.dryMass()+fuel; }
     bool done() const { return phase==Phase::landed || phase==Phase::crashed; }
     bool success() const { return phase==Phase::landed; }
-    bool onRunway() const { return x>=runwayStart && x<=runwayEnd && std::abs(z)<=runwayHalfWidth; }
+    bool onRunway() const { return runway::paved(x,z); }
+    double height() const; // resting gear datum above terrain in metres
+    perihelion::Tracer earthFixed() const { return runway::fixed({x,y,z},{vx,vy,vz}); }
     bool onWheels() const { return wheels[0].contact || wheels[1].contact || wheels[2].contact; }
 
     void launch();

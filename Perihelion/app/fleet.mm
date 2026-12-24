@@ -217,15 +217,15 @@ std::vector<Row> roster(const Atlas& a) {
     return result;
 }
 
-void prepareLaunch(Atlas& a) {
+void prepareLaunch(Atlas& a,bool wholeStep) {
     if (a.mapVehicle && a.time.run().inFlight()) park(a);
     if (a.fleet.empty() && !a.station) return;
-    // Launch starts from a whole world state. Wait for the next boundary
+    // Rocket launches need a whole world state. Wait for the next boundary
     // instead of moving a previously parked ship backwards in time.
     auto t=a.time.currentTicks();
     for (const auto& s:a.fleet) t=std::max(t,s.since);
     if (a.station) t=std::max(t,a.station->origin.at);
-    a.time.sampleAt(((t+step-1)/step)*step);
+    a.time.sampleAt(wholeStep?((t+step-1)/step)*step:t);
 }
 
 bool handle(Atlas& a,Action action) {

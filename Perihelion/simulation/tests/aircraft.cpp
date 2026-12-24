@@ -1,4 +1,5 @@
 #include "aircraft.hpp"
+#include "earth.hpp"
 #include <iostream>
 
 using namespace solar;
@@ -14,7 +15,76 @@ static std::string save(const PlaneFlight& f) {
     return w.bytes;
 }
 
+static PlaneFlight read(const std::string& bytes) {
+    StateReader r{bytes};
+    auto f=aircraftState::readFlight(r);
+    r.finish();
+    return f;
+}
+
+static void runwayChecks() {
+    PlaneFlight flight;
+    const auto fixed=flight.earthFixed();
+    // Recover pad-relative offsets using a ray through the local tangent
+    // plane. The drawing and the physics must agree on both thresholds.
+    check(std::abs(earthRadius*fixed.position.y/fixed.position.x+277.)<1e-8 &&
+          std::abs(earthRadius*fixed.position.z/fixed.position.x+520.)<1e-8 &&
+          std::abs(norm(fixed.position)-earthRadius)<1e-8,"Runway start location");
+    check(runway::paved(-85.,-17.) && runway::paved(1125.,17.) &&
+          !runway::paved(-85.01,0.) && !runway::paved(1125.01,0.) && !runway::paved(0.,17.01),
+          "Incorrect 1210 by 34 m pavement");
+    flight.x=534.; flight.z=3.; flight.y=72.;
+    flight.vx=66.; flight.vy=1.5; flight.vz=-1.;
+    auto inertial=[&](double dt) {
+        auto shifted=flight;
+        shifted.x+=dt*flight.vx; shifted.y+=dt*flight.vy; shifted.z+=dt*flight.vz;
+        return earth::inertial(shifted.earthFixed(),20940.+dt);
+    };
+    const auto now=inertial(0.);
+    auto diff=[&](double h) {
+        const auto v=(.5/h)*(inertial(h).position-inertial(-h).position);
+        return norm(v-now.velocity);
+    };
+    const auto coarse=diff(2.),fine=diff(1.);
+    check(coarse>3*fine && fine<2e-6,"Sage Flats rotating-frame velocity");
+    std::cout << "Position derivative error at 2 s and 1 s = " << coarse << " and " << fine << " m/s\n";
+
+    auto f=PlaneFlight::finalApproach();
+    check(f.fromApproach && f.landingGuide && !f.onWheels() && f.height()<f.y &&
+          f.height()>50 && save(read(save(f)))==save(f),"Initial approach record and relief");
+    auto manual=f;
+    manual.setStick(.1,0,0);
+    check(!manual.automatic && manual.fromApproach && read(save(manual)).fromApproach,
+          "Manual takeover lost reset origin");
+    f.advance(13500ms);
+    auto loaded=read(save(f));
+    check(loaded.paused && loaded.landingGuide,"Reopening an approach must preserve guidance");
+    loaded.paused=false;
+    loaded.advance(40s);
+    while (!f.onWheels() && !f.done() && f.seconds()<40.) f.advance(8333334ns);
+    check(f.onRunway() && f.phase==PlaneFlight::Phase::rollout && f.speed()>40 &&
+          f.touchdownSpeed>0 && f.touchdownSpeed<landingGears[f.design.gear].maxSink,
+          "Guided final missed the pavement or stopped on contact");
+    const double contact=f.x;
+    std::cout << "Approach first contact T+" << f.seconds() << " s, " << contact-runway::first
+              << " m past threshold, sink " << f.touchdownSpeed << " m/s\n";
+    f.advance(20s);
+    check(f.success() && f.onRunway() && f.x>contact+100. && f.speed()==0. &&
+          save(f)==save(loaded) && save(f)==save(read(save(f))),
+          "Final braking, paused continuation or parked aircraft record");
+    std::cout << "Stopped T+" << f.seconds() << " s, " << f.x-runway::first
+              << " m past threshold, peak tire sink " << f.touchdownSpeed << " m/s\n";
+
+    // A ridge away from the runway must be solid even above sea level.
+    auto ridge=PlaneFlight::finalApproach();
+    ridge.x=1800; ridge.z=1100; ridge.y=0;
+    ridge.y=-ridge.height()-.5;
+    ridge.advance(8333334ns);
+    check(ridge.y>5 && ridge.phase==PlaneFlight::Phase::crashed,"Aircraft flew through the hills");
+}
+
 int main() {
+    runwayChecks();
     PlaneFlight flight;
     flight.launch();
     flight.advance(8333334ns); // one 120 Hz step, at rest so q = 0

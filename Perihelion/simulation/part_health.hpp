@@ -35,7 +35,8 @@ struct PartHealth {
     // Mean flight conditions over one translation step, body +x toward nose.
     bool heat(double dt,double flux,double ambient,double density,perihelion::Vec3 flow,
               double thrustFraction);
-    Stress evaluate(const Ascent&,const RocketBody&,const RocketLoads&,const RocketBody::Reactions&);
+    Stress evaluate(const Ascent&,const RocketBody&,const RocketLoads&,
+                    const RocketBody::Reactions&,double elapsed);
     void write(StateWriter&) const;
     void read(StateReader&,const Rocket&,int active);
 };

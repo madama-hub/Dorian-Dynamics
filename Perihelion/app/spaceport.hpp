@@ -16,5 +16,4 @@ three::Transform exhibit(double seconds);
 const three::Mesh& shuttle();
 three::Transform route(double seconds);
 void hangar(three::Mesh&,three::Mesh& lights,bool aircraft);
-void field(three::Mesh&);
 }

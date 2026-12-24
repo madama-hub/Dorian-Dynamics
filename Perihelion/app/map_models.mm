@@ -90,6 +90,10 @@ struct Layer {
 }
 
 double span(const Atlas& a,int id) {
+    if (id==tracking::vehicleId && a.flightMap && a.plane) {
+        const auto& d=a.plane->design;
+        return std::max(solar::airframes[d.airframe].length,solar::wings[d.wing].span);
+    }
     if (id==tracking::vehicleId && a.flightMap && a.ascent && !a.recoveryStage() &&
         a.ascent->debris.pieces.empty()) {
         const auto p=a.ascent->displayPose().state.position;

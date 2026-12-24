@@ -330,13 +330,42 @@ void surfaceFrame(Atlas& a,int frame) {
     }
 }
 
+// One uncut sortie at 1.5 seconds of physics per second of video. The
+// aircraft receives two ordinary commands. Only the chase camera is animated.
+void runwayFrame(Atlas& a,int frame) {
+    constexpr int start=fps, capture=start+214; // 13.375 simulation seconds
+    if (!frame) {
+        a.perform(Action::spaceCenter);
+        a.perform(Action::buildPlane);
+        a.perform(Action::buildLaunch);
+        a.lights=true;
+    }
+    if (frame==start) a.perform(Action::groundLaunch);
+    if (frame>start) history::advance(a,nanoseconds(62'500'000));
+    if (frame==capture) {
+        a.perform(Action::landRunway);
+        if (!a.plane || !a.plane->landingGuide || a.plane->onWheels())
+            throw std::runtime_error("Runway hop missed liftoff");
+    }
+    const double t=double(frame)/fps;
+    auto ease=[t](double from,double to) {
+        const double x=std::clamp((t-from)/(to-from),0.,1.);
+        return x*x*(3.-2.*x);
+    };
+    const double side=ease(6.,11.)-ease(13.,18.);
+    a.chase={-.5*std::numbers::pi+.65*(1.-ease(0,5))+1.16*side,
+             .19-.13*side+.14*ease(16.,20.),.9+.20*side+.24*ease(16.,20.),0};
+    if (frame==20*fps-1 && (!a.plane->success() || !a.plane->onRunway()))
+        throw std::runtime_error("Runway hop did not stop on the strip");
+}
+
 int record(NSURL* output,std::string_view mode) {
     const bool dynamics=mode=="--dynamics",pilot=mode=="--pilot",docking=mode=="--docking";
     const bool station=mode=="--station",assembly=mode=="--assembly",outpost=mode=="--outpost";
-    const bool surface=mode=="--surface";
-    if (!mode.empty() && !dynamics && !pilot && !docking && !station && !assembly && !outpost && !surface)
+    const bool surface=mode=="--surface",runway=mode=="--runway";
+    if (!mode.empty() && !dynamics && !pilot && !docking && !station && !assembly && !outpost && !surface && !runway)
         throw std::runtime_error("Unrecognized movie type");
-    const int frameCount=station?32*fps:(assembly || docking || outpost || surface)?20*fps:(dynamics || pilot)?dynamicsFrames:frames;
+    const int frameCount=station?32*fps:(assembly || docking || outpost || surface || runway)?20*fps:(dynamics || pilot)?dynamicsFrames:frames;
     if ([NSFileManager.defaultManager fileExistsAtPath:output.path])
         throw std::runtime_error("Refusing to overwrite an existing movie");
     NSError* error=nil;
@@ -379,7 +408,8 @@ int record(NSURL* output,std::string_view mode) {
     try {
         for (int i=0;i<frameCount;++i) @autoreleasepool {
             const double screen=double(i)/fps;
-            if (surface) surfaceFrame(a,i);
+            if (runway) runwayFrame(a,i);
+            else if (surface) surfaceFrame(a,i);
             else if (outpost) outpostFrame(a,i);
             else if (assembly) assemblyFrame(a,i);
             else if (station) stationFrame(display,i);
@@ -438,7 +468,7 @@ int record(NSURL* output,std::string_view mode) {
 int main(int argc,char** argv) {
     @autoreleasepool {
         if (argc!=2 && argc!=3) {
-            std::cerr << "Usage: flight_film destination.mp4 [--dynamics|--pilot|--docking|--station|--assembly|--outpost|--surface]\n";
+            std::cerr << "Usage: flight_film destination.mp4 [--dynamics|--pilot|--docking|--station|--assembly|--outpost|--surface|--runway]\n";
             return 2;
         }
         auto url=[NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]]];

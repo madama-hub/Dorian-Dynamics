@@ -1,4 +1,5 @@
 #include "ground.hpp"
+#include "runway.hpp"
 #include "atmosphere.hpp"
 
 #include <algorithm>
@@ -16,6 +17,10 @@ double smooth(double t) {
 }
 
 double Ground::terrain(double x,double z) {
+    return runway::valley(x,z,ungraded(x,z));
+}
+
+double Ground::ungraded(double x,double z) {
     // Both concrete pads and the apron are level. Keep the original ridge
     // along the eastward hop and taper it to ground level on either side.
     const double dx=x-std::clamp(x,-125.,170.);
@@ -38,10 +43,8 @@ double Ground::terrain(double x,double z) {
     // the launch site. The same ground height feeds contact and rendering.
     const double east=x-campusEast;
     const double campus=std::max(std::abs(east)/221.,std::abs(z)/154.);
-    const double strip=std::max(std::abs(east-183.)/57.,std::abs(z)/760.);
-    const double shoulder=std::min(campus,strip);
-    if (shoulder>=1.55) return terrain;
-    return std::lerp(-.12,terrain,smooth((shoulder-1.)/.55));
+    const double parcel=std::lerp(-.12,terrain,smooth((campus-1.)/.55));
+    return parcel;
 }
 
 double Ground::horizontalSpeed() const { return std::hypot(vx,vz); }

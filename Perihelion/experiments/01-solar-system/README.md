@@ -2,6 +2,16 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.45 · Sage Flats runway
+
+From Sage Flats, press **A → Return → Space** with the stock plane. Press **L** when **Land 36** appears, around 13–14 seconds into the flight. The plane takes off, flares, touches down and brakes on the same runway. For a longer inbound flight choose **Final approach** in the aircraft hangar.
+
+**Esc** opens the pause menu over your current view. Choose **Resume**, **Controls**, **Action groups**, a file action, **Space Center** or **Quit Perihelion**. Space launches or stages a vehicle. Older flight studies describe the shortcuts of their release. Use the current bindings below.
+
+[Runway lesson](RUNWAY45.md) · [Vehicle controls](KEYS45.md) · [How structures flex and fail](STRUCTURE45.md)
+
+The application test `pause_menu` launches a stock aircraft, engages landing guidance at 13.4 s, saves and reloads in the air, then checks rewind and rollout. A separate final approach starts between planetary steps with three parked spacecraft. Recovery must preserve the fleet epoch exactly and the sampled position of the first ship to within 10 micrometres.
+
 ## Perihelion 0.44.1 · Ground and orbit
 
 [Zoom down to the working launch site](MAPS44.md) and back out through the lunar orbit. The same test checks apparent planet sizes, surface rotation, camera stability on rewind and selecting buildings from Tracking Station.
@@ -24,7 +34,7 @@
 
 ## Perihelion 0.40 · Docking, contact and vehicle systems
 
-[Start the assisted rendezvous](FLIGHT40.md), refuel, separate and rewind across docking. This release combines the planned 0.37–0.40 work. Run the independent studies on [compliant touchdown and fragment impacts](CONTACT40.md), [propellant and battery balance](RESOURCES40.md) and [fin damage, ablation and stall](DAMAGE40.md). From the repository root use `open -n Perihelion/Perihelion.app --args --docking` then **Space**.
+[Start the assisted rendezvous](FLIGHT40.md), refuel, separate and rewind across docking. This release combines the planned 0.37–0.40 work. Run the independent studies on [compliant touchdown and fragment impacts](CONTACT40.md), [propellant and battery balance](RESOURCES40.md) and [fin damage, ablation and stall](DAMAGE40.md). From the repository root use `open -n Perihelion/Perihelion.app --args --docking` then **Resume**.
 
 ## Perihelion 0.36 · Flight on a rotating Earth
 
@@ -78,7 +88,7 @@ The [3D flight renderer](CONTINUOUS-FLIGHT.md#026-graphics-pass) now shows cloud
 
 ## Perihelion 0.26 · Save and resume
 
-**W → ⌘S** saves a stack. **⌘S** during launch saves the mission. Quit in flight, reopen the app, choose **File → Resume Last Flight** and press **Space**. [The restart study](../../app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) compares separate writer and reader processes with an uninterrupted flight through staging, orbital coast and terrain contact.
+**W → ⌘S** saves a stack. **⌘S** during launch saves the mission. Quit in flight, reopen the app, choose **File → Resume Last Flight** and choose **Resume**. [The restart study](../../app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) compares separate writer and reader processes with an uninterrupted flight through staging, orbital coast and terrain contact.
 
 ## Perihelion 0.25 · Build and fly in 3D
 
@@ -122,7 +132,7 @@ Use F and S to change speed, J to rewind and ⌘S / ⌘O to save and open simula
 
 ## Perihelion 0.2 · Explore the orbit
 
-Double-click **Perihelion.app** in the Perihelion folder. Drag the background to change viewing angle, scroll to zoom and press Space to pause. The [interactive guide](../../app/README.md) explains the camera and timing. The [project tour](../../../STRUCTURE.md) shows how the viewer and the experiment share one solver.
+Double-click **Perihelion.app** in the Perihelion folder. Drag the background to change viewing angle, scroll to zoom and press Esc for the pause menu. The [interactive guide](../../app/README.md) explains the camera and timing. The [project tour](../../../STRUCTURE.md) shows how the viewer and the experiment share one solver.
 
 ## Perihelion 0.1 · A circular binary
 

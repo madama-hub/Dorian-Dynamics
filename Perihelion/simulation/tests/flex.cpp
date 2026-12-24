@@ -32,6 +32,11 @@ Ascent resume(const Ascent& original) {
 }
 
 void oscillator() {
+    // At equilibrium with the damper stationary, M = k * theta.
+    FlexJoint held;
+    for (int i=0;i<64*24;++i) held.advance(1./64.,1.2e7,0.,8.e6,8.e6);
+    check(std::abs(held.pitch-.05)<1.e-12 && !held.failed(),"Interstage static compliance");
+    std::cout<<"Held 12 MN m, bend "<<held.pitch<<" rad, error "<<std::abs(held.pitch-.05)<<" rad\n";
     // Independent forced response for M(t)=A sin(w t), from rest. Sum the
     // sinusoidal particular solution and the decaying homogeneous solution.
     constexpr double inertia=8e6,w=4.,amplitude=1e6,k=FlexJoint::stiffness;

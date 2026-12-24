@@ -326,7 +326,7 @@ static void standardParts(Mesh& m,const solar::Aircraft& d,clearance::detail::So
         foil(m,root,tip,{0,1,0},wing.area/(.69*wing.span),.38,teal,solids!=nullptr,
              {{.16,.54,-def.flap,0x4583b5},{.565,.935,s*def.aileron,0xffac41}});
         capture(clearance::wing,s);
-        m.box(tip,{.17,.094,.086},finish::lamp(s>0?0x37ebb1:0xff5446));
+        m.box(tip,{.17,.094,.086},s>0?0x237966:0x9d312d);
         // A tank close to the wing rides on that wing. A separately
         // positioned tank stays attached by its own fuselage beam.
         const bool onWing=std::abs(d.tankStation-d.wingStation)*L<=.25;
@@ -398,84 +398,15 @@ void landingGear(Mesh& m,const solar::PlaneFlight& f) {
     }
 }
 
-void airfield(Mesh& m) {
-    using Run=solar::PlaneFlight;
-    auto patch=[&](double x,double z,double dx,double dz,Color c,double y=.03) {
-        m.quad({x-dx/2,y,z-dz/2},{x-dx/2,y,z+dz/2},{x+dx/2,y,z+dz/2},{x+dx/2,y,z-dz/2},c);
-    };
-    const double start=Run::runwayStart,end=Run::runwayEnd;
-    patch(210,-97,410,142,0x939fa1,.005);
-    patch(1000,0,end-start,65,0x636e72,.01);
-    patch(1000,0,end-start,2*Run::runwayHalfWidth,0x37414a,.015);
-    for (double x=start+88;x<end-70;x+=44) patch(x,0,20,.46,pearl);
+void lights(Mesh& m,const solar::PlaneFlight& f) {
+    const Layout a{f.design};
     for (double s:{-1.,1.}) {
-        patch(1000,29*s,end-start,.6,pearl);
-        patch(1000,26*s,end-start,2.4,0x3e474f,.018);
-        for (double x=start;x<=end;x+=50) {
-            // Crossed light panels stay visible from either approach,
-            // without two full closed boxes for each subpixel fixture.
-            const V at{x,.05,31*s},top{0,.32,0};
-            const Color tint=x<0||x>2000?ember:0xb1faff;
-            for (V d:{V{.23,0,0},V{0,0,.23}})
-                m.quad(at-d,at+d,at+d+top,at-d+top,tint);
-        }
-        // The local runway runs east and west. Paint its two designators
-        // in approach coordinates so each is upright from the threshold.
-        auto digit=[&](double z,int value) {
-            constexpr int masks[]{0x3f,0,0x5b,0,0,0,0,0x07,0,0x6f};
-            auto segment=[&](int bit,double x,double offset,double dx,double dz) {
-                if (masks[value]&(1<<bit))
-                    patch(1000+s*(1046-x),-s*(z+offset),dx,dz,pearl);
-            };
-            for (int i=0;i<3;++i) segment(i==0?0:i==1?6:3,7.5-7.5*i,0,1.5,6);
-            for (int i=0;i<4;++i)
-                segment(i==0?1:i==1?2:i==2?5:4,i%2?-3.75:3.75,i<2?2.25:-2.25,7.5,1.5);
-        };
-        digit(-4.4,s<0?0:2);
-        digit(4.4,s<0?9:7);
-        // Differential rubber wear in the touchdown zones. The lines are
-        // broken on purpose, with fixed spacing independent of flight time.
-        for (int i=0;i<8;++i) for (double side:{-1.,1.}) {
-            const double z=side*(1.22+.61*i);
-            patch(1000+(738+28*std::sin(12.*i))*s,z,247+73*std::cos(2.*i),
-                  .54,0x303a44,.019);
-            patch(1000+(802+35*std::cos(14.*i))*s,z+.07,114+40*std::sin(4.*i),
-                  .26,0x28313b,.021);
-        }
-        for (double z=-22;z<=22;z+=4) if (std::abs(z)>2)
-            patch(1000+s*1075,z,27,1.8,pearl);
-        for (double z:{-11.,11.}) {
-            patch(1000+880*s,z,37,5.3,pearl);
-            for (double a:{670.,520.,370.}) patch(1000+a*s,z,23,1.6,pearl);
-        }
+        if (f.stress.failed() && f.stress.member==solar::Member::wing && f.stress.copy==int(s<0)) continue;
+        m.box({a.wingX-a.span*a.sweep,a.y+.18,s*a.span},
+              {.24,.13,.14},s>0?0x45ffbc:0xff5246);
     }
-    for (double x:{55.,250.,375.}) patch(x,-51,.32,43,0xf4bf53,.025);
-    for (double x:{66.,246.,354.}) {
-        m.box({x,8,-118},{76,16,65},alloy);
-        m.box({x,16.3,-118},{78,.7,67},slate);
-        m.box({x,7,-85.35},{58,14,.4},navy);
-        for (double u=-24;u<28;u+=8) {
-            m.box({x+u,6.6,-85},{7.8,13,.4},u==0?slate:0x7d93a7);
-            m.box({x+u,9,-84.74},{7.4,1.2,.2},glass);
-        }
-        m.box({x,14.4,-85.1},{76,.85,1},ember);
-    }
-    m.box({148,4,-94},{37,8,26},pearl);
-    auto tower=[&](double a,double b,double r,double t,Color c){
-        m.cylinder({148,a,-94},{148,b,-94},r,t,c,8);
-    };
-    tower(8,29,6,4.7,alloy);
-    tower(29,32,5,10,navy);
-    tower(32,37,9.3,10.4,glass);
-    tower(37,38,11,11,pearl);
-    tower(38,45,.28,.14,ember);
-    tower(45,45.55,.39,.39,0xff6742);
-    for (double x:{-55.,130.,590.,1900.}) {
-        m.beam({x,0,49},{x,6.6,49},.079,pearl);
-        for (int i=0;i<5;++i)
-            m.cylinder({x+.66*i,6.55-.24*i,49},{x+.66*(i+1),6.31-.24*i,49},
-                       .48-.061*i,.419-.061*i,i%2?pearl:ember,8);
-    }
+    if (f.gearExtension>.98)
+        m.box({.29*a.L,a.y-.33,0},{.21,.13,.22},0xfff8d3);
 }
 } // namespace viewer::aviation
 

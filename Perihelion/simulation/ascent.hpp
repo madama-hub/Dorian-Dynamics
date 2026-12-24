@@ -16,7 +16,7 @@ namespace flightState { struct Private; }
 // One two-axis mode at each interstage. Angles in radians, rates in rad/s.
 // Positive pitch bends the upper stack toward body +Y, yaw toward +Z.
 struct FlexJoint {
-    static constexpr double stiffness=3.e8, damping=.16, limit=3.e7; // N m/rad, fraction critical, N m
+    static constexpr double stiffness=2.4e8, damping=.22, limit=3.e7; // N m/rad, fraction critical, N m
     double pitch=0,yaw=0,pitchRate=0,yawRate=0;
     double moment=0; // resultant spring and damper moment, N m
     double angle() const { return std::hypot(pitch,yaw); }
@@ -137,7 +137,7 @@ private:
     double commandedThrust(bool legacy=false) const;
     Attitude turn(RocketBody body,perihelion::Vec3 midV,double density,double dragFactor,
                   double pressureAtm,Deflection& midDeflection,perihelion::Vec3& jetImpulse);
-    void refreshLoads();
+    void refreshLoads(double elapsed=0.);
     RocketLoads loadDetails(const RocketBody&,RocketBody::Reactions*) const;
     void readAngles();
     void step();

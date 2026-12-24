@@ -87,11 +87,18 @@ Frame frame(const Atlas& a) {
             f.controls=s.deflection;
             if (s.stress.failed()) f.damage=s.stress;
             f.time=s.seconds();
+            // The gear datum and the map use the same body-fixed point.
+            // Convert the aircraft north/up/east basis to east/up/south.
+            const auto fixed=s.earthFixed();
+            f.place.up=normalized(fixed.position);
+            f.place.east=normalized(cross3({0,0,1},f.place.up));
+            f.place.south=cross3(f.place.east,f.place.up);
             f.place.altitude=s.y;
+            const auto axis=[](V d){ return V{d.z,d.y,-d.x}; };
             const auto center=s.centers().mass;
-            f.focusOffset=V{s.x,s.y,s.z}+center;
-            f.pose=aircraftPose({s.x,s.y,s.z},s.orientation,0);
-            f.pose.base=f.focusOffset-s.orientation.rotate(center);
+            f.focusOffset=V{0,s.y,0}+axis(center);
+            const auto p=aircraftPose({},s.orientation,0);
+            f.pose={f.focusOffset-axis(s.orientation.rotate(center)),axis(p.x),axis(p.y),axis(p.z)};
         }
         return f;
     }
@@ -341,7 +348,7 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     pitch=std::max(pitch,minPitch);
     const V back={std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch)};
     V eye=target+distance*back;
-    if (a.assembling() || aircraft) {
+    if (a.assembling()) {
         eye.y=std::max(.4,eye.y);
         if (a.airframe) eye.y=std::min(eye.y,55.);
     } else if (f.place.altitude<8000) {
@@ -718,6 +725,16 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
     if (f.place.altitude<110) buffer.draw(*ship,pose,Paint::shadow);
     buffer.draw(*ship,pose);
     if (!exhaust.faces.empty()) buffer.draw(exhaust,pose,Paint::exhaust);
+    if (a.lights && f.rocket && !a.assembling()) {
+        // Put the beacon and position lights directly on the live mesh.
+        // This follows staging and custom diameters without another body model.
+        for (auto direction:{V{0,1,0},V{-1,0,0},V{1,0,0}}) {
+            V tip{};
+            for (const auto& face:ship->faces)
+                for (auto p:{face.a,face.b,face.c}) if (dot3(p,direction)>dot3(tip,direction)) tip=p;
+            flash.box(tip,{.26,.26,.26},direction.x<0?0xff594c:direction.x>0?0x45ffbc:0xfff8d3);
+        }
+    }
     if (!flash.faces.empty()) buffer.draw(flash,pose,Paint::glow);
 }
 
@@ -737,47 +754,11 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
         buffer.draw(room.lights,t,Paint::glow);
         if (a.blueprint) return vehicle(buffer,a,f);
     }
-    if (!f.mapTerrain && (a.airframe || a.plane)) {
-        if (!a.airframe) {
-            if (below) buffer.weather(air);
-            static const Mesh runway=[] { Mesh m; spaceport::field(m); return m; }();
-            buffer.draw(runway,{},Paint::terrain);
-            if (!below) buffer.weather(air);
-        }
-        auto design=a.airframe?*a.airframe:a.plane->design;
-        if (a.airframe && a.layout && a.layout->ghost) design.parts.push_back(*a.layout->ghost);
-        static thread_local std::optional<solar::Aircraft> cached;
-        static thread_local solar::Deflection controls{};
-        static thread_local solar::Stress damage{};
-        static thread_local Mesh airplane;
-        static thread_local bool withGear=false;
-        const bool stationary=bool(a.airframe);
-        if(cached!=design || controls!=f.controls || damage!=f.damage || withGear!=stationary) {
-            airplane.clear();
-            aviation::airplane(airplane,design,f.controls,f.damage,stationary);
-            cached=design;
-            controls=f.controls;
-            damage=f.damage;
-            withGear=stationary;
-        }
-        // Wheel rotation changes much faster than the aerodynamic skin.
-        // Rebuild only the three legs while taxiing on fixed controls.
-        static thread_local Mesh legs;
-        if (!stationary) {
-            legs.clear();
-            aviation::landingGear(legs,*a.plane);
-            if (f.place.altitude<500) buffer.draw(legs,f.pose,Paint::shadow);
-            buffer.draw(legs,f.pose);
-        }
-        if (f.place.altitude<500) buffer.draw(airplane,f.pose,Paint::shadow);
-        buffer.draw(airplane,f.pose);
-        return;
-    }
     // From below the cloud deck, mountains must occlude the clouds.
-    if (below) buffer.weather(air);
+    if (!a.airframe && below) buffer.weather(air);
     buffer.draw(ground,f.ground,Paint::terrain);
-    if (!below) buffer.weather(air);
-    if (f.place.body==3) {
+    if (!a.airframe && !below) buffer.weather(air);
+    if (f.place.body==3 && !a.airframe) {
         const auto up=world::downrangeUp();
         if (norm(f.place.up-up)*solar::earthRadius<45000.) {
             const auto east=V{-up.y,up.x,0};
@@ -835,6 +816,41 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
             landing.base=pose.apply({90,0,0});
             buffer.draw(site.landing,landing);
         }
+    }
+    if (a.airframe || a.plane) {
+        auto design=a.airframe?*a.airframe:a.plane->design;
+        if (a.airframe && a.layout && a.layout->ghost) design.parts.push_back(*a.layout->ghost);
+        static thread_local std::optional<solar::Aircraft> cached;
+        static thread_local solar::Deflection controls{};
+        static thread_local solar::Stress damage{};
+        static thread_local Mesh airplane;
+        static thread_local bool withGear=false;
+        const bool stationary=bool(a.airframe);
+        if(cached!=design || controls!=f.controls || damage!=f.damage || withGear!=stationary) {
+            airplane.clear();
+            aviation::airplane(airplane,design,f.controls,f.damage,stationary);
+            cached=design;
+            controls=f.controls;
+            damage=f.damage;
+            withGear=stationary;
+        }
+        // Wheel rotation changes much faster than the aerodynamic skin.
+        // Rebuild only the three legs while taxiing on fixed controls.
+        static thread_local Mesh legs;
+        if (!stationary) {
+            legs.clear();
+            aviation::landingGear(legs,*a.plane);
+            if (f.place.altitude<500) buffer.draw(legs,f.pose,Paint::shadow);
+            buffer.draw(legs,f.pose);
+        }
+        if (f.place.altitude<500) buffer.draw(airplane,f.pose,Paint::shadow);
+        buffer.draw(airplane,f.pose);
+        if (!stationary && a.lights) {
+            Mesh lamps;
+            aviation::lights(lamps,*a.plane);
+            buffer.draw(lamps,f.pose,Paint::glow);
+        }
+        return;
     }
     if (!a.exploring && !a.atCenter() && (!f.mapTerrain || f.rocket || f.hopper)) vehicle(buffer,a,f);
 }
@@ -1015,7 +1031,7 @@ static void drawWorld(const Atlas& a,NSSize size,const View* map) {
     const auto begin=Clock::now();
     Frame f=map?Frame{}:frame(a);
     f.mapTerrain=map!=nullptr;
-    const auto& bodies=map?a.mapBodies():a.orbital?a.orbital->time.run().state().bodies():a.bodies();
+    const auto& bodies=map?a.mapBodies():a.plane?flightMap::bodies(a):a.orbital?a.orbital->time.run().state().bodies():a.bodies();
     const double t=flightMap::earthTime(a);
     auto fixed=[&](V p){return solar::earth::rotate(p,-t);};
     const V campus{solar::earthRadius,solar::Ground::campusEast,0};
@@ -1033,7 +1049,7 @@ static void drawWorld(const Atlas& a,NSSize size,const View* map) {
     // Put the live launch vehicle into the terrain depth buffer, with
     // the same stage, steering and plume as its flight camera. Convert
     // its body axes into this eye's tangent basis, not the rocket's.
-    if (map && (a.ascent || a.ground) && !a.orbital && !a.entry && norm(observer-campus)<1.e5) {
+    if (map && (a.plane || ((a.ascent || a.ground) && norm(observer-campus)<1.e5)) && !a.orbital && !a.entry) {
         auto flight=frame(a);
         if (!flight.follow() && !flight.recovery && flight.debris.pieces.empty()) {
             const auto view=f.place;
@@ -1042,6 +1058,7 @@ static void drawWorld(const Atlas& a,NSSize size,const View* map) {
             };
             const auto& p=flight.pose;
             const auto origin=f.local(solar::earthRadius*(flight.place.up-view.up));
+            flight.focusOffset=origin+axis(flight.focusOffset);
             flight.pose={origin+axis(p.base),axis(p.x),axis(p.y),axis(p.z)};
             flight.place=view;
             flight.mapTerrain=true;
@@ -1053,7 +1070,7 @@ static void drawWorld(const Atlas& a,NSSize size,const View* map) {
         map->cx*scale,(size.height-map->cy)*scale}:camera(a,f,w,h,scale);
     V solarDirection=normalized(bodies[0].position-bodies[f.place.body].position);
     if (f.place.body==3) solarDirection=solar::earth::rotate(solarDirection,-flightMap::earthTime(a));
-    const bool studio=!map && (a.assembling() || a.atCenter() || a.plane);
+    const bool studio=!map && (a.assembling() || a.atCenter());
     auto sky=atmosphere(f.place,studio?normalized({-.5,.81,.38}):f.local(solarDirection));
     if (a.assembling()) { sky.air=0; sky.stars=0; }
     sky.terrestrial=f.place.body==3;
@@ -1076,7 +1093,7 @@ static void drawWorld(const Atlas& a,NSSize size,const View* map) {
         sky.shadowRadius=.5*norm(delta)+std::max(a.orbital->pilot.dock.assembly.chaserTurns()?65.:12.,.5*f.size+1.);
     }
     static const Mesh empty;
-    const auto& field=!map && (a.assembling() || a.plane)?empty:world::terrain(f.place,f.ground);
+    const auto& field=!map && a.assembling()?empty:world::terrain(f.place,f.ground);
     const auto terrainDone=Clock::now();
     static thread_local Weather air;
     static thread_local GPU gpu;
@@ -1138,7 +1155,7 @@ void drawExplorer(const Atlas& a,NSSize size,Action hovered) {
     text([NSString stringWithUTF8String:solar::initial[a.selected].name],26,size.height-68,24,white,0,false,0,true);
     auto rect=exitRect(size);
     box(rect,7,hovered==Action::exitGround?0x30556c:0x102336,.95);
-    text(@"Return    Esc",NSMidX(rect),NSMidY(rect),13,white,.5);
+    text(@"Return",NSMidX(rect),NSMidY(rect),13,white,.5);
     text(a.selected>=5 && a.selected<=8?@"Giant planet  /  illustrative solid proxy only":
         @"Illustrative terrain  /  solid surface",28,52,15,white);
     text(@"Drag to orbit     Scroll to zoom     Shift-drag to lift     C to recenter",28,26,12,cyan);

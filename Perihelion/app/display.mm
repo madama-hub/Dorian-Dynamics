@@ -573,11 +573,11 @@ void controls(const Display& display, NSSize size) {
         text(@"Flight controls",cx-194,cy+180,21,white,0,false,0,true);
         text(@"?   /   CLOSE",cx+194,cy+180,10,cyan,1,true);
         NSArray* names = @[@"Orbit the camera",@"Pan",@"Zoom",@"Follow a body",
-            @"Center on the system",@"Restore view",@"Play forward / pause",@"Rewind / pause",
+            @"Center on the system",@"Restore view",@"Pause menu",@"Rewind / pause",
             @"Step back / forward",@"Slower / faster",@"Seek through history",
             @"Save / open snapshot",@"Paths / labels",@"Hide interface",@"Restart run",@"Edit / new binary",@"Add body",@"Gravity direction and magnitude",@"Solar System"];
         NSArray* keys = @[@"Drag  /  arrows",@"Shift-drag  /  right drag",@"Scroll  /  pinch  /  + −",
-            @"Click  /  1–9",@"0",@"R",@"Space",@"J",@",  /  .",@"S  /  F",@"Drag timeline",
+            @"Click  /  1–9",@"0",@"R",@"Esc",@"J",@",  /  .",@"S  /  F",@"Drag timeline",
             @"⌘ S  /  ⌘ O",@"T  /  L",@"H",@"Return",@"E",@"B",@"G",@"P"];
         for (NSUInteger i=0;i<names.count;++i) {
             const double y=cy+144-i*19;
@@ -606,7 +606,8 @@ void Display::draw(NSSize size) const {
         if (atlas->testingControls) lab::draw(*atlas,size,hovered);
         else if (atlas->assembling()) placement::draw(*atlas,size,hovered);
         if (notice) {
-            const double x=size.width*.5,y=atlas->surface()?131:244;
+            const double x=size.width*.5,y=atlas->flyingView() && !atlas->flightMap?
+                size.height-(atlas->tape.visible?220:130):atlas->surface()?131:244;
             box(NSMakeRect(x-200,y-15,400,30),10,0x0d1724,.98,.18);
             text(notice,x,y,12,cyan,.5,false,0,true);
         }

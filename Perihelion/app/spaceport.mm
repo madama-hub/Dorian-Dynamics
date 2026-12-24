@@ -328,11 +328,52 @@ Campus buildSite() {
         m.cylinder(v+V{0,-.09,0},v+V{0,height,0},radius,radius,c,64);
     };
     // Offset runway and taxiway. The roundabout branches to four sites.
-    stripe(183,0,34,1210,asphalt,.01);
-    for(double x:{167.,199.}) stripe(x,0,.32,1200,ice);
-    for(int k=-23;k<=23;++k) stripe(183,k*25.,.42,14,ice);
-    for(double s:{-1.,1.}) for(int i=0;i<8;++i)
-        stripe(170.75+i*3.5,s*580.,2.1,25,ice);
+    constexpr double axis=solar::runway::campusOffset;
+    constexpr double half=solar::runway::halfWidth,length=solar::runway::halfLength;
+    // Embed the pavement in the same Earth-fixed projection as the
+    // wheel contact patches. Dividing long edges limits the spherical
+    // chord error and avoids a single triangle spanning the camera.
+    auto strip=[&](double x,double z,double width,double depth,Color color,double paint=.014) {
+        auto point=[&](double dx,double south) {
+            const auto body=solar::runway::fixed({solar::runway::startSouth-south,paint,x-axis+dx}).position;
+            return V{body.y-solar::Ground::campusEast,body.x-solar::earthRadius,-body.z};
+        };
+        const int panels=int(std::ceil(depth/40.));
+        for (int i=0;i<panels;++i) {
+            const double a=z+depth*(double(i)/panels-.5),b=z+depth*(double(i+1)/panels-.5);
+            m.quad(point(-width/2,a),point(-width/2,b),point(width/2,b),point(width/2,a),color);
+        }
+    };
+    strip(axis,0,2*half,2*length,asphalt,0.);
+    for(double s:{-1.,1.}) {
+        const double edge=axis+s*(half-1.);
+        strip(edge,0,.32,2*length-10,ice);
+        for(int k=-20;k<=20;++k) {
+            const V post{axis+s*(half+1.5),0,k*29.5};
+            m.box(post,{.19,.46,.19},dark);
+            m.box(post+V{0,.28,0},{.24,.15,.24},finish::lamp(std::abs(k)==20?0x42ff9b:0xfff4ce));
+        }
+        for(int i=0;i<8;++i) strip(axis+(i-3.5)*3.5,s*(length-25.),2.1,25,ice);
+        for(double end:{-1.,1.}) strip(axis+7.*s,end*(length-115.),2.8,24,ice);
+    }
+    // The 36 end faces north. Rotate both digits at the reciprocal 18
+    // end so the pilot always reads them upright on final.
+    auto number=[&](double end,int slot,unsigned segments) {
+        const double x=axis+end*slot*4.5;
+        auto bar=[&](int bit,double dx,double dz,double w,double d) {
+            if (segments&(1u<<bit)) strip(x+end*dx,end*(length-57.+dz),w,d,ice);
+        };
+        bar(0,0,-8,6,1.3);
+        bar(1,2.4,-4,1.2,6.7);
+        bar(2,2.4,4,1.2,6.7);
+        bar(3,0,8,6,1.3);
+        bar(4,-2.4,4,1.2,6.7);
+        bar(5,-2.4,-4,1.2,6.7);
+        bar(6,0,0,6,1.3);
+    };
+    number(1,-1,0x4f); number(1,1,0x7d);
+    number(-1,-1,0x06); number(-1,1,0x7f);
+    for(int k=-21;k<=21;++k) strip(axis,k*25.,.42,14,ice);
     stripe(145,82,44,18,concrete,-.03);
     stripe(145,82,44,.64,amber,.05);
     for(double z:{74.,90.}) stripe(145,z,44,.21,ice,.05);
@@ -824,56 +865,4 @@ void hangar(Mesh& m,Mesh& lights,bool aircraft) {
     }
 }
 
-void field(Mesh& m) {
-    // Flat and level by construction, like the aircraft contact model.
-    auto parcel=[&](double x,double z,double w,double d,Color c,double y) {
-        m.quad({x,y,z},{x,y,z+d},{x+w,y,z+d},{x+w,y,z},c);
-    };
-    parcel(-48000,-48000,96000,96000,0x536c50,-.45);
-    // Seeded irregular parcels and tree lines replace the repeating grid.
-    // This local scenery has no influence on the windless flight model.
-    unsigned seed=30;
-    auto unit=[&](){seed=1664525u*seed+1013904223u; return (seed>>8)/16777216.;};
-    constexpr std::array<Color,9> crops{0x75814b,0x586e43,0x909151,0x6d8046,0x706d45,
-                                       0x857347,0x637953,0x8d8251,0x546a45};
-    for (double z=-8500;z<8500;) {
-        const double d=205+490*unit();
-        for (double x=-8500;x<8500;) {
-            const double w=160+740*unit();
-            const auto color=crops[int(unit()*crops.size())];
-            parcel(x,z,w-8,d-7,color,-.24);
-            if (std::abs(z)<2600 && std::abs(x)<3700) {
-                // Furrows, narrow headlands and occasional access roads.
-                const int n=6+int(9*unit());
-                for (int i=0;i<n;++i)
-                    parcel(x+8+i*(w-22)/n,z+12,.45*(w-22)/n,d-32,color+0x040502,-.17);
-                if (unit()<.46 && (std::abs(z)>300 || x < -1100 || x>2300)) {
-                    for (int i=0;i<14;++i) {
-                        const double dx=x+12+(w-30)*i/14.,r=4+3*unit();
-                        const V p{dx,0,z-3};
-                        const V crown=p+V{0,6+6*unit(),0};
-                        const auto tint=unit()<.5?0x314d37u:0x465b36u;
-                        for (int j=0;j<5;++j) {
-                            auto edge=[&](double a){return p+V{r*std::cos(a),0,r*std::sin(a)};};
-                            m.tri(edge(j*tau/5),crown,edge((j+1)*tau/5),tint);
-                        }
-                    }
-                }
-            }
-            x+=w;
-        }
-        if (unit()<.42) parcel(-8500,z-6,17600,5,0xa09271,-.13);
-        z+=d;
-    }
-    parcel(-330,-211,2660,408,0x657947,-.10);
-    for (int i=0;i<31;++i) parcel(-327+i*86,-206,43,398,0x697d4a,-.08);
-    parcel(-188,97,2400,7,0x877d66,-.04);
-    parcel(-89,-65,2190,16,0x566066,-.03);
-    parcel(-89,-57,2190,.28,0xffbb4e,-.01);
-    for(double x:{-88.,510.,1080.,1570.,2084.}) {
-        parcel(x,-65,16,36,0x566066,-.02);
-        parcel(x+8,-57,.28,28,0xffbb4e,-.007);
-    }
-    aviation::airfield(m);
-}
 } // namespace viewer::spaceport

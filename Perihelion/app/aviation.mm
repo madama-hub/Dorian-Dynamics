@@ -4,6 +4,8 @@
 #include "lab.hpp"
 #include "display.hpp"
 #include "hud.hpp"
+#include "fleet.hpp"
+#include <numbers>
 
 namespace viewer::aviation {
 namespace {
@@ -56,20 +58,23 @@ void editor(const Aircraft& d,UI& ui) {
         hud::surface(NSMakeRect(14,h-62,176,44),22);
         text(@"Aircraft hangar",33,h-40,17,white,0,false,0,true);
         hud::surface(NSMakeRect(w-452,h-62,438,44),22);
-        hud::surface(NSMakeRect(14,16,w>=900?585:423,57),21);
-        hud::surface(NSMakeRect(w-279,21,265,47),23);
+        hud::surface(NSMakeRect(14,16,w>=960?585:423,57),21);
+        hud::surface(NSMakeRect(w-340,21,326,47),23);
         ui.metric(31,45,@"Takeoff mass",number(@"%.0f kg",d.mass()));
         ui.metric(168,45,@"Wing loading",number(@"%.0f kg/m²",d.mass()/d.area()));
         ui.metric(304,45,@"Stall speed",number(@"%.1f m/s",d.stallSpeed()));
-        if (w>=900) ui.metric(472,45,@"Thrust to weight",number(@"%.2f",d.thrust()/(9.81*d.mass())));
+        if (w>=960) ui.metric(472,45,@"Thrust to weight",number(@"%.2f",d.thrust()/(9.81*d.mass())));
     }
     ui.button(Action::open,w-445,h-57,84,33,@"Open");
     ui.button(Action::save,w-353,h-57,122,33,@"Save");
     ui.button(Action::defaultPlane,w-223,h-57,118,33,@"Reset");
     ui.button(Action::resetView,w-97,h-57,69,33,@"Fit");
-    ui.button(Action::buildCancel,w-272,26,94,37,@"Back");
-    if (!clearance::check(d).empty()) ui.button(Action::partConflict,w-169,26,140,37,@"Review overlaps",true);
-    else ui.button(Action::buildLaunch,w-169,26,140,37,@"Runway",true);
+    ui.button(Action::buildCancel,w-334,26,65,37,@"Back");
+    if (!clearance::check(d).empty()) ui.button(Action::partConflict,w-263,26,241,37,@"Review overlaps",true);
+    else {
+        ui.button(Action::practiceLanding,w-263,26,127,37,@"Final approach");
+        ui.button(Action::buildLaunch,w-130,26,109,37,@"Runway",true);
+    }
     for (int rail=0;rail<2;++rail) {
         const double x=rail?w-side-14:14;
         if (ui.painting) hud::surface(NSMakeRect(x,top-height,side,height),19);
@@ -109,6 +114,7 @@ NSString* phase(const Flight& f) {
     if (f.done()) return f.success()?@"Landed":f.onRunway()?@"Hard landing":@"Off runway";
     if (f.paused) return @"Paused";
     if (f.phase==Flight::Phase::rollout) return f.brakes || f.automatic?@"Rollout, braking":@"Rollout";
+    if (f.landingGuide && f.automatic) return @"Final approach";
     if (f.stalled) return @"Stall  ·  lower nose";
     return f.phase==Flight::Phase::roll?@"Takeoff roll":@"Airborne";
 }
@@ -133,6 +139,19 @@ Action pick(const Atlas& a,NSPoint location,NSSize size) {
     return ui.hit;
 }
 
+static void depart(Atlas& a,bool approach) {
+    if (a.airframe) a.planeDesign=*a.airframe;
+    fleet::prepareLaunch(a,false);
+    a.resetInstruments();
+    if (approach) a.plane=Flight::finalApproach(a.planeDesign);
+    else a.plane.emplace(a.planeDesign);
+    a.airframe.reset();
+    a.centerOpen=a.flightMap=a.cinematic=false;
+    a.chase={-.5*std::numbers::pi,approach?.16:.23,approach?1.26:1.,0};
+}
+
+void practiceLanding(Atlas& a) { depart(a,true); }
+
 void perform(Atlas& a,Action action) {
     if (a.airframe) {
         auto& d=*a.airframe;
@@ -141,14 +160,9 @@ void perform(Atlas& a,Action action) {
             d.*fields[index/3]=index%3;
         } else if (action==Action::defaultPlane) d={};
         else if (action==Action::buildCancel || action==Action::exitGround) a.airframe.reset();
-        else if (action==Action::buildLaunch && d.valid() && clearance::check(d).empty()) {
-            a.planeDesign=d;
-            a.resetInstruments();
-            a.plane.emplace(d);
-            a.airframe.reset();
-            a.chase={-1.19,.25,1,0};
-            a.cinematic=false;
-        }
+        else if ((action==Action::buildLaunch || action==Action::practiceLanding)
+                 && d.valid() && clearance::check(d).empty())
+            depart(a,action==Action::practiceLanding);
         return;
     }
     if (!a.plane) return;
@@ -164,6 +178,16 @@ void perform(Atlas& a,Action action) {
             return;
         case Action::exitGround: a.plane.reset(); return;
         case Action::groundLaunch: return f.launch();
+        case Action::landRunway:
+            if (f.landingGuide && f.automatic) {
+                f.setAutopilot(false);
+                f.landingGuide=false;
+            } else if (canCapture(f)) {
+                f.landingGuide=true;
+                f.setFlaps(15);
+                f.setAutopilot(true);
+            }
+            return;
         case Action::groundAuto: return f.setAutopilot(!f.automatic);
         case Action::cycleSas: return f.setSas(!f.sas);
         case Action::throttleUp: return f.adjust(.05,0);
@@ -182,7 +206,11 @@ void perform(Atlas& a,Action action) {
         case Action::play:
             if (!f.done() && f.phase!=Flight::Phase::ready) f.paused=!f.paused;
             return;
-        case Action::reset: a.plane.emplace(a.planeDesign); a.cinematic=false; return;
+        case Action::reset:
+            if (f.fromApproach) a.plane=Flight::finalApproach(a.planeDesign);
+            else a.plane.emplace(a.planeDesign);
+            a.cinematic=false;
+            return;
         default: return;
     }
 }
@@ -192,7 +220,7 @@ NSString* description(const Atlas& a) {
                            a.airframe->mass(),a.airframe->stallSpeed()];
     const auto& f=*a.plane;
     return [NSString stringWithFormat:@"%@, airspeed %.1f m/s, height %.1f m, pitch %.1f°, bank %.1f°, gear %.0f percent extended%@",
-            phase(f),f.speed(),f.y,f.pitch,f.bank,100*f.gearExtension,
+            phase(f),f.speed(),f.height(),f.pitch,f.bank,100*f.gearExtension,
             f.brakes || (f.automatic && f.phase==Flight::Phase::rollout)?@", braking":@""];
 }
 } // namespace viewer::aviation

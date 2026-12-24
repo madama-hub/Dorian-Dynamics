@@ -395,6 +395,22 @@ void Atlas::dispatch(Action action) {
         if (plane && plane->phase==solar::PlaneFlight::Phase::ready && !clearance::check(plane->design).empty())
             return perform(Action::buildPlane);
     }
+    // A plane flies against a fixed timeline anchor. Consume its elapsed
+    // duration exactly once when retiring the sortie, including a reflight.
+    if (plane && !assembling() && !controlOpen &&
+        ((action==Action::spaceCenter && plane->done()) ||
+         (action==Action::exitGround && !flightMap) || action==Action::reset ||
+         (action==Action::buildPlane && plane->done()))) {
+        time.sampleAt(fleet::epoch(*this));
+        // A completed flight is no longer an overlay beneath the hangar.
+        // Back returns to the center without applying the same offset twice.
+        if (action==Action::buildPlane) {
+            plane.reset();
+            tape={};
+            centerOpen=true;
+            flightMap=cinematic=false;
+        }
+    }
     if (action==Action::spaceCenter) {
         if (assembling() || draft || plan || exploring) return;
         if (plane && (plane->done() || plane->phase==solar::PlaneFlight::Phase::ready)) plane.reset();
@@ -483,7 +499,7 @@ void Atlas::dispatch(Action action) {
     if (blueprint) {
         builder::perform(*this,action==Action::exitGround?Action::buildCancel:action);
         if (!blueprint) {
-            if (action!=Action::buildLaunch && parkedChase) chase=*parkedChase;
+            if (action!=Action::buildLaunch && action!=Action::practiceLanding && parkedChase) chase=*parkedChase;
             parkedChase.reset();
         }
         return;
@@ -492,7 +508,7 @@ void Atlas::dispatch(Action action) {
         const bool editingPlane=airframe.has_value();
         aviation::perform(*this,action);
         if (editingPlane && !airframe) {
-            if (action!=Action::buildLaunch && parkedChase) chase=*parkedChase;
+            if (action!=Action::buildLaunch && action!=Action::practiceLanding && parkedChase) chase=*parkedChase;
             parkedChase.reset();
         }
         if (!airframe && !plane) { chase={}; flightMap=false; }

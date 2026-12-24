@@ -364,10 +364,12 @@ RocketLoads RocketBody::loads(double thrust,double density,Vec3 airVelocity,Vec3
         const auto& s=surfaces[i];
         if (s.group<0) continue;
         const Vec3 ownThrust{throttle*s.rated,0,0};
-        const auto moment=cross(s.point-s.joint,details?details->surfaces[i].aero:aerodynamic(s))+
-                          cross(s.centroid-s.joint,ownThrust-s.kg*acceleration);
+        const auto aero=details?details->surfaces[i].aero:aerodynamic(s);
+        const auto inertial=ownThrust-s.kg*acceleration;
+        const auto moment=cross(s.point-s.joint,aero)+cross(s.centroid-s.joint,inertial);
         const bool fin=s.normal!=Vec3{};
-        const auto ratio=norm(moment)/(fin?420000.:5.5e6);
+        const auto ratio=structure::mountLoad(norm(aero+inertial),norm(moment),
+                                              fin?250000.:2.4e6,fin?420000.:5.5e6);
         if (details) details->surfaces[i].ratio=ratio;
         consider(fin?Member::fin:Member::mount,ratio,s.group,s.copy);
     }

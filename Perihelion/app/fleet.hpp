@@ -17,7 +17,7 @@ struct Row {
 std::vector<Row> roster(const Atlas&);
 bool canLeave(const Atlas&);
 bool handle(Atlas&,Action);
-void prepareLaunch(Atlas&);
+void prepareLaunch(Atlas&,bool wholeStep=true);
 void practice(Atlas&);
 solar::Timeline::Ticks epoch(const Atlas&);
 const Atlas::Ship* docked(const Atlas&);

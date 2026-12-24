@@ -76,6 +76,9 @@ void controls() {
     // Two outboard increments of opposite sign at ±0.38 span.
     const double rollMoment=atmosphere::pressure(250,75)*24*.25*(10*rad)*.38*12;
     check(std::abs(roll.moment.x-rollMoment)<1e-8 && roll.rollRate>0,"Aileron couple");
+    check(stock.loadResponse[0]==stock.loadResponse[1] &&
+          roll.loadResponse[0]<stock.loadResponse[0] && roll.loadResponse[1]>stock.loadResponse[1],
+          "Aileron loading crossed wing roots");
     check(yaw.yawRate>0 && yaw.vz<0,"Tail side force and rudder yaw");
     check(flaps.lift>stock.lift && flaps.drag>stock.drag && flaps.moment.z<stock.moment.z,
           "Flap lift, drag and pitching moment");
@@ -141,10 +144,32 @@ void overload() {
     const double arm=6*(1+2*.38)/(3*(1+.38));
     const double root=.5*atmosphere::pressure(0,120)*24*(.21+4.9*7*rad)*std::cos(7*rad)*arm;
     check(std::abs(high.stress.ratio-root/205000)<1.e-12,"Root bending analytical load");
-    auto f=flight(120,7);
-    f.advance(tick);
-    check(f.stress.failed() && f.phase==PlaneFlight::Phase::crashed && f.y>0 &&
-          f.strike==PlaneFlight::Strike::none,"Structural failure in free flight");
+    // The dynamic test starts in horizontal flow 250 m above the runway.
+    // Pitch then evolves freely. A brief static overload should unload.
+    auto mild=flight(120,7);
+    double peak=0;
+    for (int i=0;i<mild.hz;++i) {
+        mild.advance(tick);
+        peak=std::max(peak,mild.stress.ratio);
+    }
+    check(!mild.done() && peak>.5 && mild.stress.ratio<peak,"Wing did not ride out a pulse");
+    // Stronger sustained demand crosses the threshold after several ticks.
+    auto f=flight(145,7);
+    f.advance(50ms);
+    check(!f.done() && f.stress.ratio>0 && f.loadResponse[0]>0 && f.loadResponse[1]>0,
+          "Wing response did not build independently");
+    auto copy=resume(save(f));
+    copy.paused=false;
+    copy.advance(200ms);
+    f.advance(200ms);
+    check(f.stress.member==Member::wing && f.stress.failed() && f.phase==PlaneFlight::Phase::crashed &&
+          f.y>0 && f.strike==PlaneFlight::Strike::none && save(copy)==save(f),
+          "Delayed wing failure changed on resume");
+    auto extreme=flight(160,7);
+    extreme.advance(tick);
+    check(extreme.done() && extreme.stress.failed(),"Gross overload did not rupture immediately");
+    std::cout<<"Transient wing peak "<<peak<<", after 1 s "<<mild.stress.ratio
+             <<", 145 m/s failure "<<f.seconds()<<" s, 160 m/s "<<extreme.seconds()<<" s\n";
     auto recovered=resume(save(f));
     recovered.advance(1s);
     check(save(recovered)==save(f),"Failed airframe continued flying");

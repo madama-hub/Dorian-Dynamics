@@ -57,6 +57,31 @@ void conductionAndCopies() {
     check(windward.temperature>lee.temperature,"Side tanks ignored crossflow");
 }
 
+void transient() {
+    check(structure::mountLoad(850.,0.,500.,150.)==1.7 &&
+          structure::mountLoad(0.,300.,500.,150.)==2.,"Independent force and bending criteria");
+    constexpr double demand=1.25,tau=structure::radialTau;
+    const double failureTime=-tau*std::log(1.-1./demand);
+    for (int hz:{8,16,32,64}) {
+        const double dt=1./hz;
+        double r=0,error=0;
+        int n=0;
+        while (r<1 && n<hz) {
+            r=structure::response(r,demand,dt,tau);
+            const double exact=demand*(1.-std::exp(-(++n)*dt/tau));
+            error=std::max(error,std::abs(r-exact));
+        }
+        check(error<1.e-13 && r>=1 && n*dt>=failureTime && n*dt<failureTime+dt,
+              "Held mount overload timing");
+        std::cout<<"Mount "<<hz<<" Hz, peak ratio error "<<error
+                 <<", first failed sample "<<n*dt<<" s, crossing "<<failureTime<<" s\n";
+    }
+    const double pulse=structure::response(0,demand,.125,tau);
+    check(pulse<1 && std::abs(structure::response(pulse,0,tau,tau)-pulse/std::exp(1.))<1.e-13 &&
+          structure::response(pulse,0,0,tau)==pulse &&
+          structure::response(0,structure::rupture,.001,tau)>=1,"Pulse recovery or gross overload");
+}
+
 void replay() {
     Ascent a;
     a.rate=0;
@@ -93,6 +118,8 @@ void stack() {
             return old.name()==p.name();
         });
         check(it!=before.nodes.end() && it->temperature==p.temperature,"Staging reset retained temperature");
+        if (p.kind==Kind::fin)
+            check(p.ratio>0 && it->ratio==p.ratio,"Stage release erased upper mount response");
         check(p.contact<0 || p.contact<int(a.parts.nodes.size()),"Dangling heat contact");
     }
     StateWriter file;
@@ -159,6 +186,7 @@ int main() {
         std::cout<<std::setprecision(11);
         radiation();
         conductionAndCopies();
+        transient();
         replay();
         stack();
         loads();

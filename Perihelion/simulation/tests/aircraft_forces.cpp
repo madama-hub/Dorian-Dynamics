@@ -125,6 +125,7 @@ void balance() {
 
     // Remove V3 controls and stress, then V2 rates, moment and strike.
     auto legacy=save(standard);
+    legacy.resize(legacy.size()-(2+standard.loadResponse.size())*8); // remove V7 guidance and load response
     StateWriter fluid;
     standard.slosh.write(fluid);
     legacy.resize(legacy.size()-fluid.bytes.size()-(4+3*7)*8); // remove V6 gear and slosh

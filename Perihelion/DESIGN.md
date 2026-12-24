@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.44.1 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.45 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -33,6 +33,10 @@
 **Implemented in 0.16 through 0.25.** [Continuous flight](experiments/01-solar-system/CONTINUOUS-FLIGHT.md) adds configurable rockets, an adaptive globe, native Metal rendering, shared atmospheric equations, torque-controlled 3D ascent, automatic orbital handoff and terrain-aware return. The solar timeline used in the chase view is provisional. Opening the map or planner accepts the result. Format 7 stores the achieved state and impulses.
 
 **Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
+
+**Implemented in 0.45.** [Runway 36](experiments/01-solar-system/RUNWAY45.md) shares its graded ground, markings and coordinates with the launch campus. Aircraft integrate in local north, up and east coordinates at 120 Hz. Map positions and velocities come from the same ground projection and its time derivative. Aircraft can start between planetary integration steps. During flight the solar epoch is the launch anchor plus elapsed aircraft time. Recovery commits this epoch once. A straight-in assist commands flaps, attitude and thrust while the ordinary gear model decides touchdown. The hangar can separately initialize a 3° final approach.
+
+[Flight controls](experiments/01-solar-system/KEYS45.md) route Esc before the current view handles input. The pause menu suspends wall time at the application boundary and keeps the selected camera, replay direction and solver state in place. Flying or landing commands enter history. Mouse look, gauges and action-group bindings are presentation or user preferences. The [structural study](experiments/01-solar-system/STRUCTURE45.md) documents separate force and torque limits, transient response and interstage compliance. The numerical settings are provisional.
 
 **Implemented in 0.44.1.** The [surface approach](experiments/01-solar-system/MAPS44.md) tracks a point in the spinning Earth frame. The landscape and orbital globe share a projection and a 40–100 km altitude transition. The campus center is 460 m west of the launch pad. Its graded footprint is part of the shared terrain. Planet disks follow the tangent cone. Labels add a minimum one-point locator radius for tiny bodies. Selection keeps a separate hit area.
 

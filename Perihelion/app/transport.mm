@@ -105,6 +105,7 @@ Action layout(const Atlas& a,double w,double h,const NSPoint* mouse) {
 }
 }
 
+bool playing(const Atlas& a) { return running(a); }
 double fraction(double x,double w) {
     const Rail rail(w);
     return std::clamp((x-rail.x())/rail.length,0.,1.);

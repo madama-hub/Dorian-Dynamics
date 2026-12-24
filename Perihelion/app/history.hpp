@@ -40,6 +40,7 @@ struct Tape {
         return *data;
     }
 };
+bool playing(const Atlas&);
 bool advance(Atlas&,std::chrono::nanoseconds);
 void edit(Atlas&);
 void seek(Atlas&,Tick);

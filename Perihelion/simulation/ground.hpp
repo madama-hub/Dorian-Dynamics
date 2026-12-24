@@ -27,6 +27,7 @@ struct Ground {
     std::uint64_t steps=0, fraction=0;
 
     static double terrain(double x,double z=0);
+    static double ungraded(double x,double z); // before the runway and circuit cut
     double height() const { return y-terrain(x,z); }
     double horizontalSpeed() const;
     double padDistance() const;

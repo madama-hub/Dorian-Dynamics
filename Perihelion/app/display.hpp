@@ -52,7 +52,7 @@ enum class Action {
     previousPort, nextPort, installModule, armFore, armAft, armZenith, armNadir,
     removeModule, confirmRemoval, balanceServices, refuelShip,
     missionControl, fleetHome, fleetFly, fleetPrevious, fleetNext,
-    fleetRow1, fleetRow2, fleetRow3, fleetRow4, fleetRow5, mapBase, mapEarth
+    fleetRow1, fleetRow2, fleetRow3, fleetRow4, fleetRow5, mapBase, mapEarth, practiceLanding, landRunway
 };
 
 constexpr Action follow(int number) {
@@ -112,6 +112,9 @@ struct Atlas : SolarSnapshot {
     // Transient bench settings. Leave the parked flight and draft unchanged.
     bool testingControls=false,testDetail=false,testDynamics=false,flightData=false,flightSettings=false;
     double testTime=1;
+    // Camera, overlays and input preferences do not change the recorded forces.
+    bool showNavball=true, lights=false, precisionControl=false, stagingLocked=false, dockingKeys=false, dockingLinear=true;
+    bool forceOverlay=false, thermalOverlay=false, tempGauges=false, cameraFree=false;
     bool showFuel=false;
     int fuelTank=0;
     int debrisFocus=-1;

@@ -143,9 +143,11 @@ void perform(Atlas& a, Action action) {
         if (f.sas==SAS::free || f.sas==SAS::direct) f.setSAS(f.sas);
         return;
     }
-    if (a.ascent && p.ready && action==Action::groundAuto) {
-        a.ascent->setAutopilot(!a.ascent->autopilot);
-        return;
+    if (a.ascent && !p.done) {
+        auto& f=*a.ascent;
+        if (action==Action::groundAuto) return f.setAutopilot(!f.autopilot);
+        if (action==Action::throttleUp) return f.adjust(.05,0);
+        if (action==Action::throttleDown) return f.adjust(-.05,0);
     }
     if (a.ascent && action==Action::toggleGimbal) {
         a.ascent->setGimbal(!a.ascent->gimbalEnabled);
@@ -168,9 +170,6 @@ void perform(Atlas& a, Action action) {
             case Action::bankRight:  return f.adjust(0,0,2);
             case Action::rollLeft:   return f.adjust(0,0,0,-5);
             case Action::rollRight:  return f.adjust(0,0,0,5);
-            case Action::throttleUp: return f.adjust(.05,0);
-            case Action::throttleDown: return f.adjust(-.05,0);
-            case Action::groundAuto: return f.setAutopilot(!f.autopilot);
             case Action::abortAscent: return f.abort();
             default: break;
         }

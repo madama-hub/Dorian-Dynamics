@@ -163,7 +163,8 @@ void plane() {
     Display reopened;
     openFile(file,reopened);
     check(reopened.atlas->plane && reopened.atlas->plane->deflection==a.plane->deflection &&
-          reopened.atlas->plane->stress==a.plane->stress,"Surface checkpoint");
+          reopened.atlas->plane->stress==a.plane->stress &&
+          reopened.atlas->plane->loadResponse==a.plane->loadResponse,"Surface checkpoint");
     d.perform(A::cycleSas);
     check(!a.plane->sas && !a.plane->automatic,"Direct control");
     d.perform(A::cycleSas);
@@ -172,8 +173,10 @@ void plane() {
     a.plane.emplace(original);
     auto& f=*a.plane;
     f.automatic=false; f.phase=solar::PlaneFlight::Phase::flying;
-    f.throttle=0; f.vx=110; f.y=250; f.pitch=f.pitchTarget=9;
+    f.throttle=0; f.vx=130; f.y=250; f.pitch=f.pitchTarget=9;
     f.advance(10ms);
+    check(!f.done() && f.stress.ratio>0,"Brief wing load bypassed transient response");
+    f.advance(200ms);
     check(f.done() && f.stress.failed() && f.y>0,"Wing failure");
     capture(d,@"wing-failure.png");
     std::cout << "Wing overload at 250 m, fraction " << f.stress.ratio << '\n';

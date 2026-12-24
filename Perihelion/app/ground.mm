@@ -117,7 +117,7 @@ std::vector<Button> buttons(NSSize size,const Ground& f) {
         {Action::reset,NSMakeRect(NSMinX(cut),36,NSWidth(cut),27),@"Reset"},
         {Action::groundAuto,c.rect(4),f.automatic?@"Guided":@"Manual"},
         {f.done()?Action::reset:ready?Action::groundLaunch:Action::play,c.rect(5),
-            f.done()?@"Fly again":ready?@"Launch":f.paused?@"Resume":@"Pause"}
+            f.done()?@"Fly again":ready?@"Launch":f.paused?@"Resume":@"Menu"}
     };
 }
 

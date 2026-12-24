@@ -165,7 +165,7 @@ bool vehicleInput(Action v) {
         case Action::bankLeft: case Action::bankRight: case Action::rollLeft: case Action::rollRight:
         case Action::pitchUp: case Action::pitchDown: case Action::centerStick:
         case Action::rudderLeft: case Action::rudderRight: case Action::rudderCenter:
-        case Action::cycleFlaps: case Action::toggleGear: case Action::toggleLegs: case Action::cycleSas:
+        case Action::landRunway: case Action::cycleFlaps: case Action::toggleGear: case Action::toggleLegs: case Action::cycleSas:
         case Action::toggleGimbal: case Action::toggleRcs: case Action::toggleWheels:
         case Action::throttleUp: case Action::throttleDown: case Action::fullThrottle:
         case Action::groundCut: case Action::groundAuto: case Action::separate: case Action::abortAscent:
@@ -491,7 +491,7 @@ void perform(Atlas& a,Action action) {
                 if (next==Kind::orbit) anchor(a);
             }
         }
-    } else if (action==Action::buildLaunch || (live && action==Action::reset && next!=Kind::orbit)) {
+    } else if (action==Action::buildLaunch || action==Action::practiceLanding || (live && action==Action::reset && next!=Kind::orbit)) {
         t={};
     } else if (next!=prior && next!=Kind::orbit && !(prior==Kind::orbit && next==Kind::entry)) {
         t={};

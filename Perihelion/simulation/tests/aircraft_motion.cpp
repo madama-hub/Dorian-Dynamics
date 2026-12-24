@@ -136,6 +136,7 @@ void tanks() {
     airborne.setTank(1,f.tanks[1].kg);
     airborne.advance(10ms);
     auto legacy=save(airborne);
+    legacy.resize(legacy.size()-8*(2+airborne.loadResponse.size())); // V7 guidance and load response
     StateWriter fluid;
     airborne.slosh.write(fluid);
     legacy.resize(legacy.size()-fluid.bytes.size()-8*(13+airborne.tanks.size()+4+3*7));
