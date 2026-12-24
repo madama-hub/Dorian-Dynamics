@@ -132,7 +132,13 @@ void pilot() {
     check(!f.automatic && f.sas && f.pitchTarget==f.pitch && f.bankTarget==f.bank &&
           f.rudderTarget==0,"Attitude capture");
     bytes=save(f);
-    bytes.resize(bytes.size()-(13+f.tanks.size())*8); // V5 attitude, wheels and individual tanks
+    // V3 ends after the structural load fields. Keep its known prefix
+    // independently of the variable-length V5 tank and V6 slosh records.
+    StateWriter prefix;
+    prefix.word(3);
+    aircraftState::write(prefix,f.design);
+    constexpr auto v3Words=6+6+11+7+10; // flags/clock, position/velocity, flight, rates/load, controls/stress
+    bytes.resize(prefix.bytes.size()+v3Words*8);
     bytes.front()=3;
     StateReader old{bytes};
     const auto legacy=aircraftState::readFlight(old);

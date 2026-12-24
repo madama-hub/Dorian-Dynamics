@@ -2,6 +2,12 @@
 
 **Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
 
+## Graphics in 0.35.1
+
+- [landscape.mm](Perihelion/app/landscape.mm) sets the chase camera, poses both stages and chooses the renderer. [world.cpp](Perihelion/app/world.cpp) builds the adaptive ground mesh and reprojects nearby views.
+- [gpu.mm](Perihelion/app/gpu.mm) orders Metal passes and lends each completed image to AppKit. [gpuShaders.hpp](Perihelion/app/gpuShaders.hpp) contains light-space depth, material shading, bloom and display resolve. [skyShaders.hpp](Perihelion/app/skyShaders.hpp) builds a 3D noise volume and integrates cloud density along the camera rays. [weather.cpp](Perihelion/app/weather.cpp) supplies the broader weather field and the software fallback. [finishes.hpp](Perihelion/app/finishes.hpp) maps vehicle parts to materials.
+- [spheres.cpp](Perihelion/app/spheres.cpp) shades the orbital map in parallel. [graphics.mm](Perihelion/app/tests/graphics.mm) checks terrain reprojection, weather, mesh attributes and Metal image lifetime. [Graphics guide](Perihelion/experiments/01-solar-system/GRAPHICS.md)
+
 ## Independent stages and the solar map in 0.34
 
 - [ascent.cpp](Perihelion/simulation/ascent.cpp) protects the landing reserve. [booster.cpp](Perihelion/simulation/booster.cpp) takes the separated mass and integrates its powered descent. [history.mm](Perihelion/app/history.mm) routes inputs to the selected stage.
@@ -56,7 +62,7 @@ The synthetic examples further down explain the foundational code. They run in s
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.34 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.35.1 belong to episode 01.
 
 ```text
 Dorian Dynamics/

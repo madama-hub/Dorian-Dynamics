@@ -2,10 +2,11 @@
 
 #include "raster.hpp"
 #include <memory>
+#include <CoreGraphics/CoreGraphics.h>
 
 namespace viewer::three {
-// Offscreen Metal renderer. A completed frame has the same tightly packed,
-// top-down BGRA8 layout as Raster and remains valid until the next start().
+// The scene can be supersampled independently of the final drawable.
+// A returned image retains its own output buffer until AppKit releases it.
 class GPU {
 public:
     GPU();
@@ -15,8 +16,8 @@ public:
     bool start(int w,int h,Lens camera,Sky atmosphere);
     void weather(const Weather&);
     void draw(const Mesh&,const Transform& pose={},Paint mode=Paint::solid);
-    bool finish();
-    const unsigned* data() const;
+    CGImageRef copyFrame(int width,int height) CF_RETURNS_RETAINED;
+    double milliseconds() const;
 
 private:
     struct Impl;

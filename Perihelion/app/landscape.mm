@@ -11,6 +11,8 @@
 #include "drawing.hpp"
 
 #include <cstdlib>
+#include <chrono>
+#include <type_traits>
 #include <numbers>
 
 namespace viewer::landscape {
@@ -268,7 +270,9 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     if (a.assembling()) distance=std::min(distance,a.airframe?88.:std::max(115.,2.55*f.size));
     const double yaw=chase.yaw-(a.plane && !a.airframe?chaseHeading(*a.plane,f.pose.x):0.);
     // Keep the horizon in the upper half of the frame as the limb drops.
-    double pitch=std::clamp(chase.elevation+.38*std::clamp(f.place.altitude/250000.,0.,1.),-1.49,1.52);
+    // A lower sight line at the pad leaves room for the tower silhouette.
+    const double lead=a.ascent && !f.follow && !f.onBooster?.095*std::clamp(1.-f.place.altitude/3500.,0.,1.):0.;
+    double pitch=std::clamp(chase.elevation-lead+.38*std::clamp(f.place.altitude/250000.,0.,1.),-1.49,1.52);
     // At low altitude constrain the orbit angle before placing the eye.
     // Simply lifting an underground eye collapses the viewing distance,
     // pulling the lens inside an aircraft as it rolls on the runway.
@@ -284,6 +288,19 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
         const auto& p=f.place;
         const V foot=normalized(world::radius(p.body)*p.up+eye.x*p.east+eye.z*p.south);
         eye.y=std::max(eye.y,1.4+world::height(p.body,foot));
+        // Clearing the eye alone still lets a ridge hide the engines.
+        // Test the sightline to the base at launch and on final approach.
+        // A rise of D metres at fraction t needs D/t metres at the camera.
+        if (f.rocket && !f.follow && !a.exploring && p.altitude<1500.) {
+            const V base=f.onBooster?f.lower.base:f.pose.base;
+            for (int i=2;i<=20;++i) {
+                const double t=i/20.;
+                const auto probe=base+t*(eye-base);
+                const auto up=normalized(world::radius(p.body)*p.up+probe.x*p.east+probe.z*p.south);
+                const double floorHeight=world::height(p.body,up)+t*3.;
+                eye.y+=std::max(0.,floorHeight-probe.y)/t;
+            }
+        }
     }
     const V right={std::cos(yaw),0,-std::sin(yaw)};
     const V forward=normalized(target-eye);
@@ -427,28 +444,37 @@ void lowerStage(Renderer& buffer,const Frame& f) {
     const auto& s=f.rocket->stages.front();
     const auto& pose=f.lower;
     if (!f.onBooster && norm(pose.base-f.pose.base)>s.height()*1500) return;
-    Mesh body,flame;
-    spentStage(body,s);
-    attached::stage(body,*f.rocket,0);
-    legs(body,b.legs);
-    // Interstage rim, dark inner dome and four lattice fins.
-    const auto length=s.height();
-    body.cylinder({0,length-.21,0},{0,length+.035,0},2.18,2.18,0x293841,32);
-    body.cylinder({0,length+.04,0},{0,length+.13,0},1.95,1.67,0x87919b,32);
-    for (int i=0;i<4;++i) {
-        const V out{std::cos(i*90*rad),0,std::sin(i*90*rad)};
-        const V axis{-out.z,0,out.x};
-        const V root=V{0,length-1.6,0}+2.15*out;
-        for (int k=-3;k<=3;++k) {
-            const V near=root+(.19*k)*axis;
-            body.beam(near,near+1.12*out,.037,0x2d3f49);
-            const V bar=root+(.56+.18*k)*out;
-            body.beam(bar-.57*axis,bar+.57*axis,.033,0x3c505c);
+    // Only the plume is dynamic. No leg animation is sampled between
+    // the two contact states, even on rewind through deployment.
+    struct Geometry { std::optional<solar::Rocket> design; Mesh body; };
+    static thread_local Geometry variants[2];
+    auto& [design,body]=variants[b.legs?1:0];
+    if (design!=*f.rocket) {
+        body.clear();
+        design=*f.rocket;
+        spentStage(body,s);
+        attached::stage(body,*f.rocket,0);
+        legs(body,b.legs);
+        // Interstage rim, dark inner dome and four lattice fins.
+        const auto length=s.height();
+        body.cylinder({0,length-.21,0},{0,length+.035,0},2.18,2.18,0x293841,32);
+        body.cylinder({0,length+.04,0},{0,length+.13,0},1.95,1.67,0x87919b,32);
+        for (int i=0;i<4;++i) {
+            const V out{std::cos(i*90*rad),0,std::sin(i*90*rad)};
+            const V axis{-out.z,0,out.x};
+            const V root=V{0,length-1.6,0}+2.15*out;
+            for (int k=-3;k<=3;++k) {
+                const V near=root+(.19*k)*axis;
+                body.beam(near,near+1.12*out,.037,0x2d3f49);
+                const V bar=root+(.56+.18*k)*out;
+                body.beam(bar-.57*axis,bar+.57*axis,.033,0x3c505c);
+            }
         }
     }
     if (b.clearance()<110) buffer.draw(body,pose,Paint::shadow);
     buffer.draw(body,pose);
     if (b.thrust>0) {
+        Mesh flame;
         const double power=std::clamp(b.thrust/s.thrust(),0.,1.);
         for (int i=0;i<s.engines;++i)
             plume(flame,bell(s,i),bellRadius(s),b.seconds(),power,b.clearance());
@@ -456,10 +482,10 @@ void lowerStage(Renderer& buffer,const Frame& f) {
         if (b.clearance()<65) {
             Mesh dust;
             const auto foot=pose.base-V{0,b.terrainHeight,0};
-            padSmoke(dust,foot,b.seconds(),power);
+            padSmoke(dust,foot,b.seconds(),power,std::is_same_v<Renderer,GPU>);
             Transform surface;
             surface.base.y=b.terrainHeight;
-            if (!dust.faces.empty()) buffer.draw(dust,surface);
+            if (!dust.faces.empty()) buffer.draw(dust,surface,std::is_same_v<Renderer,GPU>?Paint::dust:Paint::solid);
         }
     }
 }
@@ -485,8 +511,7 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
         } else ship=&cache.get(*f.rocket,f,a.blueprint && !a.testingControls?a.selectedStage:-1);
         const auto& stage=f.rocket->stages[f.active];
         if (a.ascent && !a.blueprint && a.ascent->recovery && !f.active) {
-            Mesh folded;
-            legs(folded,false);
+            static const Mesh folded=[] {Mesh m; legs(m,false); return m;}();
             buffer.draw(folded,pose);
         }
         for (int i=0;i<stage.engines;++i)
@@ -525,8 +550,8 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
         }
         plasma(flash,f.heat,f.time);
     }
-    padSmoke(smoke,pose.base,f.time,f.power);
-    if (!smoke.faces.empty()) buffer.draw(smoke);
+    padSmoke(smoke,pose.base,f.time,f.power,std::is_same_v<Renderer,GPU>);
+    if (!smoke.faces.empty()) buffer.draw(smoke,{},std::is_same_v<Renderer,GPU>?Paint::dust:Paint::solid);
     if (f.place.altitude<110) buffer.draw(*ship,pose,Paint::shadow);
     buffer.draw(*ship,pose);
     if (!exhaust.faces.empty()) buffer.draw(exhaust,pose,Paint::exhaust);
@@ -535,24 +560,14 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
 
 template<class Renderer>
 void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,const Mesh& ground,const Weather& air) {
+    // When the eye enters the layer the cloud segment between us and
+    // the ground must composite over it. Keep the vehicle in front.
+    constexpr double baseHeight=std::is_same_v<Renderer,GPU>?Weather::cloudBase:Weather::deckHeight;
+    const bool below=lens.eye.y<baseHeight;
     if (a.atCenter()) {
-        // The campus is a diorama. Grade its apron without altering the
-        // survey mesh used by the flight and ground contact models.
-        static const Mesh meadow=[&] {
-            Mesh m=ground;
-            auto grade=[](V& v) {
-                const double r=std::max(std::abs(v.x)/135.,std::abs(v.z)/82.);
-                const double t=std::clamp((r-1.)*.95,0.,1.);
-                v.y=-.12+(v.y+.12)*t*t*(3.-2.*t);
-            };
-            for (auto& f:m.faces) { grade(f.a); grade(f.b); grade(f.c); }
-            m.box({0,-.25,0},{269,.40,160},0x678050);
-            m.box({0,-.05,0},{244,.10,133},0x657583);
-            return m;
-        }();
         static const Mesh buildings=[] {Mesh m; spaceport::campus(m); return m;}();
         buffer.weather(air);
-        buffer.draw(meadow,{},Paint::terrain);
+        buffer.draw(ground,{},Paint::terrain);
         buffer.draw(buildings,{},Paint::shadow);
         buffer.draw(buildings);
         return;
@@ -563,15 +578,16 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
         const auto& room=a.airframe?aircraftBay:rocketBay;
         const auto scale=a.airframe?1.:std::max(1.25,f.size/38.);
         const Transform t{{0,-.17*scale,0},{scale,0,0},{0,scale,0},{0,0,scale}};
-        buffer.draw(room.walls,t);
+        buffer.draw(room.walls,t,Paint::interior);
         buffer.draw(room.lights,t,Paint::glow);
         if (a.blueprint) return vehicle(buffer,a,f);
     }
     if (a.airframe || a.plane) {
         if (!a.airframe) {
-            buffer.weather(air);
+            if (below) buffer.weather(air);
             static const Mesh runway=[] { Mesh m; spaceport::field(m); return m; }();
             buffer.draw(runway,{},Paint::terrain);
+            if (!below) buffer.weather(air);
         }
         auto design=a.airframe?*a.airframe:a.plane->design;
         if (a.airframe && a.layout && a.layout->ghost) design.parts.push_back(*a.layout->ghost);
@@ -603,7 +619,6 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
         return;
     }
     // From below the cloud deck, mountains must occlude the clouds.
-    const bool below=lens.eye.y<Weather::deckHeight;
     if (below) buffer.weather(air);
     buffer.draw(ground,{},Paint::terrain);
     if (!below) buffer.weather(air);
@@ -734,6 +749,9 @@ Lens hangarCamera(const Atlas& a,NSSize s) {
 
 void draw(const Atlas& a,NSSize size) {
     if (size.width<1 || size.height<1) return;
+    using Clock=std::chrono::steady_clock;
+    static const bool trace=std::getenv("PERIHELION_PROFILE")!=nullptr;
+    const auto begin=Clock::now();
     const auto f=frame(a);
     const double scale=std::min({1.35,1700./size.width,1200./size.height});
     const int w=std::max(1,int(size.width*scale)),h=std::max(1,int(size.height*scale));
@@ -743,46 +761,69 @@ void draw(const Atlas& a,NSSize size) {
     const bool studio=a.assembling() || a.atCenter() || a.plane;
     auto sky=atmosphere(f.place,studio?normalized({-.5,.81,.38}):f.local(solarDirection));
     if (a.assembling()) { sky.air=0; sky.stars=0; }
+    sky.terrestrial=f.place.body==3;
+    sky.studio=a.assembling();
+    sky.hudHeight=a.cinematic?0.:size.height;
+    sky.subject=f.onBooster?f.lower.base+.5*f.rocket->stages.front().height()*f.lower.y:
+        a.plane?f.focusOffset:a.atCenter() || a.airframe?V{}:f.pose.base+.5*f.size*f.pose.y;
+    sky.contactHeight=f.onBooster?f.recovery->terrainHeight:0.;
+    const auto& active=f.onBooster?f.lower:f.pose;
+    sky.plumeLight=active.base-1.6*active.y;
+    sky.intensity=f.onBooster?std::clamp(f.recovery->thrust/f.rocket->stages.front().thrust(),0.,1.):f.power;
+    sky.shadowRadius=a.exploring?0.:a.atCenter()?165.:std::max(11.,1.16*f.framing);
     static const Mesh empty;
-    const auto& field=a.assembling() || a.plane?empty:world::terrain(f.place);
+    const auto& field=a.assembling() || a.plane?empty:a.atCenter()?world::campusGround():world::terrain(f.place);
+    const auto terrainDone=Clock::now();
     static thread_local Weather air;
-    air.update(w,h,f.place,lens,sky);
     static thread_local GPU gpu;
     static thread_local bool metal=std::getenv("PERIHELION_CPU")==nullptr;
     usedGPU=false;
-    const unsigned* pixels=nullptr;
+    CGImageRef bitmap=nullptr;
+    auto context=drawing::context();
+    const auto extent=CGContextConvertSizeToDeviceSpace(context,size);
+    // Resolve to actual drawable pixels (Retina included) on the GPU.
+    // Large print and export contexts can use the regular AppKit scaler.
+    const bool direct=std::abs(extent.width*extent.height)<=5400000 &&
+        std::abs(extent.width)>0 && std::abs(extent.height)>0;
+    const int outW=direct?std::max(1,int(std::round(std::abs(extent.width)))):w;
+    const int outH=direct?std::max(1,int(std::round(std::abs(extent.height)))):h;
     if (metal && gpu.start(w,h,lens,sky)) {
         render(gpu,a,f,lens,field,air);
-        if (gpu.finish()) {
-            pixels=gpu.data();
-            usedGPU=true;
-        }
+        bitmap=gpu.copyFrame(outW,outH);
+        usedGPU=bitmap!=nullptr;
     }
-    if (!pixels) {
+    if (!bitmap) {
         metal=false;
         static thread_local Raster buffer;
+        air.update(w,h,f.place,lens,sky);
         buffer.start(w,h,lens,sky);
         render(buffer,a,f,lens,field,air);
-        pixels=buffer.data();
+        auto data=CFDataCreate(nullptr,reinterpret_cast<const UInt8*>(buffer.data()),4*w*h);
+        auto provider=CGDataProviderCreateWithCFData(data);
+        auto space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        auto format=CGBitmapInfo(unsigned(kCGBitmapByteOrder32Little)|unsigned(kCGImageAlphaNoneSkipFirst));
+        bitmap=CGImageCreate(w,h,8,32,w*4,space,format,provider,nullptr,true,kCGRenderingIntentDefault);
+        CGColorSpaceRelease(space);
+        CGDataProviderRelease(provider);
+        CFRelease(data);
+    }
+    const auto drawn=Clock::now();
+    CGContextDrawImage(context,CGRectMake(0,0,size.width,size.height),bitmap);
+    CGImageRelease(bitmap);
+    if (trace) {
+        auto ms=[](auto t){return std::chrono::duration<double,std::milli>(t).count();};
+        std::fprintf(stderr,"scene %dx%d %zu terrain faces at %.0f m | prep %.2f draw %.2f (GPU %.2f) present %.2f ms\n",
+            w,h,field.faces.size(),lens.eye.y,ms(terrainDone-begin),ms(drawn-terrainDone),usedGPU?gpu.milliseconds():0.,
+            ms(Clock::now()-drawn));
     }
 
-    // Copy for AppKit. A queued draw can outlive the reusable render target.
-    auto data=CFDataCreate(nullptr,reinterpret_cast<const UInt8*>(pixels),4*w*h);
-    auto provider=CGDataProviderCreateWithCFData(data);
-    auto space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    auto format=CGBitmapInfo(unsigned(kCGBitmapByteOrder32Little)|unsigned(kCGImageAlphaNoneSkipFirst));
-    auto bitmap=CGImageCreate(w,h,8,32,w*4,space,format,provider,nullptr,true,kCGRenderingIntentDefault);
-    CGContextDrawImage(drawing::context(),CGRectMake(0,0,size.width,size.height),bitmap);
-    CGImageRelease(bitmap);
-    CGColorSpaceRelease(space);
-    CGDataProviderRelease(provider);
-    CFRelease(data);
-
     if (a.cinematic) return;
-    NSGradient* shade=[[NSGradient alloc] initWithStartingColor:drawing::ink(0x020916,.94)
-                                                   endingColor:drawing::ink(0x020916,0)];
-    [shade drawInRect:NSMakeRect(0,size.height-134,size.width,134) angle:270];
-    [shade drawInRect:NSMakeRect(0,0,size.width,144) angle:90];
+    if (!usedGPU) {
+        NSGradient* shade=[[NSGradient alloc] initWithStartingColor:drawing::ink(0x020916,.94)
+                                                       endingColor:drawing::ink(0x020916,0)];
+        [shade drawInRect:NSMakeRect(0,size.height-134,size.width,134) angle:270];
+        [shade drawInRect:NSMakeRect(0,0,size.width,144) angle:90];
+    }
     fuelSight(a,f,lens,size,scale);
 }
 

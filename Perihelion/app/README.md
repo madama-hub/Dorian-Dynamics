@@ -1,4 +1,6 @@
-# Perihelion 0.34 · From orbital mechanics to a Mac window
+# Perihelion 0.35.1 · From orbital mechanics to a Mac window
+
+[How Metal draws the flight](../experiments/01-solar-system/GRAPHICS.md). The graphics guide explains the local camera, sun shadows, volumetric clouds, material finishes, terrain reuse, frame profiling and offscreen movie export.
 
 [Stage recovery, camera navigation and common controls](../experiments/01-solar-system/RECOVERY.md). Press **C** on the launchpad to change the reserve and **Tab** after separation to take the booster. **G** controls guidance and **V** toggles the legs. Double-click a planet on the live **M** map to follow it. **Bodies** and **Info** expose the station's secondary data.
 
@@ -59,7 +61,7 @@ Press **P**. Drag from the tray or choose a part, preview it and click to mount.
 
 ## Viewing the 0.26 graphics update
 
-Start from the project root with `open -n Perihelion/Perihelion.app --args --flight`. Press **Return** to launch, backtick to toggle the instruments and **+** to accelerate. The [render checks](../experiments/01-solar-system/CONTINUOUS-FLIGHT.md#026-graphics-pass) also create `Low-Earth-orbit.perihelion`. Open that sample with **⌘O** to inspect the clouds at the saved altitude without flying the ascent. Press **Space** to continue.
+Start from the project root with `open -n Perihelion/Perihelion.app --args --flight`. Press **Return** to launch, backtick to toggle the instruments and **+** to accelerate. The [render checks](../experiments/01-solar-system/GRAPHICS.md) also create `Low-Earth-orbit.perihelion`. Open that sample with **⌘O** to inspect the clouds at the saved altitude without flying the ascent. Press **Space** to continue.
 
 ## Saving a rocket or flight
 

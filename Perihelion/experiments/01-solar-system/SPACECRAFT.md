@@ -82,6 +82,26 @@ The isolated solution approaches fourth-order convergence. The same check covers
 
 The last refinement changed positions by at most 0.09891 m. These results measure numerical agreement for a one-day case. They cannot establish accuracy against a tracked satellite or over months. The model omits Earth's oblateness, atmospheric drag, radiation pressure, thrust and attitude dynamics. If a probe reaches the spherical surface, propagation stops at the first sampled point inside it. Impact time and landing dynamics remain unresolved.
 
+### What changes if we keep only Earth?
+
+A second control in [the one-day experiment](analysis/spacecraft.py) keeps the initial position and velocity fixed and removes all the other gravitating bodies. For a spherical Earth the exact answer is a circle. With radius $r = 6{,}778{,}137$ m, initial inclination $i=51.6°$ to the ICRF reference plane and angular rate $n=\sqrt{\mu_E/r^3}$, its Cartesian position is
+
+$$
+\mathbf r_2(t) = r(\cos nt,\;\sin nt\cos i,\;\sin nt\sin i).
+$$
+
+For each run, subtract this vector from the position in the full model **at the same instant**. A small change in orbital period can accumulate a large separation along the path. This measure is a three-dimensional distance, so it need not be a change of altitude.
+
+| Full-model calculation | Distance from Earth-only orbit at 24 h | Largest distance at hourly samples |
+| --- | ---: | ---: |
+| App, 7.03125 s RK4 | 48.064 m | 49.310 m |
+| Refined, 3.515625 s RK4 | 48.152 m | 49.384 m |
+| Independent DOP853 | 48.156 m | 49.388 m |
+
+The change from refining the time step is small compared with the separation caused by the other bodies. That gives us evidence for a resolved gravitational perturbation in this model. Real orbital predictions would also need Earth's nonspherical gravity, drag and other forces. The [stock KSP comparison](../../design/KSP-STUDY.md#comparing-the-flight-models-in-0351) explains why this control is relevant.
+
+Run `ctest --test-dir Perihelion/build -R '^spacecraft_day$' -V` from the repository root after building.
+
 **Rendering.** A warm, fixed-camera test at 1920 × 1080 advances the clock by 1/60 s per frame for 240 offscreen frames. Caching the sky and globe reduced measured 95th-percentile time from 33.91 ms to 3.44 ms. A lighting refresh still took up to 38.76 ms. The background uses sunlight direction rounded to 0.0005 per component. Only shading reads that rounded value. Live window performance during sustained camera motion has yet to be measured.
 
 ## Reproduce on macOS

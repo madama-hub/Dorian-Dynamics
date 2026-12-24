@@ -1,6 +1,7 @@
 #include "models.hpp"
 #include "attached.hpp"
 #include "effects.hpp"
+#include "finishes.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,10 +11,12 @@
 namespace viewer::three {
 namespace {
 constexpr double tau=2*std::numbers::pi;
-constexpr Color porcelain=0xf5f6ef, frost=0xdce5ee, alloy=0x9caec2, steel=0x64778b;
-constexpr Color carbon=0x172638, basalt=0x304359, glass=0x1e547b, ocean=0x398fd4;
-constexpr Color amber=0xffac44, coral=0xf46443, mint=0x5efad1, copper=0xd28049;
-constexpr Color nickel=0xb9c4cd, enamel=0xe6e9e5, weld=0x778490, rubber=0x192331;
+constexpr Color porcelain=0xf5f6ef, frost=0xdce5ee, enamel=0xe6e9e5, ocean=0x398fd4;
+constexpr Color amber=0xffac44, coral=0xf46443, mint=0x5efad1;
+constexpr Color alloy=finish::metal(0x9caec2),steel=finish::metal(0x64778b);
+constexpr Color copper=finish::metal(0xd28049),weld=finish::metal(0x778490);
+constexpr Color nickel=finish::polished(0xb9c4cd),glass=finish::glazing(0x1e547b);
+constexpr Color carbon=finish::matte(0x172638),basalt=finish::matte(0x304359),rubber=finish::matte(0x192331);
 
 V radial(double r,double y,double angle) {
     return {r*std::sin(angle),y,r*std::cos(angle)};
@@ -81,12 +84,86 @@ void hullMark(Mesh& m,double r,double y,double h,int sides,int number,Color trim
     }
 }
 
+// Painted geometry uses tank coordinates. Each strip spans at most one
+// facet, keeping the outer paint on the hull even when seen edge-on.
+// The diagonal split in the mark is a rising trajectory through a D.
+void insignia(Mesh& m,double angle,double y,double size,Color trim) {
+    auto stripe=[&](double x0,double x1,double lo0,double lo1,double hi0,double hi1,Color c) {
+        const int steps=std::max(1,int(std::ceil((x1-x0)*size/.4)));
+        auto point=[&](double u,double a,double b) {
+            return radial(2.212,y+size*std::lerp(a,b,u),angle+size*std::lerp(x0,x1,u)/2.2);
+        };
+        auto lo=point(0,lo0,lo1),hi=point(0,hi0,hi1);
+        for (int i=1;i<=steps;++i) {
+            const auto nextLo=point(double(i)/steps,lo0,lo1),nextHi=point(double(i)/steps,hi0,hi1);
+            if (nextHi==nextLo) m.tri(lo,nextLo,hi,c);
+            else m.quad(lo,nextLo,nextHi,hi,c);
+            lo=nextLo;
+            hi=nextHi;
+        }
+    };
+    stripe(-.48,-.29,-.23,-.09,.5,.5,carbon);
+    stripe(-.29,.04,.32,.32,.5,.5,carbon);
+    stripe(.04,.21,.32,.265,.5,.463,carbon);
+    stripe(.21,.41,.265,.356,.463,.356,carbon);
+    stripe(-.26,.04,-.5,-.5,-.32,-.32,carbon);
+    stripe(.04,.23,-.5,-.45,-.32,-.22,carbon);
+    stripe(.23,.48,-.45,-.20,-.22,.13,carbon);
+    stripe(-.59,.60,-.60,.31,-.34,.31,trim);
+}
+
+// The registration on the middle tank reads along the vehicle axis.
+// Chamfered strokes stay legible on a distant chase camera.
+void wordmark(Mesh& m,double angle,double y,double scale) {
+    auto stroke=[&](int i,double x0,double y0,double x1,double y1) {
+        const auto dx=x1-x0,dy=y1-y0;
+        const double inv=.085/std::hypot(dx,dy);
+        auto point=[&](double x,double h,double side) {
+            return radial(2.214,y+scale*(i-.5*5+x+dy*inv*side),
+                          angle-scale*(h-dx*inv*side)/2.2);
+        };
+        const int steps=std::max(1,int(std::ceil(std::abs(dy)*scale/.40)));
+        V a=point(x0,y0,-1),b=point(x0,y0,1);
+        for (int k=1;k<=steps;++k) {
+            const double x=x0+dx*k/steps,h=y0+dy*k/steps;
+            const V c=point(x,h,-1),d=point(x,h,1);
+            m.quad(a,c,d,b,carbon);
+            a=c;
+            b=d;
+        }
+    };
+    stroke(0,-.31,-.48,-.31,.48);
+    stroke(0,.31,-.25,.31,.25);
+    for (double s:{-1.,1.}) {
+        stroke(0,-.31,.40*s,.18,.40*s);
+        stroke(0,.12,.42*s,.33,.23*s);
+        stroke(1,-.16,.40*s,.16,.40*s);
+        stroke(1,.31*s,-.25,.31*s,.25);
+        for (double t:{-1.,1.})
+            stroke(1,.12*t,.42*s,.33*t,.23*s);
+    }
+    stroke(2,-.31,-.48,-.31,.48);
+    stroke(2,-.31,.40,.25,.40);
+    stroke(2,.25,.46,.25,-.04);
+    stroke(2,-.31,.015,.25,.015);
+    stroke(2,.035,.02,.36,-.45);
+    stroke(3,0,-.43,0,.43);
+    for (double s:{-1.,1.}) stroke(3,-.24,.40*s,.24,.40*s);
+    stroke(4,-.37,-.46,-.03,.45);
+    stroke(4,.03,.45,.37,-.46);
+    stroke(4,-.24,-.17,.24,-.17);
+    for (double x:{-.31,.31}) stroke(5,x,-.48,x,.48);
+    stroke(5,-.31,.43,.31,-.43);
+}
+
 void engine(Mesh& m,V origin,double radius,int sides,Color trim,solar::Deflection def={}) {
     const auto joint=gimbal(origin,def);
     turn(m,origin,sides,{
-        {.90,0},{.9,.45*radius,0x080f1c},{.14,.84*radius,0x242034},{0,.91*radius,0x68423a},
-        {0,radius,nickel},{.12,radius,trim},{.53,.76*radius,basalt},
-        {.59,.75*radius,weld},{.88,.59*radius,basalt},
+        {.90,0},{.9,.45*radius,finish::matte(0x080f1c)},{.14,.84*radius,finish::matte(0x241d24)},
+        {0,.91*radius,finish::metal(0x68423a)},{0,radius,nickel},{.075,radius,trim},
+        {.16,.975*radius,finish::metal(0x594a44)},{.38,.89*radius,finish::metal(0x74625c)},
+        {.53,.81*radius,finish::metal(0x46434a)},{.58,.81*radius,nickel},
+        {.70,.72*radius,finish::metal(0x625054)},{.88,.59*radius,finish::metal(0x413b44)},
         {1.38,.38*radius,carbon},{1.59,.48*radius,copper},{1.68,.54*radius,alloy},
         {1.96,.48*radius,steel}
     },&joint);
@@ -97,9 +174,18 @@ void engine(Mesh& m,V origin,double radius,int sides,Color trim,solar::Deflectio
         const V fixed=origin+radial(.83*radius,1.94,a);
         const V moving=joint.apply(origin+radial(.53*radius,.97,a));
         const V sleeve=fixed+.55*(moving-fixed);
-        m.beam(fixed,sleeve,.068*radius,steel,6);
-        m.beam(sleeve,moving,.044*radius,nickel,6);
-        m.beam(sleeve,sleeve+.09*(moving-fixed),.073*radius,amber,6);
+        // Adjacent lengths share a bore. Omit their hidden end caps.
+        const V axis=normalized(moving-fixed),u=normalized(cross3(axis,V{0,0,1})),v=cross3(axis,u);
+        const V rim=sleeve+.09*(moving-fixed);
+        V p=radius*u;
+        for (int j=1;j<=6;++j) {
+            const V q=radius*(std::cos(j*tau/6)*u+std::sin(j*tau/6)*v);
+            m.quad(fixed+.068*p,fixed+.068*q,sleeve+.068*q,sleeve+.068*p,steel);
+            m.quad(sleeve+.068*p,sleeve+.068*q,rim+.068*q,rim+.068*p,amber);
+            m.quad(rim+.068*p,rim+.068*q,rim+.044*q,rim+.044*p,carbon);
+            m.quad(rim+.044*p,rim+.044*q,moving+.044*q,moving+.044*p,nickel);
+            p=q;
+        }
     }
 }
 
@@ -115,8 +201,16 @@ void reactionPorts(Mesh& m,V base,const solar::Stage& stage) {
         m.box(center+V{0,.137,0},{.484,.052,.484},amber);
         auto nozzle=[&](V axis) {
             const V end=center+portLength*axis;
-            m.cylinder(center+.21*axis,end,.077,.124,alloy,7);
-            m.cylinder(end,end+.008*axis,.099,.099,0x101c27,7);
+            const V u=axis.y?V{1,0,0}:V{0,1,0},v=cross3(axis,u);
+            V a=u;
+            for (int i=1;i<=6;++i) {
+                const V b=std::cos(i*tau/6)*u+std::sin(i*tau/6)*v;
+                const V foot=center+.22*axis;
+                m.quad(foot+.077*a,foot+.077*b,end+.124*b,end+.124*a,alloy);
+                m.quad(end+.124*a,end+.124*b,end+.099*b,end+.099*a,nickel);
+                m.tri(end+.099*a,end+.099*b,end-.073*axis,finish::matte(0x0b121e));
+                a=b;
+            }
         };
         nozzle(side);
         nozzle({0,y==lowBank?-1.:1.,0});
@@ -129,11 +223,11 @@ void reactionPorts(Mesh& m,V base,const solar::Stage& stage) {
 
 void stageMesh(Mesh& m,const solar::Stage& stage,double y,bool topMounted,bool selected,int number=0,
                solar::Deflection def={},solar::Stress stress={},bool missingBells=false) {
-    constexpr Color tankTrim[]{ocean,amber,0x7f94e2,0x17a89b};
+    constexpr Color tankTrim[]{0x168fc6,0xf19232,0x7185cf,0x129783};
     constexpr Color motorTrim[]{copper,0x50c5ff,0xd7b5ee,coral};
     const Color trim=selected?mint:tankTrim[stage.tank];
     const Color motor=selected?mint:motorTrim[stage.engine];
-    const int sides=stage.engines>3?8:stage.engines>1?12:16;
+    const int sides=stage.engines>3?10:stage.engines>1?14:24;
     const V base{0,y,0};
     const auto first=m.faces.size();
     if (!missingBells) for (int i=0;i<stage.engines;++i)
@@ -146,34 +240,56 @@ void stageMesh(Mesh& m,const solar::Stage& stage,double y,bool topMounted,bool s
             m.beam(base+radial(2.07,i%2?1.99:0,tau*i/8),
                    base+radial(2.07,i%2?0:1.99,tau*(i+1)/8),.105,alloy,4);
     }
-    turn(m,base,16,{
-        {1.90,0},{1.90,2.14,basalt},{2.04,2.20,steel},
-        {2.61,2.20,carbon},{2.91,2.20,motor},{3.0,2.2,carbon}
+    turn(m,base,24,{
+        {1.90,0},{1.90,2.14,carbon},{2.04,2.20,steel},
+        {2.61,2.20,rubber},{2.75,2.20,motor},{3.0,2.2,carbon}
     });
     const auto h=solar::tanks[stage.tank].height;
     for (int i=0;i<stage.tanks;++i) {
         const V foot{0,y+3+i*h,0};
-        const double band=std::min(.67,h*.12);
+        const double band=std::min(.49,h*.12);
+        const Color paint=selected?0xd4fff5:i%2?enamel:porcelain;
+        // Make the main thrust skirt and intermediate tank joints distinct.
+        // The small edge bevel catches the Sun as the vehicle rolls.
         turn(m,foot,32,{
-            {0,2.20},{band,2.2,trim},{band+.09,2.2,basalt},
-            {h-.32,2.20,selected?0xd4fff5:i%2?enamel:porcelain},{h-.23,2.2,nickel},
-            {h-.12,2.20,alloy},{h,2.20,carbon}
+            {0,2.20},{band*.66,2.2,i?nickel:carbon},{band,2.2,trim},
+            {h-.37,2.20,paint},{h-.27,2.20,alloy},
+            {h-.19,2.235,nickel},{h-.09,2.235,basalt},{h,2.2,carbon}
         });
-        // Contrasting inspection panels with latches on each tank.
+        // Keep the manufacturer mark clear of the service panels.
+        constexpr double front=tau*3/32;
+        for (const double a:{front,front+tau*.5}) {
+            if (i==stage.tanks-1 && h>=4.)
+                insignia(m,a,foot.y+h*.69,std::min(2.51,.306*h),trim);
+            else if (stage.tanks>=2 && i==(stage.tanks-1)/2 && h>=7.)
+                wordmark(m,a,foot.y+h*.50,std::min(1.29,.115*h));
+        }
+        if (h>4.) for (double level:{.14,.86}) {
+            const double b=h*level;
+            turn(m,foot,32,{{b,2.206},{b+.032,2.206,finish::metal(0xaab4bd)}});
+        }
         for (int j=0;j<4;++j) {
-            const double a=tau*(j+.34)/4;
-            const V socket=foot+V{0,h*.54,0};
+            const double a=tau*(j+.81)/4;
+            const V socket=foot+V{0,h*.47,0};
             panel(m,socket,a,2.205,.69,.52,alloy);
             panel(m,socket+V{0,.052,0},a,2.22,.58,.42,frost);
             panel(m,socket+V{0,.33,0},a,2.24,.09,.19,carbon);
             panel(m,socket+V{0,.14,0},a,2.24,.052,.25,coral);
-            // Alternating access plates and recessed slotted vents.
-            const double b=tau*(j+.625)/4;
+            const double b=tau*(j+.94)/4;
             panel(m,socket,b,2.207,.52,.45,weld);
-            for (int k=0;k<4;++k) panel(m,socket+V{0,.075+k*.11,0},b,2.218,.053,.35,carbon);
+            for (int k=0;k<3;++k) panel(m,socket+V{0,.069+k*.15,0},b,2.218,.084,.35,carbon);
+            // Alternating black/white roll references at the engine skirt.
+            if (i==0 && h>=4.) {
+                for (int k=0;k<4;++k) {
+                    const double t=tau*(j*.25+(k+.5)/32);
+                    const V p=foot+V{0,band,0};
+                    panel(m,p,t,2.196,h*.14-band,.424,carbon);
+                    panel(m,p+V{0,.065,0},t,2.207,.11,.418,k==0?amber:trim);
+                }
+            }
         }
         if (number && i==stage.tanks-1)
-            hullMark(m,2.2,foot.y+h*.36,std::min(1.22,h*.27),16,number,trim);
+            hullMark(m,2.2,foot.y+h*.32,std::min(1.36,h*.205),16,number,trim);
     }
     const auto collar=y+3+stage.tanks*h;
     for (double offset:{-2.18,2.18}) {
@@ -183,7 +299,7 @@ void stageMesh(Mesh& m,const solar::Stage& stage,double y,bool topMounted,bool s
             m.box({offset*1.018,y+3+i*h+.22,0},{.24,.16,.34},basalt);
     }
     turn(m,{0,collar,0},32,{
-        {0,2.2},{.46,2.2,basalt},{.66,2.2,selected?mint:frost},
+        {0,2.2},{.46,2.2,carbon},{.56,2.2,trim},
         {.77,2.2,steel},{.80,2.2,nickel},{.80,0,carbon}
     });
     reactionPorts(m,base,stage);
@@ -202,7 +318,7 @@ void capsule(Mesh& m,V origin) {
         m.quad(origin+radial(1.862,2.16,a),origin+radial(1.862,2.16,b),
                origin+radial(1.649,2.74,b),origin+radial(1.649,2.74,a),glass);
         m.quad(origin+radial(1.695,2.64,a),origin+radial(1.695,2.64,b),
-               origin+radial(1.66,2.74,b),origin+radial(1.66,2.74,a),0x6da6cc);
+               origin+radial(1.66,2.74,b),origin+radial(1.66,2.74,a),finish::glazing(0x487899));
         // Heat shield fasteners and dark reaction-control ports.
         const double d=tau*i/12;
         panel(m,origin+V{0,.095,0},d,2.197,.115,.22,weld);
@@ -312,7 +428,7 @@ double bellRadius(const solar::Stage& s) {
 }
 
 void spentStage(Mesh& m,const solar::Stage& stage) {
-    if (stage.valid()) stageMesh(m,stage,0,false,false);
+    if (stage.valid()) stageMesh(m,stage,0,false,false,1);
 }
 
 static void assemble(Mesh& m,const solar::Rocket& design,int active,int selected,
@@ -338,7 +454,7 @@ static void assemble(Mesh& m,const solar::Rocket& design,int active,int selected
         above[i]=m.faces.size();
         height[i]=y;
     }
-    if (split) m.cylinder({0,y-.09,0},{0,y+.016,0},2.23,2.18,0x563e33,24);
+    if (split) m.cylinder({0,y-.09,0},{0,y+.016,0},2.23,2.18,finish::matte(0x563e33),24);
     else if (design.module==0) capsule(m,{0,y,0});
     else if (design.module==1) {
         turn(m,{0,y,0},32,{{0,0},{0,2.2,carbon},{.36,2.2,steel},{.52,2.2,mint},
@@ -398,7 +514,7 @@ void fragmentMesh(Mesh& m,const solar::Rocket& d,const solar::Fragment& piece,
     if (piece.kind==Kind::core && companion) {
         assemble(m,d,k,-1,{},{},bends,companion);
         if (companion->kind==Kind::engines)
-            m.cylinder({0,1.87,0},{0,1.91,0},2.12,2.12,0x543b32,16);
+            m.cylinder({0,1.87,0},{0,1.91,0},2.12,2.12,finish::matte(0x543b32),16);
         return;
     }
     if (piece.kind==Kind::attachment && companion) {
@@ -412,7 +528,7 @@ void fragmentMesh(Mesh& m,const solar::Rocket& d,const solar::Fragment& piece,
         m.cylinder({0,1.88,0},{0,2.,0},2.13,2.08,steel,16);
         return;
     }
-    spentStage(m,s);
+    if (s.valid()) stageMesh(m,s,0,false,false,k+1);
     attached::stage(m,d,k);
 }
 
@@ -509,7 +625,7 @@ void truss(Mesh& m,double h,bool simplified) {
     m.box({x,deck+1.19,z},{4.45,.09,3.96},porcelain);
     m.beam({x-.65,deck+1,z},{x-.65,1.06*h,z},.12,steel);
     m.beam({x+.73,deck+1,z},{x+.73,h,z},.11,alloy);
-    m.box({x-.65,1.06*h,z},{.42,.39,.42},coral);
+    m.box({x-.65,1.06*h,z},{.42,.39,.42},finish::lamp(coral));
     for (int i=0;i<5;++i)
         m.box({-11.5+i*1.1,.4,-4.2},{.93,.78,.61},i%2?steel:amber);
 }
@@ -549,7 +665,7 @@ void truck(Mesh& m,V p) {
     m.box(p+V{0,1.12,-1.23},{2.28,.22,3.32},ocean);
     m.box(p+V{0,.98,2.90},{.97,.25,.12},carbon);
     for (double side:{-1.,1.}) {
-        m.box(p+V{side*.73,1.03,2.91},{.46,.21,.08},0xfff0cc);
+        m.box(p+V{side*.73,1.03,2.91},{.46,.21,.08},finish::lamp(0xfff0cc));
         m.box(p+V{side*1.02,1.98,2.68},{.081,.72,.084},amber);
         for (double dz:{-1.89,1.88}) {
             const auto hub=p+V{side*.85,.47,dz};
@@ -617,14 +733,14 @@ void storage(Mesh& m,V base,double h,Color accent,bool simplified) {
 void mast(Mesh& m,double x,double z,double h) {
     m.cylinder({x,0,z},{x,h,z},.32,.11,basalt,6);
     m.box({x,h,z},{3.92,1.33,.58},steel);
-    for (double i:{-1.23,0.,1.23}) m.box({x+i,h,z+.32},{.98,1.,.18},0xffedb5);
+    for (double i:{-1.23,0.,1.23}) m.box({x+i,h,z+.32},{.98,1.,.18},finish::lamp(0xffedb5));
 }
 } // namespace
 
 void pad(Mesh& m,double rocketHeight,bool landing,bool simplified) {
     const Color trim=landing?mint:amber;
     const int sides=simplified?16:32;
-    turn(m,{},sides,{{-.58,12},{.01,12,steel},{.01,0,0x414f61}});
+    turn(m,{},sides,{{-.58,12},{.01,12,steel},{.01,0,finish::matte(0x414f61)}});
     // Thin paint layers sit just above the apron, with a bright outer guide,
     // a broken inner approach ring, and short bars marking the four axes.
     turn(m,{},sides,{{.024,11.44},{.024,10.96,trim}});
@@ -632,11 +748,11 @@ void pad(Mesh& m,double rocketHeight,bool landing,bool simplified) {
     if (!simplified) {
         // Scorched central insert surrounded by expansion joints. Alternate
         // a few apron tones without adding per-pixel texture lookups.
-        turn(m,{},24,{{.014,4.91},{.014,3.8,0x3c495b},{.014,2.4,0x343d49},
-                      {.014,1.8,0x2d353d},{.014,0,0x242c38}});
+        turn(m,{},24,{{.014,4.91},{.014,3.8,finish::matte(0x3c495b)},{.014,2.4,finish::matte(0x343d49)},
+                      {.014,1.8,finish::matte(0x2d353d)},{.014,0,finish::matte(0x242c38)}});
         for (int k=0;k<32;++k) {
             const auto a=tau*k/32,b=tau*(k+1)/32;
-            const Color tint=k%7==2?0x48576a:k%3?0x435164:0x3e4c5d;
+            const Color tint=finish::matte(k%7==2?0x48576a:k%3?0x435164:0x3e4c5d);
             m.quad(radial(10.91,.013,a),radial(10.91,.013,b),
                    radial(5.32,.013,b),radial(5.32,.013,a),tint);
             const auto edge=radial(.033,0,a+tau*.25);
@@ -664,7 +780,7 @@ void pad(Mesh& m,double rocketHeight,bool landing,bool simplified) {
         if (!simplified && i%3==0 && (landing || i!=18)) {
             const auto p=radial(11.57,0,a);
             m.box(p+V{0,.23,0},{.43,.45,.43},carbon);
-            m.box(p+V{0,.55,0},{.46,.21,.46},trim);
+            m.box(p+V{0,.55,0},{.46,.21,.46},finish::lamp(trim));
         }
     }
     if (!landing) truss(m,rocketHeight,simplified);
@@ -706,7 +822,7 @@ void port(Mesh& m,bool simplified) {
         {21.4,6.32,frost},{21.4,0,steel}
     });
     m.beam({42,21,-69},{42,28,-69},.15,steel);
-    m.box({42,28,-69},{.54,.5,.54},coral);
+    m.box({42,28,-69},{.54,.5,.54},finish::lamp(coral));
     if (!simplified) {
         // Window mullions and an antenna cluster at the operations block.
         for (int i=0;i<=13;++i) {

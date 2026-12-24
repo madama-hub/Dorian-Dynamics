@@ -63,51 +63,91 @@ void fracture(Mesh& m,std::size_t first,Hinge rotation,V delta,double scale) {
 void plume(Mesh& m,V nozzle,double radius,double t,double power,double h,solar::Deflection def) {
     if (power<=0) return;
     const Hinge joint=gimbal(nozzle,def);
-    // A family of nested translucent shells approximates an emissive
-    // volume. Both faces contribute and the solid depth buffer occludes
-    // them. The cone broadens at altitude as ambient pressure falls.
-    const double expansion=1-std::exp(-std::max(0.,h)/22000.);
-    const double length=radius*(9+19*power)*(.97+.03*std::sin(t*31+nozzle.x));
-    const Color warm=fade(0xff7629,0x829eff,expansion);
-    constexpr int sides=10,bands=9;
-    for (int layer=0;layer<5;++layer) {
-        const double q=layer*.25,spread=.55+q*(2.5+expansion*3.);
-        auto point=[&](int side,int band) {
-            const double a=tau*side/sides,u=double(band)/bands;
-            const double noise=1+u*(.13*std::sin(3*a+t*21+band)+.09*std::cos(a-t*15+layer));
-            const double width=radius*(.75*(1-u)+spread*(.17+.77*std::sin(u*2.6)))*noise;
-            return joint.apply(nozzle+radial(width,-u*length*(1+.28*q)*noise,a));
-        };
-        auto color=[&](int i) {
+    // Three emissive layers. The core contracts and brightens at the
+    // shock cells, which soften as the plume expands at low pressure.
+    // These are visual controls, not a second model of thrust or Isp.
+    constexpr int sides=9,bands=14,layers=3;
+    static const auto circle=[]{
+        std::array<V,sides> unit;
+        for (int i=0;i<sides;++i) unit[i]=radial(1,0,tau*i/sides);
+        return unit;
+    }();
+    const double expansion=1-std::exp(-std::max(0.,h)/21500.);
+    const double phase=t*26+nozzle.x*2.7+nozzle.z;
+    const double throttle=std::sqrt(std::min(1.,power));
+    const double length=radius*(5+26*throttle)*(1+.018*std::sin(phase));
+    const Color fire=fade(0xff6214,0x396de8,expansion);
+    constexpr double spread[]{.51,1.19,2.38};
+    constexpr double extent[]{.79,1,1.21};
+    constexpr double alpha[]{128,44,17};
+    // At altitude the same mass flux spreads over a larger solid angle.
+    // Reduce radiance so overlapping low-density cones retain structure.
+    const double exposure=throttle*(1-.65*expansion);
+    std::array<unsigned,sides> normals;
+    std::array<double,sides> flicker;
+    for (int j=0;j<sides;++j) {
+        flicker[j]=.12*std::sin(phase+2.4*j)+.087*std::sin(3.77*j-.6*phase);
+        normals[j]=packNormal(joint.rotate(circle[j]));
+    }
+    if (m.normals.size()<m.faces.size()) m.normals.resize(m.faces.size());
+    for (int layer=0;layer<layers;++layer) {
+        const double q=.5*layer;
+        const double cone=spread[layer]*(1+1.48*expansion);
+        const auto tip=fade(0xffd379,fire,.73*q+expansion*(1-.73*q));
+        std::array<V,sides> last,ring;
+        Color prev=0;
+        for (int i=0;i<=bands;++i) {
             const double u=double(i)/bands;
-            const auto c=fade(0x90dfff,warm,std::clamp(2.6*u+.65*q,0.,1.));
-            const double shock=1+.13*std::cos(24*u-t*12);
-            const double intensity=(1-u)*(1-u)*std::exp(-2.95*q)*power*shock;
-            return c|(unsigned(std::clamp(156*intensity,0.,255.))<<24);
-        };
-        for(int i=0;i<bands;++i) {
-            const Color bottom=color(i+1),top=color(i);
+            const double cell=(1-expansion)*(1-u)*std::cos(tau*3.5*u+.24*std::sin(phase));
+            const double width=radius*((.44+.44*q)*(1-u)+cone*std::sin(u*2.54))*
+                               (1-cell*(.26-.23*q));
+            const double intensity=alpha[layer]*exposure*(1-u)*(1-.68*u)*(1+(.34-.20*q)*cell);
+            const auto color=fade(0xbdeeff,tip,2.6*u+.86*q)|(unsigned(intensity+.5)<<24);
             for (int j=0;j<sides;++j) {
-                const auto a=point(j,i),b=point(j+1,i),c=point(j+1,i+1),d=point(j,i+1);
-                m.faces.push_back({a,b,c,top});
-                m.colors.push_back({top,top,bottom});
-                m.faces.push_back({a,c,d,bottom});
-                m.colors.push_back({top,bottom,bottom});
+                const double turbulence=u*(.32+.68*q)*flicker[(j+layer)%sides];
+                const auto p=nozzle+width*(1+turbulence)*circle[j]-
+                             V{0,u*length*extent[layer]*(1+turbulence),0};
+                ring[j]=joint.apply(p);
             }
+            if (i) {
+                // Both triangles share the same mean for the flat CPU
+                // path. Metal interpolates the endpoint colors and alpha.
+                const auto middle=((prev&0xfefefefeu)>>1)+((color&0xfefefefeu)>>1);
+                for (int j=0;j<sides;++j) {
+                    const int k=(j+1)%sides;
+                    m.faces.push_back({last[j],last[k],ring[k],middle});
+                    m.normals.push_back({normals[j],normals[k],normals[k]});
+                    m.colors.push_back({prev,prev,color});
+                    m.faces.push_back({last[j],ring[k],ring[j],middle});
+                    m.normals.push_back({normals[j],normals[k],normals[j]});
+                    m.colors.push_back({prev,color,color});
+                }
+            }
+            last=ring;
+            prev=color;
         }
     }
 }
 
-void padSmoke(Mesh& m,V foot,double t,double power) {
-    if (power<=0 || foot.y>=82 || t<=0) return;
-    const double force=std::min(1.,power*1.7)*std::min(1.,(82-foot.y)/58.);
-    for (int i=0;i<54;++i) {
-        const double age=std::fmod(.39*t+.61803399*i,1.);
-        if (age>.39*t) continue;
+void padSmoke(Mesh& m,V foot,double t,double power,bool billboards) {
+    if (power<=0 || foot.y>=60 || t<=0) return;
+    // The wash fans outward and up. Fade both ends of each lifetime by
+    // shrinking the puff, so recycling the fixed pool never pops a new lump.
+    const double force=std::min(1.,std::sqrt(power)*1.62)*std::min(1.,(60-foot.y)/41.);
+    for (int i=0;i<36;++i) {
+        const double age=std::fmod(.45*t+.61803399*i,1.);
+        if (age>.45*t) continue;
         const double phase=i*2.39996;
-        const double size=(.52+std::sin(age*3.14)*2.34)*force;
-        const V p=V{foot.x,0,foot.z}+radial(1.+age*(18+3*std::sin(i)),size*.44+age*age*3,phase);
-        puff(m,p,size,fade(0xfff0d7,0xb9c0c5,age));
+        const double size=(3.9+.9*std::sin(phase*7))*std::sin(age*tau*.5)*force;
+        if (size<.06) continue;
+        const V p=V{foot.x,0,foot.z}+radial(1.7+age*(21+4*std::sin(i)),size*.27+age*age*2,phase);
+        const Color color=fade(0xffb35d,i%2?0x9ca7b4:0xd9d3c9,std::min(1.,age*2.35));
+        if (billboards) {
+            // Local XY quads are turned toward the camera by the GPU.
+            // Carry normalized particle age in the unused alpha byte.
+            const V x{1.95*size,0,0},y{0,1.28*size,0};
+            m.quad(p-x-y,p+x-y,p+x+y,p-x+y,color|(unsigned(255*age)<<24));
+        } else puff(m,p,size,color);
     }
 }
 void plasma(Mesh& m,double heat,double t) {

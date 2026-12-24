@@ -2,9 +2,11 @@
 
 Perihelion is growing into a [scientific spaceflight game](Perihelion/DESIGN.md#how-missions-should-play) set in our Solar System. The goal is to design spacecraft, plan and fly missions, then replay a flight to understand how each decision changed the outcome.
 
-[Perihelion 0.34](Perihelion/README.md) lets you [assemble a rocket and fly from the ground to orbit and back in 3D](Perihelion/experiments/01-solar-system/CONTINUOUS-FLIGHT.md). You can also explore the ten mutually gravitating bodies with no spacecraft present. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/LUNAR.md).
+[Perihelion 0.35.1](Perihelion/README.md) lets you [assemble a rocket and fly from the ground to orbit and back in 3D](Perihelion/experiments/01-solar-system/CONTINUOUS-FLIGHT.md). You can also explore the ten mutually gravitating bodies with no spacecraft present. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/LUNAR.md).
 
 [Recover the first stage](Perihelion/experiments/01-solar-system/RECOVERY.md) while the upper stage continues to orbit. Press **Tab** to change vehicles and **M** for the full-window solar map. [Rewind](Perihelion/experiments/01-solar-system/REWIND.md) to try a different approach.
+
+[Watch a flight and reproduce the graphics benchmark](Perihelion/experiments/01-solar-system/GRAPHICS.md). The Mac app draws a sunlit landscape and cloud layer in Metal, with a CPU fallback. Press the backtick key during ascent to hide the instruments.
 
 ## Getting started on your Mac
 
@@ -16,7 +18,7 @@ The repository contains source code. On a fresh checkout, follow the [environmen
 | [Vector](Vector/README.md) | Booster flight and tower catches |
 | [Aether](Aether/README.md) | Computational fluid dynamics and wind tunnel experiments |
 
-### Open Perihelion 0.34
+### Open Perihelion 0.35.1
 
 From the repository root on macOS, run `open -n Perihelion/Perihelion.app`. Click a building at Sage Flats or use a key.
 

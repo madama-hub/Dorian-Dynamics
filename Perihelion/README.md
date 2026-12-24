@@ -1,6 +1,8 @@
 # Perihelion
 
-**0.34 · Fly both stages on one solar map**
+**0.35.1 · Rendering a flight from the pad to orbit**
+
+[Fly the stock rocket and measure frame times](experiments/01-solar-system/GRAPHICS.md). In the chase view the Earth, clouds, vehicle and plume share a camera. On a Mac with Metal, the camera can pass through volumetric clouds. Trees and rocks cast local shadows. Vehicle finishes distinguish paint, metal, glazing and rubber. The CPU path uses a simpler lighting model.
 
 [Try a guided or manual booster landing](experiments/01-solar-system/RECOVERY.md) from the repository root with `open -n Perihelion/Perihelion.app --args --recovery`. Press **Space** to fly the final approach. For the entire mission use `--flight` and press **Return**. **C** selects recovery on the pad and **Tab** switches vehicles after separation. **M** opens the same solar map as the tracking station. Drag, pinch or scroll anywhere over the map, then double-click a body to follow it.
 
@@ -27,7 +29,7 @@ Double-click **Perihelion.app** or run `open -n Perihelion/Perihelion.app` from 
 
 ### See the updated 3D flight
 
-Open `Perihelion.app` and press **O** for the pad, **Return** to fly, and **H** for the unobstructed view. Drag to orbit and scroll to zoom. From the map select the Moon and press **U** to inspect the lunar surface. [Rendering notes and measurements](experiments/01-solar-system/CONTINUOUS-FLIGHT.md#026-graphics-pass) explain the spherical atmosphere, cloud shadows, terrain detail and visible cost.
+Open `Perihelion.app` and press **O** for the pad, **Return** to fly, and the backtick key for the unobstructed view. Drag to orbit and scroll to zoom. From the map select the Moon and press **U** to inspect the lunar surface. [Rendering notes and measurements](experiments/01-solar-system/GRAPHICS.md) explain the spherical atmosphere, cloud shadows, terrain detail and visible cost.
 
 ### Try a restart
 

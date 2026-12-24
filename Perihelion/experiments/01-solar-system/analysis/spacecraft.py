@@ -57,6 +57,15 @@ for n in [1536,3072,6144]:
     trials.append(result[:,1:])
     print("solar steps/day",n,"RK4 h (s)",86400/n/4,"peak position (m)",peak(error),
           "peak velocity (m/s)",np.linalg.norm(error[:,3:],axis=1).max())
+# Control for the physics model, separate from the step-size check.
+# With Earth's monopole alone this initial condition has an exact circle.
+phase = times*(speed/radius)
+circle = radius*np.column_stack((np.cos(phase), np.sin(phase)*np.cos(i),
+                                np.sin(phase)*np.sin(i)))
+for name, path in [("App",trials[1]), ("Refined",trials[2]), ("DOP853",tight)]:
+    separation = np.linalg.norm(path[:,:3]-circle, axis=1)
+    print(name, "vs Earth-only circle (m) at 24 h",separation[-1],
+          "peak hourly",separation.max())
 change = peak(trials[1]-trials[2])
 print("Last refinement change (m)",change)
 if not (sensitivity < .1 and change < 5 and peak(trials[1]-tight) < 5):

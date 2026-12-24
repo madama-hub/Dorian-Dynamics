@@ -15,7 +15,7 @@ Hinge gimbal(V nozzle,solar::Deflection);
 // submesh and mark its fracture in this same deterministic local pose.
 void fracture(Mesh&,std::size_t first,Hinge,V displacement,double radius);
 void plume(Mesh&,V nozzle,double radius,double time,double power,double altitude,solar::Deflection={});
-void padSmoke(Mesh&,V foot,double time,double power);
+void padSmoke(Mesh&,V foot,double time,double power,bool billboards=false);
 void plasma(Mesh&,double heat,double time);
 void separation(Mesh&,double time);
 } // namespace viewer::three

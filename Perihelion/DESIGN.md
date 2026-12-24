@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.34 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.35.1 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -33,6 +33,10 @@
 **Implemented in 0.16 through 0.25.** [Continuous flight](experiments/01-solar-system/CONTINUOUS-FLIGHT.md) adds configurable rockets, an adaptive globe, native Metal rendering, shared atmospheric equations, torque-controlled 3D ascent, automatic orbital handoff and terrain-aware return. The solar timeline used in the chase view is provisional. Opening the map or planner accepts the result. Format 7 stores the achieved state and impulses.
 
 **Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
+
+**Implemented in 0.35.1.** Each opaque part selects its own finish. Only the vegetation pass can discard leaf pixels. The atmospheric pass integrates extinction between two spherical boundaries. These calculations are for display. See the [model comparison](design/KSP-STUDY.md#comparing-the-flight-models-in-0351) for the separate physics limits.
+
+**Implemented in 0.35.** [The flight renderer](experiments/01-solar-system/GRAPHICS.md) separates the geometry budget from the display resolution. A terrain cache reprojects vertices into the live tangent frame. The Metal path computes weather, renders a local light-space depth map and resolves to leased display buffers. The orbital chart uses a separate filtered surface atlas. The changes preserve physics and save formats.
 
 **Implemented in 0.34.** [The stock recovery flight](experiments/01-solar-system/RECOVERY.md) shares one clock between the upper stage and an independently powered booster. The first stage reserves 5% of its tank capacity. Separation transfers the mass and velocity to the booster once. The controlled descent uses a point mass and finite attitude rates. The app samples solar bodies from the same world behind vehicles and orbit previews.
 

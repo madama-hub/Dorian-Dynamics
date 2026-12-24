@@ -372,25 +372,26 @@ std::vector<Marker> layout(const Atlas& a,const View& v,NSSize size) {
 // Intersect the actual sphere in eye space. Only sample the visible frame,
 // even when the horizon extends many screen widths beyond the window.
 void planet(const View& v,const Marker& m,Vec3 center,Vec3 sun,NSRect viewport) {
-    constexpr int width=512,height=256;
-    static thread_local std::array<std::vector<Color>,10> cache;
-    auto& map=cache[m.id];
-    if (map.empty()) {
-        map.reserve(width*height);
-        for (int j=0;j<height;++j) for (int i=0;i<width;++i) {
-            const double lon=pi*(2*(i+.5)/width-1),lat=pi*((j+.5)/height-.5);
-            map.push_back(world::mapColor(m.id,{std::cos(lat)*std::cos(lon),
-                                               std::cos(lat)*std::sin(lon),std::sin(lat)}));
-        }
-    }
     const double r=world::radius(m.id);
-    const double side=2.9*m.r;
-    const auto rect=m.near?viewport:NSIntersectionRect(viewport,
-        NSMakeRect(m.p.x-side/2,m.p.y-side/2,side,side));
-    if (NSIsEmptyRect(rect)) return;
-    const double sample=std::min(1.45,800./std::max(NSWidth(rect),NSHeight(rect)));
-    const int w=std::max(1,int(sample*NSWidth(rect))),h=std::max(1,int(sample*NSHeight(rect)));
+    // Exact tangent extents along the camera axes let the halo fit even
+    // off-center. Intersect with the viewport before sizing the pixel buffer.
     const Vec3 delta=center-v.eye;
+    const double outer=r*(m.id==earth?1.064:1.002);
+    const auto z=m.p.depth;
+    NSRect rect=viewport;
+    if (z>outer) {
+        auto extent=[&](double axis,double center) {
+            const double k=v.focal/(z*z-outer*outer);
+            const double half=k*outer*std::sqrt(axis*axis+z*z-outer*outer)+1;
+            return std::pair{center+k*axis*z-half,2*half};
+        };
+        auto [x,width]=extent(dot(delta,v.right),v.cx);
+        auto [y,height]=extent(dot(delta,v.up),v.cy);
+        rect=NSIntersectionRect(viewport,NSMakeRect(x,y,width,height));
+    }
+    if (NSIsEmptyRect(rect)) return;
+    const double sample=std::min(1.45,1024./std::max(NSWidth(rect),NSHeight(rect)));
+    const int w=std::max(1,int(sample*NSWidth(rect))),h=std::max(1,int(sample*NSHeight(rect)));
     // A planet-centred view can stay completely still as the entire
     // system moves in ICRF. Cache just that image, never its trajectory.
     struct Last {
@@ -409,33 +410,10 @@ void planet(const View& v,const Marker& m,Vec3 center,Vec3 sun,NSRect viewport) 
         CGContextDrawImage(context(),rect,last.image);
         return;
     }
-    std::vector<unsigned char> data(4*w*h);
-    for (int j=0;j<h;++j) for (int i=0;i<w;++i) {
-        const auto ray=v.ray(NSMinX(rect)+NSWidth(rect)*(i+.5)/w,NSMaxY(rect)-NSHeight(rect)*(j+.5)/h);
-        const double d=dot(delta,ray);
-        const auto off=d*ray-delta;
-        const double disc=r*r-dot(off,off);
-        if (disc<=0 || d<=0) continue;
-        const double chord=std::sqrt(disc);
-        const auto n=(1./r)*(off-chord*ray);
-        // Sample about texel centres and wrap across the longitude seam.
-        const double x=width*(.5+std::atan2(n.y,n.x)/(2*pi))-.5;
-        const double y=std::clamp(height*(.5+std::asin(std::clamp(n.z,-1.,1.))/pi)-.5,0.,height-1.);
-        const int col=(int(std::floor(x))+width)%width,next=(col+1)%width;
-        const int a=int(y)*width,b=std::min(int(y)+1,height-1)*width;
-        const double u=x-std::floor(x),t=y-int(y);
-        const double light=m.id?.24+.91*std::sqrt(std::max(0.,dot(n,sun))):.80+.35*chord/r;
-        auto* pixel=data.data()+4*(j*w+i);
-        const double edge=m.id==earth?std::pow(1.-chord/r,2):0.;
-        for (int k=0;k<3;++k) {
-            const auto channel=[&](int i) { return double((map[i]>>(16-8*k))&255); };
-            const double lo=channel(a+col)*(1-u)+channel(a+next)*u;
-            const double hi=channel(b+col)*(1-u)+channel(b+next)*u;
-            pixel[k]=std::min(255.,light*((1-t)*lo+t*hi)+edge*(45+63*k));
-        }
-        pixel[3]=255;
-    }
-    auto rgb=CGColorSpaceCreateDeviceRGB();
+    static thread_local std::vector<unsigned char> data;
+    data.assign(4*w*h,0);
+    shadeMap(v,m.id,center,sun,r,{NSMinX(rect),NSMaxY(rect),NSWidth(rect),NSHeight(rect),data.data(),w,h});
+    auto rgb=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     auto bitmap=CGBitmapContextCreate(data.data(),w,h,8,4*w,rgb,kCGImageAlphaPremultipliedLast);
     auto image=CGBitmapContextCreateImage(bitmap);
     CGContextDrawImage(context(),rect,image);
@@ -501,7 +479,11 @@ void draw(const Atlas& a,const View& v,NSSize size) {
         const bool fade=m.id==earth && !m.near && pairLayout.behind &&
             v.focal*norm(home.position-b[moon].position)/z>13;
         if (fade) { CGContextSaveGState(g); CGContextSetAlpha(g,pairLayout.earthOpacity); CGContextBeginTransparencyLayer(g,nullptr); }
-        if (!m.near) glow(x,y,r*(m.id?(r>16?1.8:3.5):5),c,m.id?(r>16?.21:.35):.68);
+        // The large Earth draws its own Sun-facing halo. Fade the finder
+        // circle and isotropic marker glow as real limb shading takes over.
+        const double finder=m.id==earth?std::clamp((132.-r)/80.,0.,1.):1.;
+        if (!m.near && finder>0)
+            glow(x,y,r*(m.id?(r>16?1.8:3.5):5),c,finder*(m.id?(r>16?.21:.35):.68));
         const double radius=world::radius(m.id);
         const auto real=v.focal*radius/std::sqrt(std::max(1.,z*z-radius*radius));
         if (m.near || (r>16 && real>=r-.01))
@@ -522,9 +504,9 @@ void draw(const Atlas& a,const View& v,NSSize size) {
                 CGContextRestoreGState(g);
             }
         }
-        if (!m.near && (m.id==selected(a) || m.id==a.mapTracking().target)) {
+        if (!m.near && finder>0 && (m.id==selected(a) || m.id==a.mapTracking().target)) {
             const double ring=r+5;
-            CGContextSetStrokeColorWithColor(g,ink(c,.84).CGColor);
+            CGContextSetStrokeColorWithColor(g,ink(c,.84*finder).CGColor);
             CGContextSetLineWidth(g,1.25);
             CGContextStrokeEllipseInRect(g,CGRectMake(x-ring,y-ring,2*ring,2*ring));
         }

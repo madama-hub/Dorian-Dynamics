@@ -26,12 +26,26 @@ void Mesh::cylinder(V a,V b,double ra,double rb,Color color,int sides) {
     const auto side=cross(axis,std::abs(axis.y)<.9?V{0,1,0}:V{0,0,1});
     const auto u=(1/norm(side))*side, v=cross(axis,u);
     V p=a+ra*u, q=b+rb*u;
+    // The side normal of a frustum tilts with its taper. Keep the end
+    // caps flat and rods with intentionally polygonal cross sections sharp.
+    auto normal=[&](V d) {return sides>=12?packNormal(length*d+(ra-rb)*axis):0u;};
+    auto na=normal(u);
     for (int i=1;i<=sides;++i) {
         const double t=2*std::numbers::pi*i/sides;
         const auto d=std::cos(t)*u+std::sin(t)*v;
         const auto nextA=a+ra*d,nextB=b+rb*d;
-        if (ra>0) { tri(a,nextA,p,color); tri(p,nextA,q,color); }
-        if (rb>0) { tri(b,q,nextB,color); tri(q,nextA,nextB,color); }
+        const auto nb=normal(d);
+        if (ra>0) {
+            tri(a,nextA,p,color);
+            if (na) smoothTri(p,nextA,q,color,na,nb,na);
+            else tri(p,nextA,q,color);
+        }
+        if (rb>0) {
+            tri(b,q,nextB,color);
+            if (na) smoothTri(q,nextA,nextB,color,na,nb,nb);
+            else tri(q,nextA,nextB,color);
+        }
+        na=nb;
         p=nextA;
         q=nextB;
     }

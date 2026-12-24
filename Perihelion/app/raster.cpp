@@ -15,7 +15,7 @@ constexpr Color rgb(double r,double g,double b) {
 Color shade(Color c,V n,bool terrain,V sun) {
     const double direct=std::max(0.,dot3(n,sun));
     const double base=terrain?.62:.5+.1*n.y;
-    return rgb((c>>16)*(base+.61*direct),
+    return rgb((c>>16&255)*(base+.61*direct),
                (c>>8&255)*(base+.57*direct+.014),
                (c&255)*(base+.46*direct+.09));
 }
@@ -23,7 +23,7 @@ Color shade(Color c,V n,bool terrain,V sun) {
 
 Color fade(Color a, Color b,double t) {
     t=std::clamp(t,0.,1.);
-    return rgb((a>>16)*(1-t)+(b>>16)*t,
+    return rgb((a>>16&255)*(1-t)+(b>>16&255)*t,
                (a>>8&255)*(1-t)+(b>>8&255)*t,
                (a&255)*(1-t)+(b&255)*t);
 }
@@ -118,7 +118,7 @@ void Raster::paint(const Face& f,Paint mode) {
     if (std::min({a.x,b.x,c.x})>(width-lens.cx)*x || std::max({a.x,b.x,c.x})< -lens.cx*x ||
         std::min({a.y,b.y,c.y})>lens.cy*x || std::max({a.y,b.y,c.y})< (lens.cy-height)*x) return;
     Color lit=f.color;
-    if (mode==Paint::solid || mode==Paint::terrain) {
+    if (mode==Paint::solid || mode==Paint::terrain || mode==Paint::interior) {
         auto n=normalized(cross3(f.b-f.a,f.c-f.a));
         if (dot3(n,lens.eye-f.a)<0) n=-1.*n;
         const bool terrain=mode==Paint::terrain;
@@ -163,8 +163,8 @@ void Raster::draw(const Mesh& mesh,const Transform& pose,Paint mode) {
     auto position=[&](V v) {
         auto p=pose.apply(v);
         if (mode==Paint::shadow) {
-            p=p-(p.y/sun.y)*sun;
-            p.y=.07;
+            p=p-((p.y-sky.contactHeight)/sun.y)*sun;
+            p.y=sky.contactHeight+.07;
         }
         return p;
     };

@@ -12,6 +12,18 @@ I read the English Steam distribution of Kerbal Space Program 1.12.5, build 0319
 - **Documented** means a setting, a comment or a historical change mentioned in the shipped text. A release note can document an engineering problem without proving how the final executable handles it.
 - **Proposed** means a choice for our own engine. No game code, assets or data enter the simulator. The study involved no binary analysis, game execution or timing measurements. The exact runtime equations, scheduling, defaults after patches and stability of any solver cannot be established from this evidence.
 
+## Comparing the flight models in 0.35.1
+
+**For a real Earth–Moon coast I would choose Perihelion. For a sandbox flight assembled from interacting parts I would choose stock KSP 1.12.5.** The two judgments use different criteria.
+
+**Gravity.** In stock KSP a coasting vessel follows one dominant body at a time. That permits an exact Keplerian solution within each idealized arc. The [Principia project](https://github.com/mockingbirdnest/Principia) explains what its mod adds to that assumption. Perihelion advances ten point masses together, with an Earth-relative test particle for a spacecraft in orbit. [The force calculation](../engine/src/tracer.cpp) subtracts each body's acceleration of Earth from its acceleration of the probe. For example, the Moon pulls both Earth and the probe toward it. Only the difference changes their relative orbit.
+
+The [24-hour control](../experiments/01-solar-system/SPACECRAFT.md#what-changes-if-we-keep-only-earth) isolates this difference for the same synthetic low Earth orbit in two gravity models. Its approximately 48 m separation is not a measured error in KSP. The stock game has its own planetary system. Our [one-year comparison with JPL](../experiments/01-solar-system/LUNAR.md#what-changed-after-a-year) tests a different question. The Moon's Earth-relative position missed the reference by 19.45 km. Agreement between two solvers can coexist with disagreement with a physical reference.
+
+**Vehicle systems.** The installed part examples below include electrical limits, switchable crossfeed, ablative shields and damaged wheels. Stock KSP also supports [docking and assembly in orbit](https://store.steampowered.com/app/220200/Kerbal_Space_Program/). Perihelion has [six-axis controls, joint bending and wheel momentum](../experiments/01-solar-system/PILOT.md), but lacks a complete electrical network. Its [separated booster](../experiments/01-solar-system/RECOVERY.md#why-the-stages-move-independently) uses a planar point mass with rate-limited attitude. The fins are visual and the pad was positioned using the stock descent. This is a material gap in vehicle modelling. A longer list of features alone cannot establish the smaller error in a landing or stall.
+
+**Next test.** Compare a measured or independently documented flight case at matched mass, geometry, atmosphere and control inputs. Record time, altitude, velocity and attitude at fixed intervals. Repeat with a smaller time step before attributing differences to drag or thrust. The orbital preview is another concrete improvement opportunity. Its instantaneous two-body curve currently omits perturbations included by the actual coast.
+
 ## 1. Parts have more than one job
 
 Of 359 configuration files under `S/Parts`, 358 contained one named part each. The remaining file defined variant themes. I counted only direct entries under each part so that a resource requested by an engine would not masquerade as a tank.

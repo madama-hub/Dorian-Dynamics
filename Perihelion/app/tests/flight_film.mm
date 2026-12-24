@@ -127,7 +127,7 @@ void instruments(const solar::Ascent& a) {
 double missionSeconds(double screen) {
     struct Cue { double screen, mission, speed; };
     constexpr Cue cues[]{
-        {ignition,0,3}, {6,10.5,3}, {11,148.5,1.5}, {14.5,153.75,1.5},
+        {ignition,0,3}, {6,10.5,3}, {11,141.,1.5}, {14.5,146.25,1.5},
         {20.5,1068.75,85}, {21.5,1192.5,190}, {26.5,3768.75,24}, {29,3828.75,24}
     };
     if (screen<=ignition) return 0;
@@ -146,8 +146,8 @@ Atlas::ChaseCamera camera(double screen) {
     // altitude correction run throughout the shot.
     struct Key { double at; Atlas::ChaseCamera pose; };
     constexpr Key keys[]{
-        {0,    {.82, .15,1.16, 0}},
-        {3.8,  {.28,-.075,.98,-.035}},
+        {0,    {.77, .19,1.08, 0}},
+        {3.8,  {.44,.18,1.10,-.075}},
         {7.5,  {-.34,.255,1.26,-.12}},
         {11,   {.30, .11,1.08,-.035}},
         {14.5, {.69, .16,1.20, 0}},

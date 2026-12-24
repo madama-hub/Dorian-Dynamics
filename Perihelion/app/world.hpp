@@ -7,6 +7,12 @@ using three::Color;
 using three::Mesh;
 using three::V;
 
+// Material IDs occupy the unused high byte of terrain corner colors on
+// Metal. Face colors remain plain 24-bit RGB for the software renderer.
+enum class Cover : unsigned {
+    ground=0, broadleaf=1, needles=2, shrub=3, stone=4, bark=5
+};
+
 // Body-fixed unit axes. At the launch site +Y is east and +Z points north.
 // The local frame is right-handed (east, up, south). All distances are metres
 // above the same spherical datum, including altitude, ocean and contact height.
@@ -28,4 +34,5 @@ Color mapColor(int body,V unitNormal); // includes the high-altitude cloud tint
 double height(int body,V unitNormal);
 // The result is valid until the next terrain call on this thread.
 const Mesh& terrain(const Location&);
+const Mesh& campusGround();
 } // namespace viewer::world

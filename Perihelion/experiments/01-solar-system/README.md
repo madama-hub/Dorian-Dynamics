@@ -2,6 +2,16 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.35.1 · Light, materials and flight
+
+[Fly through the cloud layer](GRAPHICS.md). Watch the ground through gaps in the deck, then turn the camera to see sunlight move across the engine bells. The graphics changes leave flight dynamics and saved designs intact.
+
+[Compare the flight models](../../design/KSP-STUDY.md#comparing-the-flight-models-in-0351) and [measure how much the orbit moves when other bodies pull on a probe](SPACECRAFT.md#what-changes-if-we-keep-only-earth). The control uses the existing spacecraft test.
+
+## Perihelion 0.35 · Rendering and performance
+
+[Follow a frame through the renderer](GRAPHICS.md). Compare moving ascent at 1× and 2× output, inspect launch and orbital stills, or export the 29-second film. These timings include the simulation step and the instrument overlay in an offscreen context.
+
 ## Perihelion 0.34 · Recover the first stage
 
 [Launch, switch stages, land and rewind](RECOVERY.md). The default 0° ascent put its upper stage in a 242.48 km orbit and landed the first stage 1.79 m from the center of the fixed downrange pad. The map shows both stages on the same solar system.

@@ -63,7 +63,17 @@ void engines() {
     const double massPosition=offset*240/(3260+240-.5*burn);
     const double expected=6000*offset-(14500+6000)*massPosition;
     f.advance(step);
-    check(std::abs(f.moment.y-expected)<1e-8 && f.heading<0 && f.yawRate<0,
+    // The reported airframe torque includes the liquid reaction. Initially
+    // at rest, all internal angular impulse is the fuel's final r × mv.
+    const auto cg=centers(d,1-.5*burn/d.capacity()).mass;
+    double external=f.moment.y;
+    for (size_t i=0;i<f.tanks.size();++i) {
+        const auto r=f.tankPosition(i)+f.slosh.offset(i)-cg;
+        const auto v=f.slosh.velocity(i);
+        const double mass=f.tanks[i].capacity-.25*burn;
+        external+=f.hz*mass*(r.z*v.x-r.x*v.z);
+    }
+    check(std::abs(external-expected)<1e-8 && f.heading<0 && f.yawRate<0,
           "Right jet should yaw the nose left");
     check(f.vz==0 && f.heading!=0,"Heading was forced to velocity azimuth");
     d.parts[0].copies=2;
@@ -71,8 +81,8 @@ void engines() {
     symmetric.throttle=1;
     symmetric.advance(step);
     check(symmetric.moment.y==0 && symmetric.yawRate==0,"Paired engines should cancel yaw");
-    std::cout << "Jet torque about +Y " << f.moment.y << " N m, analytical error "
-              << f.moment.y-expected << " N m, yaw " << f.yawRate << " rad/s\n";
+    std::cout << "Jet torque about +Y " << external << " N m, analytical error "
+              << external-expected << " N m, yaw " << f.yawRate << " rad/s\n";
 }
 
 void balance() {
@@ -115,6 +125,9 @@ void balance() {
 
     // Remove V3 controls and stress, then V2 rates, moment and strike.
     auto legacy=save(standard);
+    StateWriter fluid;
+    standard.slosh.write(fluid);
+    legacy.resize(legacy.size()-fluid.bytes.size()-(4+3*7)*8); // remove V6 gear and slosh
     legacy.resize(legacy.size()-(13+standard.tanks.size())*8); // remove V5 attitude, wheels and tanks
     legacy[0]=2;
     legacy.resize(legacy.size()-6*sizeof(double)-4*sizeof(std::uint64_t));

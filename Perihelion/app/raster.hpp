@@ -32,6 +32,12 @@ struct Sky {
     V sun{.58,.74,.34};
     double altitude=0,radius=6378137,air=1,light=1;
     V east{},up{},south{},textureOrigin{};
+    V subject{};                 // local metres at the center of the shadow volume
+    double shadowRadius=0;       // half width in metres, zero disables the pass
+    double contactHeight=0;      // tangent plane for software shadows
+    bool terrestrial=false,studio=false;
+    V plumeLight{};
+    double intensity=0,hudHeight=0;
 };
 
 struct Transform {
@@ -39,7 +45,7 @@ struct Transform {
     V apply(V p) const { return base+p.x*x+p.y*y+p.z*z; }
 };
 
-enum class Paint { solid, terrain, glow, shadow, exhaust };
+enum class Paint { solid, terrain, glow, shadow, exhaust, interior, dust };
 struct Weather;
 class Raster {
     int width{},height{};

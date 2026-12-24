@@ -100,13 +100,28 @@ void stability() {
     auto f=flight(75,5);
     f.design=d;
     f.throttle=1;
-    f.y=.001;
+    f.y=250; // keep the extended gear clear of the runway
     // Recover the static sea-level case, accounting for the midstep fuel draw.
     f.vx=75*std::sqrt(atmosphere::seaLevel/atmosphere::density(f.y));
     f.fuel=d.capacity()*.75+.5*d.thrust()*jets[0].fuelRate/f.hz;
     f.deflection=held;
     f.advance(tick);
-    check(std::abs(f.moment.z-test.moment)<1.e-7,"Flight and static load evaluation diverged");
+    // The rig uses the 60 mm resting compression. In flight the wheels
+    // hang lower, moving both the CG and the gear drag application point.
+    const auto gear=landingGears[d.gear];
+    const double mass=d.dryMass()+.75*d.capacity();
+    const double drop=.06*gear.mass/mass;
+    const double axial=f.thrust+f.lift*std::sin(5*rad)-f.drag*std::cos(5*rad);
+    const double gearForce=-gear.dragArea*atmosphere::pressure(0,75)*std::cos(5*rad);
+    double bench=f.moment.z+drop*axial-.06*gearForce;
+    // Recover the external torque from angular impulse on the initially
+    // stationary fuel. Both wing tanks have identical midpoint mass.
+    const double cgY=centers(d,.75).mass.y-drop;
+    for (size_t i=0;i<f.tanks.size();++i) {
+        const double arm=f.tankPosition(i).y-cgY;
+        bench-=f.hz*.375*d.capacity()*arm*f.slosh.velocity(i).x;
+    }
+    check(!f.onWheels() && std::abs(bench-test.moment)<1.e-7,"Flight and static load evaluation diverged");
     std::cout << "Stock and forward derivatives " << base.slope << ", " << moved.slope
               << " N m/rad, held-control errors at 0.1 and 0.05 deg "
               << coarse << ", " << fine << " N m/rad\n";

@@ -19,6 +19,15 @@ struct Globe {
 };
 
 Globe globe(const View& view, Vec3 point, int index, double height);
+// Axis-aligned crop of a perspective map. Pixel data is tightly packed,
+// premultiplied RGBA. Callers clear it before drawing.
+struct MapTile {
+    double left,top,width,height;
+    std::uint8_t* pixels;
+    int w,h;
+};
+void shadeMap(const View&,int id,Vec3 center,Vec3 sun,double radius,const MapTile&);
+
 // Render RGBA, bottom row last. Alpha is premultiplied for Core Graphics.
 void shade(const View& view, const Globe& body, Vec3 point, double halfWidth,
            std::uint8_t* pixels, int side);

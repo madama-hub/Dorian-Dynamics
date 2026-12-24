@@ -351,7 +351,10 @@ static void lunarGeometry() {
     auto& a=*d.atlas;
     auto projected=[&]{ return layout(a,a.projection(size),size); };
     const auto original=a.bodies();
-    d.perform(d.pick({size.width-80,167},size));
+    d.perform(d.pick({200,size.height-45},size)); // Bodies reveals the lunar presets.
+    if (!a.mapPanel || d.pick({size.width-63,size.height-90},size)!=Action::lookSun)
+        throw std::runtime_error("Missing Face Sun control");
+    d.perform(d.pick({size.width-63,size.height-90},size));
     auto sun=projected().sun;
     if (!a.sunFacing || sun.depth<1e11 || sun.x<310 || sun.x>size.width-34 ||
         sun.y<185 || sun.y>size.height-127) throw std::runtime_error("Missing distant Sun");
@@ -364,7 +367,10 @@ static void lunarGeometry() {
             throw std::runtime_error("Sun left tracked view");
     }
     a.time.seek(0);
-    d.perform(d.pick({size.width-190,167},size));
+    if (d.pick({size.width-153,size.height-90},size)!=Action::edgeOn)
+        throw std::runtime_error("Missing Edge on control");
+    d.perform(d.pick({size.width-153,size.height-90},size));
+    d.perform(Action::panel);
     auto back=projected();
     if (!back.behind || back.earthOpacity>.5 || std::hypot(back.a.x-back.m.x,back.a.y-back.m.y)>.001 ||
         d.pick({back.m.x,back.m.y},size)!=Action::moon)
@@ -399,10 +405,16 @@ static void solarFiles() {
     const auto size=NSMakeSize(1280,800);
     d.perform(Action::atlas);
     d.perform(Action::lookSun);
-    if (d.pick({668,737},size)!=Action::save || d.pick({746,737},size)!=Action::open)
+    // Files live in the Mac File menu. Drive the visible Orbits toggle
+    // and Earth origin selector, then exercise the menu's file operations.
+    d.perform(d.pick({200,size.height-45},size));
+    d.perform(d.pick({84,size.height-90},size));
+    const auto earth=d.pick({215,size.height-178},size);
+    const auto guides=d.pick({size.width-146,size.height-45},size);
+    if (earth!=Action::earthOrigin || guides!=Action::trails)
         throw std::runtime_error("Solar toolbar hit test");
-    d.perform(Action::earthOrigin);
-    d.perform(Action::trails);
+    d.perform(earth);
+    d.perform(guides);
     d.atlas->time.advance(std::chrono::milliseconds(11857));
     const auto end=d.atlas->bodies();
     d.perform(Action::rewind);
@@ -618,11 +630,13 @@ static void continuousFlight() {
     auto& a=*d.atlas;
     if (!a.ascent) throw std::runtime_error("No pad");
     d.perform(Action::groundLaunch);
-    auto bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:1280
-        pixelsHigh:800 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+    const int density=std::getenv("PERIHELION_RETINA")?2:1;
+    auto bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:1280*density
+        pixelsHigh:800*density bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
         colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
     [NSGraphicsContext saveGraphicsState];
     NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+    CGContextScaleCTM(NSGraphicsContext.currentContext.CGContext,density,density);
     std::vector<double> cost;
     for (int i=0;i<34;++i) {
         @autoreleasepool {
@@ -634,7 +648,7 @@ static void continuousFlight() {
     }
     [NSGraphicsContext restoreGraphicsState];
     std::sort(cost.begin(),cost.end());
-    std::cout << (landscape::accelerated()?"Metal":"CPU") << " 1280x800, 32 moving ascent frames, median "
+    std::cout << (landscape::accelerated()?"Metal":"CPU") << " " << 1280*density << "x" << 800*density << ", 32 moving ascent frames, median "
               << (cost[15]+cost[16])*.5 << " ms, p95 " << cost[30] << " ms\n";
     d.perform(Action::hide);
     missionView::advance(a,seconds(15));

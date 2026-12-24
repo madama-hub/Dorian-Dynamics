@@ -2,6 +2,8 @@
 #include "attached.hpp"
 #include "clearance.hpp"
 #include "effects.hpp"
+#include "finishes.hpp"
+#include "raster.hpp"
 #include <algorithm>
 #include <numbers>
 #include <span>
@@ -9,8 +11,10 @@
 namespace viewer::aviation {
 namespace {
 using namespace three;
-constexpr Color pearl=0xf5f8f6, alloy=0xb3cad7, slate=0x45607a, navy=0x163454, rubber=0x182535,
-                glass=0x29618a, ember=0xfe8046, teal=0x26c0c3;
+constexpr Color pearl=0xf5f8f6, navy=0x163454, ember=0xfe8046, teal=0x26c0c3;
+constexpr Color alloy=finish::metal(0xb3cad7),slate=finish::metal(0x45607a);
+constexpr Color chrome=finish::polished(0xbfcbd0),rubber=finish::matte(0x182535);
+constexpr Color glass=finish::glazing(0x265475);
 
 // Loft elliptical sections along +X. The canopy and external tanks use the
 // same construction as the skin, but independent profiles and materials.
@@ -25,15 +29,38 @@ std::array<Ring,9> fuselage(double L,double y) {
     }};
 }
 void shell(Mesh& m,double z,std::span<const Ring> profile,Color paint,bool stripe=false) {
-    auto point=[&](Ring r,int i) {
-        const double a=i*std::numbers::pi/10.;
-        return V{r.x,r.y+r.ry*std::cos(a),z+r.rz*std::sin(a)};
-    };
-    for (auto r=profile.begin()+1;r<profile.end();++r) {
-        for (int i=0;i<20;++i) {
-            const int band=std::min(i,19-i);
+    // Interpolate the normal along the loft, including the glazing. The
+    // cross product of its angular and axial tangents follows each ellipse
+    // without rounding the frame or adding any collision vertices.
+    constexpr int sides=20;
+    static const auto circle=[] {
+        std::array<V,sides> result;
+        for (int i=0;i<sides;++i) {
+            const double a=2*std::numbers::pi*i/sides;
+            result[i]={0,std::cos(a),std::sin(a)};
+        }
+        return result;
+    }();
+    struct Corner { V p; unsigned n; };
+    std::array<Corner,sides> row[2];
+    for (std::size_t k=0;k<profile.size();++k) {
+        auto& next=row[k%2];
+        const auto& r=profile[k];
+        const auto& lo=profile[k?k-1:k];
+        const auto& hi=profile[std::min(k+1,profile.size()-1)];
+        for (int i=0;i<sides;++i) {
+            const auto v=circle[i];
+            const V tangent{0,-r.ry*v.z,r.rz*v.y};
+            const V span{hi.x-lo.x,hi.y-lo.y+(hi.ry-lo.ry)*v.y,(hi.rz-lo.rz)*v.z};
+            next[i]={{r.x,r.y+r.ry*v.y,z+r.rz*v.z},packNormal(cross3(tangent,span))};
+        }
+        if (!k) continue;
+        const auto& prev=row[(k-1)%2];
+        for (int i=0;i<sides;++i) {
+            const int j=(i+1)%sides,band=std::min(i,sides-1-i);
             const auto c=!stripe?paint:band==4?teal:band==5?navy:band>=7?alloy:paint;
-            m.quad(point(r[-1],i),point(r[-1],i+1),point(*r,i+1),point(*r,i),c);
+            m.smoothTri(prev[i].p,prev[j].p,next[j].p,c,prev[i].n,prev[j].n,next[j].n);
+            m.smoothTri(prev[i].p,next[j].p,next[i].p,c,prev[i].n,next[j].n,next[i].n);
         }
     }
 }
@@ -150,9 +177,10 @@ void rollingWheel(Mesh& m,V hub,double radius,V front,V up,V axle,double angle,d
         return hub+radius*(depth*axle+r*disc(a-angle));
     };
     struct Profile { double depth,r; Color c; };
-    constexpr Profile tire[]{{-.38,.51,rubber},{-.38,.76,0x243140},{-.31,.92,rubber},
-        {-.22,1.,0x192331},{-.036,1.,0x24303a},{0,.965,rubber},{.036,1.,rubber},
-        {.22,1.,0x24303a},{.31,.92,0x192331},{.38,.76,rubber},{.38,.51,0x243140}};
+    constexpr Color sidewall=finish::matte(0x243140),tread=finish::matte(0x192331),groove=finish::matte(0x24303a);
+    constexpr Profile tire[]{{-.38,.51,rubber},{-.38,.76,sidewall},{-.31,.92,rubber},
+        {-.22,1.,tread},{-.036,1.,groove},{0,.965,rubber},{.036,1.,rubber},
+        {.22,1.,groove},{.31,.92,tread},{.38,.76,rubber},{.38,.51,sidewall}};
     for (int i=0;i<20;++i) {
         const double a=tau*i/20,b=tau*(i+1)/20;
         for (std::size_t k=1;k<std::size(tire);++k) {
@@ -165,7 +193,7 @@ void rollingWheel(Mesh& m,V hub,double radius,V front,V up,V axle,double angle,d
     const V half=(.4*radius)*axle;
     m.cylinder(hub-half,hub+half,.54*radius,.54*radius,alloy,16);
     m.cylinder(hub-1.024*half,hub+1.024*half,.44*radius,.44*radius,slate,16);
-    m.cylinder(hub-1.17*half,hub+1.17*half,.19*radius,.19*radius,navy,10);
+    m.cylinder(hub-1.17*half,hub+1.17*half,.19*radius,.19*radius,chrome,10);
     for (double s:{-1.,1.}) {
         for (int k=0;k<6;++k) {
             const double a=tau*k/6;
@@ -200,7 +228,7 @@ void leg(Mesh& m,const Layout& layout,int index,double extension,double compress
     const double tube=std::min(.72,.42*y/std::max(.03,norm(direction)));
     m.beam(anchor,along(tube),.078,slate,8);
     m.beam(along(tube*.85),along(tube),.084,collapsed?ember:teal,8);
-    m.beam(along(tube),fork,.051,pearl,8);
+    m.beam(along(tube),fork,.051,chrome,8);
     m.beam(along(.78),along(.83),.071,navy,8);
     for (double side:{-1.,1.}) {
         const V arm=side*.51*radius*axle;
@@ -298,7 +326,7 @@ static void standardParts(Mesh& m,const solar::Aircraft& d,clearance::detail::So
         foil(m,root,tip,{0,1,0},wing.area/(.69*wing.span),.38,teal,solids!=nullptr,
              {{.16,.54,-def.flap,0x4583b5},{.565,.935,s*def.aileron,0xffac41}});
         capture(clearance::wing,s);
-        m.box(tip,{.17,.094,.086},s>0?0x37ebb1:0xff5446);
+        m.box(tip,{.17,.094,.086},finish::lamp(s>0?0x37ebb1:0xff5446));
         // A tank close to the wing rides on that wing. A separately
         // positioned tank stays attached by its own fuselage beam.
         const bool onWing=std::abs(d.tankStation-d.wingStation)*L<=.25;
@@ -350,7 +378,7 @@ static void standardParts(Mesh& m,const solar::Aircraft& d,clearance::detail::So
         m.cylinder(axis(-1.85),axis(1.7),size,size,pearl,16);
         m.cylinder(axis(1.7),axis(2.1),size,.96*size,ember,16);
         m.cylinder(axis(2.1),axis(2.13),.78*size,.78*size,rubber,16);
-        m.cylinder(axis(2.13),axis(2.42),.34*size,.02,alloy,12);
+        m.cylinder(axis(2.13),axis(2.42),.34*size,.02,chrome,12);
         m.cylinder(axis(-3.03),axis(-3),.61*size,.61*size,rubber,16);
         capture(clearance::jet,s);
     }
@@ -378,13 +406,41 @@ void airfield(Mesh& m) {
     const double start=Run::runwayStart,end=Run::runwayEnd;
     patch(210,-97,410,142,0x939fa1,.005);
     patch(1000,0,end-start,65,0x636e72,.01);
-    patch(1000,0,end-start,2*Run::runwayHalfWidth,0x394550,.015);
-    for (double x=start+65;x<end-55;x+=44) patch(x,0,20,.46,pearl);
+    patch(1000,0,end-start,2*Run::runwayHalfWidth,0x37414a,.015);
+    for (double x=start+88;x<end-70;x+=44) patch(x,0,20,.46,pearl);
     for (double s:{-1.,1.}) {
         patch(1000,29*s,end-start,.6,pearl);
+        patch(1000,26*s,end-start,2.4,0x3e474f,.018);
         for (double x=start;x<=end;x+=50) {
-            m.box({x,.13,31*s},{.25,.25,.25},slate);
-            m.box({x,.31,31*s},{.44,.14,.44},x<0||x>2000?ember:0x9feafa);
+            // Crossed light panels stay visible from either approach,
+            // without two full closed boxes for each subpixel fixture.
+            const V at{x,.05,31*s},top{0,.32,0};
+            const Color tint=x<0||x>2000?ember:0xb1faff;
+            for (V d:{V{.23,0,0},V{0,0,.23}})
+                m.quad(at-d,at+d,at+d+top,at-d+top,tint);
+        }
+        // The local runway runs east and west. Paint its two designators
+        // in approach coordinates so each is upright from the threshold.
+        auto digit=[&](double z,int value) {
+            constexpr int masks[]{0x3f,0,0x5b,0,0,0,0,0x07,0,0x6f};
+            auto segment=[&](int bit,double x,double offset,double dx,double dz) {
+                if (masks[value]&(1<<bit))
+                    patch(1000+s*(1046-x),-s*(z+offset),dx,dz,pearl);
+            };
+            for (int i=0;i<3;++i) segment(i==0?0:i==1?6:3,7.5-7.5*i,0,1.5,6);
+            for (int i=0;i<4;++i)
+                segment(i==0?1:i==1?2:i==2?5:4,i%2?-3.75:3.75,i<2?2.25:-2.25,7.5,1.5);
+        };
+        digit(-4.4,s<0?0:2);
+        digit(4.4,s<0?9:7);
+        // Differential rubber wear in the touchdown zones. The lines are
+        // broken on purpose, with fixed spacing independent of flight time.
+        for (int i=0;i<8;++i) for (double side:{-1.,1.}) {
+            const double z=side*(1.22+.61*i);
+            patch(1000+(738+28*std::sin(12.*i))*s,z,247+73*std::cos(2.*i),
+                  .54,0x303a44,.019);
+            patch(1000+(802+35*std::cos(14.*i))*s,z+.07,114+40*std::sin(4.*i),
+                  .26,0x28313b,.021);
         }
         for (double z=-22;z<=22;z+=4) if (std::abs(z)>2)
             patch(1000+s*1075,z,27,1.8,pearl);

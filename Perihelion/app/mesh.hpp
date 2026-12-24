@@ -20,12 +20,15 @@ struct Mesh {
     // the same batch. The CPU rasterizer always uses the fallback face color.
     std::vector<std::array<Color,3>> colors;
     std::vector<std::array<unsigned,3>> normals;
+    // Terrain meshes append trees and stones after the ground. Zero means
+    // there is no such range. Only the appended range casts local shadows.
+    std::size_t firstFoliage=0;
     void smoothTri(V a,V b,V c,Color color,unsigned na,unsigned nb,unsigned nc) {
         if (normals.size()<faces.size()) normals.resize(faces.size());
         normals.push_back({na,nb,nc});
         tri(a,b,c,color);
     }
-    void clear() { faces.clear(); colors.clear(); normals.clear(); }
+    void clear() { faces.clear(); colors.clear(); normals.clear(); firstFoliage=0; }
     void tri(V a,V b,V c,Color color) {
         faces.push_back({a,b,c,color});
         if (!colors.empty()) colors.push_back({color,color,color});
