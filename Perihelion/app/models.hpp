@@ -17,7 +17,9 @@ struct Bend {
 };
 using BendChain=std::array<Bend,3>;
 void rocket(Mesh&, const solar::Rocket&, int active, int selected,solar::Deflection={},solar::Stress={},
-            BendChain={});
+            BendChain={},bool deployArrays=false);
+// The station port lies exactly 3 m along local +y from the mass centre.
+void station(Mesh&,V center,bool deployArrays);
 void fragmentMesh(Mesh&,const solar::Rocket&,const solar::Fragment&,const solar::Fragment* companion,
                   BendChain={});
 // Inputs in body axes. The exits and unit exhaust directions use mesh axes.

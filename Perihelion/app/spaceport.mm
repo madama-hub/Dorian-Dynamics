@@ -63,7 +63,11 @@ Lens camera(double width,double height) {
     return {eye,right,cross3(right,forward),forward,std::min(width*.79,height*1.22),width*.5,height*.48};
 }
 
-Action pick(NSPoint p,NSSize size) {
+static NSRect stationButton(NSSize s) {
+    return NSMakeRect(NSMinX(card(s,0))+(s.width>=1000?185:165),s.height-82,185,42);
+}
+Action pick(NSPoint p,NSSize size,const Atlas* a) {
+    if (a && a->stationState() && NSPointInRect(p,stationButton(size))) return Action::mapStation;
     for(int i=0;i<3;i++) if (NSPointInRect(p,card(size,i))) return options[i].action;
     if (NSPointInRect(p,topButton(size,0))) return Action::open;
     if (resume() && NSPointInRect(p,topButton(size,1))) return Action::resumeLast;
@@ -71,7 +75,7 @@ Action pick(NSPoint p,NSSize size) {
     return Action::none;
 }
 
-void draw(NSSize s,Action hover) {
+void draw(NSSize s,Action hover,const Atlas* a) {
     using namespace drawing;
     const bool wide=s.width>=1000;
     const double m=NSMinX(card(s,0));
@@ -81,6 +85,15 @@ void draw(NSSize s,Action hover) {
     hud::surface(title,22);
     symbol(@"location.fill",m+24,NSMidY(title),16,hud::mint);
     text(@"Sage Flats",m+46,NSMidY(title),wide?19:17,white,0,false,0,true);
+    if (const auto station=a?a->stationState():std::nullopt) {
+        const auto rect=stationButton(s);
+        hud::surface(rect,21);
+        const auto ink=hud::control(NSInsetRect(rect,3,3),{.hot=hover==Action::mapStation});
+        symbol(@"antenna.radiowaves.left.and.right",NSMinX(rect)+23,NSMidY(rect),14,0xd4afff);
+        const auto title=[NSString stringWithFormat:@"Station  ·  %.0f km",
+                          (norm(station->position)-solar::earthRadius)/1000.];
+        text(title,NSMidX(rect)+12,NSMidY(rect),13,ink,.5,false,0,true);
+    }
     for(int i=0;i<(resume()?2:1);++i) {
         const auto r=topButton(s,i);
         const auto color=hud::control(r,{.hot=hover==(i?Action::resumeLast:Action::open),.selected=i!=0});

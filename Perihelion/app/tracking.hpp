@@ -3,6 +3,8 @@
 #include "display.hpp"
 
 namespace viewer::tracking {
+constexpr int stationId=13;
+constexpr unsigned stationColor=0xd4afff;
 bool focus(Atlas&,Action body);
 bool control(Atlas&,Action);
 void zoom(Atlas&,double logarithmicChange);

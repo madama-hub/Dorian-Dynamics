@@ -334,6 +334,7 @@ void edit(Atlas& a, Action action) {
         case Action::launchCraft: {
             auto pose=a.camera;
             a.time.place(orbit);
+            a.retainStation();
             a.mapVehicle.reset();
             a.mapPilot.reset();
             a.kept={};

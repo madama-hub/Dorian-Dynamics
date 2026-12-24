@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Perihelion VERSION 0.40.0 LANGUAGES CXX)
+project(Perihelion VERSION 0.41.0 LANGUAGES CXX)
 include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -37,7 +37,7 @@ target_include_directories(solar_catalogue PUBLIC "${world}" PRIVATE "${CMAKE_CU
 target_link_libraries(solar_catalogue PUBLIC perihelion)
 add_executable(epoch01 "${study}/epoch.cpp")
 target_link_libraries(epoch01 PRIVATE solar_catalogue)
-add_library(solar_session simulation/solar.cpp simulation/flight.cpp simulation/ground.cpp
+add_library(solar_session simulation/solar.cpp simulation/rendezvous.cpp simulation/flight.cpp simulation/ground.cpp
             simulation/stability.cpp simulation/part_health.cpp simulation/debris.cpp simulation/booster.cpp
             simulation/ascent.cpp simulation/entry.cpp simulation/rocket.cpp simulation/flight_state.cpp simulation/aircraft.cpp)
 target_include_directories(solar_session PUBLIC simulation)
@@ -48,7 +48,7 @@ add_executable(solar01 "${study}/solar_run.cpp")
 target_link_libraries(solar01 PRIVATE solar_session)
 
 if(BUILD_TESTING)
-  foreach(check IN ITEMS atmosphere stability debris flex actuators aircraft_motion stack booster part_health)
+  foreach(check IN ITEMS atmosphere rendezvous stability debris flex actuators aircraft_motion stack booster part_health)
     add_executable(${check}_tests simulation/tests/${check}.cpp)
     target_link_libraries(${check}_tests PRIVATE solar_session)
     add_test(NAME ${check} COMMAND ${check}_tests)
@@ -154,7 +154,7 @@ if(APPLE)
   enable_language(OBJCXX)
   set(CMAKE_OBJCXX_STANDARD 20)
   set(CMAKE_OBJCXX_STANDARD_REQUIRED YES)
-  add_library(mac_map app/display.mm app/atlas.mm app/lunar.mm app/spacecraft.mm app/maneuver.mm
+  add_library(mac_map app/display.mm app/atlas.mm app/station.mm app/lunar.mm app/spacecraft.mm app/maneuver.mm
               app/ground.mm app/mission.mm app/spheres.cpp app/snapshot_file.mm app/checkpoint.mm
               app/history.mm app/transport.mm
               app/builder.mm app/aviation.mm app/cockpit.mm app/aircraft_models.cpp app/attached.cpp app/placement.mm app/clearance.cpp app/tracking.mm app/lab.mm
@@ -178,7 +178,7 @@ if(APPLE)
     add_executable(clearance_tests app/tests/clearance.cpp)
     target_link_libraries(clearance_tests PRIVATE mac_map)
     add_test(NAME part_clearance COMMAND clearance_tests)
-    foreach(check IN ITEMS articulation lab orbit_control recovery)
+    foreach(check IN ITEMS articulation lab orbit_control recovery station)
       add_executable(${check}_tests app/tests/${check}.mm)
       target_link_libraries(${check}_tests PRIVATE mac_map)
       add_test(NAME ${check} COMMAND ${check}_tests)

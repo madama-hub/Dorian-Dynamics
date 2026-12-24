@@ -6,6 +6,7 @@
 #include "ground.hpp"
 #include "mission.hpp"
 #include "orbital_flight.hpp"
+#include "station.hpp"
 #include "placement.hpp"
 #include "lab.hpp"
 #include "tracking.hpp"
@@ -68,6 +69,7 @@ NSString* openedNotice(const Display& d) {
 @interface OrbitView : NSView
 - (void)practiceRecovery;
 - (void)practiceDocking;
+- (void)practiceStation:(BOOL)close;
 - (void)control:(Action)action;
 - (BOOL)validateFileItem:(NSMenuItem*)item;
 - (BOOL)recoverBeforeQuit;
@@ -88,6 +90,11 @@ NSString* openedNotice(const Display& d) {
 }
 
 - (BOOL)isOpaque { return YES; }
+- (void)practiceStation:(BOOL)close {
+    if (display.atlas) stationOps::practice(*display.atlas,close);
+    lastUpdate=Clock::now();
+    self.needsDisplay=YES;
+}
 - (void)practiceDocking {
     if (display.atlas) orbitalFlight::practiceDocking(*display.atlas);
     lastUpdate=Clock::now();
@@ -112,8 +119,10 @@ NSString* openedNotice(const Display& d) {
     if (display.atlas && display.atlas->layout) return @"Place parts. Choose hardware, click to mount, X cycles symmetry. Drag a handle to move it. C toggles centers. F previews fuel depletion. S cycles rocket stages. T tests stability. Delete removes a group. P finishes.";
     if (display.atlas && display.atlas->airframe) return @"Aircraft hangar. P places parts. T opens the flight lab. Return rolls out. Command S saves the plane.";
     if (display.atlas && display.atlas->plane) return @"Aircraft. Return takes off. Up raises the nose. Down lowers it. Q E roll, A D yaw. Shift and Control change throttle. V landing gear, hold B to brake, F flaps, G guidance, T stabilization, Y reaction wheels, U fuel tanks, M map. Comma rewinds, period returns to latest.";
-    if (display.atlas && display.atlas->blueprint) return @"Build rocket. Select stages with 1 to 4, A switches staging, T opens the flight lab, Command S saves the rocket, Command O opens a file, Return rolls out, Escape cancels.";
+    if (display.atlas && display.atlas->blueprint) return @"Build rocket. S selects the station payload. Select stages with 1 to 4, A switches staging, T opens the flight lab, Command S saves the rocket, Command O opens a file, Return rolls out, Escape cancels.";
     if (display.atlas && display.atlas->exploring) return @"Surface explorer. Drag to rotate. Scroll to zoom. Escape returns.";
+    if (display.atlas && display.atlas->transferActive()) return @"Rendezvous in progress. O cancels the arrival burn.";
+    if (display.atlas && display.atlas->carryingStation() && !display.atlas->station) return @"Station payload in orbit. O deploys it and returns to Sage Flats.";
     if (display.atlas && display.atlas->orbitalPilot()) return @"O starts rendezvous, toggles approach or undocks. F switches spacecraft. U opens systems. Orbital flight. R arms RCS. H N forward and back, J L left and right, I K down and up. Return keeps the flight. B plans a maneuver. P prepares descent.";
     if (display.atlas && display.atlas->orbital && !display.atlas->entry) return @"3D orbital coast. M toggles the map. K keeps the flight. B plans a maneuver. D prepares descent. Space pauses. F and S change speed.";
     if (display.atlas && display.atlas->mission()) return @"Mission. W S pitch down and up, Q E roll, A D yaw. G guidance, T stabilization, V gimbal, Y wheels. R arms RCS. H N forward and back, J L left and right, I K down and up. B separates. Tab tracks debris. Space pauses. Plus and minus change speed.";
@@ -335,6 +344,7 @@ NSString* openedNotice(const Display& d) {
         action==Action::rewind || action==Action::latest || action==Action::start ||
         action==Action::takeControl || action==Action::scrub || action==Action::insertionTime ||
         action==Action::play || (action==Action::groundLaunch && display.atlas && display.atlas->orbital) ||
+        action==Action::stationTransfer || action==Action::deployStation || action==Action::cancelTransfer ||
         action==Action::serviceModule || action==Action::flyModule || action==Action::endService ||
         action==Action::resumeLast || action==Action::switchStage || action==Action::orbitalMap) [self clearStick];
     if (action==Action::save || action==Action::open || action==Action::resumeLast) {
@@ -559,6 +569,7 @@ NSString* openedNotice(const Display& d) {
     if (!down) held[code]=false;
     if (!display.atlas || !display.atlas->flyingView()) return;
     auto& a=*display.atlas;
+    if (a.transferActive()) return;
     if (!down && (a.tape.play || a.tape.now<a.tape.end)) return;
     if (code=='b' && !a.plane) return;
     if (a.pilotingBooster()?a.boosterControls().done():a.plane?a.plane->done():a.ascent?a.ascent->done():!a.orbitalPilot()) return;
@@ -754,6 +765,7 @@ NSString* openedNotice(const Display& d) {
             switch (code) {
                 case 27: action=Action::buildCancel; break;
                 case '\r': action=Action::buildLaunch; break;
+                case 's': action=Action::stationPreset; break;
                 case 'a': action=Action::autoStage; break;
                 case 'r': action=Action::resetView; break;
                 case '1': case '2': case '3': case '4':
@@ -995,6 +1007,12 @@ NSString* openedNotice(const Display& d) {
     if (self.launchSnapshot) {
         [self.map openSnapshot:self.launchSnapshot];
         self.launchSnapshot=nil;
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--station"]) {
+        [self.map control:Action::buildRocket];
+        [self.map control:Action::stationPreset];
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--rendezvous"] ||
+               [NSProcessInfo.processInfo.arguments containsObject:@"--approach"]) {
+        [self.map practiceStation:[NSProcessInfo.processInfo.arguments containsObject:@"--approach"]];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--docking"]) {
         [self.map practiceDocking];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--recovery"]) {

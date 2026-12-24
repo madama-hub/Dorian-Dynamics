@@ -6,6 +6,7 @@
 #include "docking.hpp"
 #include "rocket.hpp"
 #include <cstdint>
+#include "solar.hpp"
 
 namespace solar {
 // A launched vehicle keeps its inertial attitude after insertion. Rates,
@@ -16,6 +17,20 @@ struct OrbitControl {
     static constexpr std::int64_t tick=125'000'000; // physical ns, eight impulses/second
     Actuators jets;
     Docking dock;
+    struct Transfer {
+        std::uint64_t remaining=0; // physical nanoseconds to the matching burn
+        Vec3 arrival{};
+    } transfer;
+    // A separation keyframe rides with the pilot's tape. Rewind before
+    // release automatically selects the previous free-flight trajectory.
+    struct StationOrigin {
+        Timeline::Ticks at=0;
+        perihelion::Tracer base{}; // state on the grid boundary at/before at
+        Quaternion orientation{};
+        double fuel=Actuators::capacity;
+        PowerBus bus{};
+    };
+    std::optional<StationOrigin> released;
     Resources resources;
     Shield shield;
     Booster booster; // shares the pilot clock after insertion

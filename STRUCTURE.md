@@ -2,6 +2,12 @@
 
 **Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
 
+## Station missions in 0.41
+
+- [station.mm](Perihelion/app/station.mm) moves the payload into the persistent world, synchronizes it with the active mission and manages the two burns. [rendezvous.cpp](Perihelion/simulation/rendezvous.cpp) searches for arrival times and solves the trajectory independently of the Mac UI.
+- [orbit_control.hpp](Perihelion/simulation/orbit_control.hpp) stores the pending velocity match and latest release state. [docking.hpp](Perihelion/simulation/docking.hpp) takes over as the ports approach. [tracking.mm](Perihelion/app/tracking.mm) and [flight_map.mm](Perihelion/app/flight_map.mm) display the same target.
+- [Targeting study](Perihelion/experiments/01-solar-system/TARGET41.md) · [End-to-end test](Perihelion/app/tests/station.mm) · [Flight and save guide](Perihelion/experiments/01-solar-system/STATION41.md)
+
 ## Flight systems in 0.40
 
 - [contact.hpp](Perihelion/simulation/contact.hpp) implements the contact law. [booster.cpp](Perihelion/simulation/booster.cpp) integrates leg loads. [debris.cpp](Perihelion/simulation/debris.cpp) handles impacts between detached fragments.
@@ -75,7 +81,7 @@ The synthetic examples further down explain the foundational code. They run in s
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.40 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.41 belong to episode 01.
 
 ```text
 Dorian Dynamics/

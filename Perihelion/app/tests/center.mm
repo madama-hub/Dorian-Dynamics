@@ -5,6 +5,7 @@
 #include "clearance.hpp"
 #include "landscape.hpp"
 #include "attached.hpp"
+#include "models.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -82,8 +83,63 @@ void aircraft(Display& d) {
     check(d.atlas->atCenter(),"Return from aircraft to center");
 }
 
+void habitat(Display& d) {
+    check(d.pick({781,698},{1280,800})==Action::stationPreset &&
+          d.pick({497,445},{800,540})==Action::stationPreset,"Station payload control");
+    d.perform(Action::stationPreset);
+    const auto& stock=*d.atlas->blueprint;
+    std::cout << "Station launcher " << stock.mass() << " kg, TWR " << stock.twr()
+              << ", ideal delta-v " << stock.deltaV() << " m/s, height " << stock.height() << " m\n";
+    d.perform(Action::crewModule);
+    d.perform(Action::moreTanks);
+    d.perform(Action::morePayload);
+    const auto edited=*d.atlas->blueprint;
+    d.perform(Action::stationPreset);
+    const auto station=*d.atlas->blueprint;
+    check(station.module==solar::stationModule && station.stages==edited.stages &&
+          station.payload==2000 && station.valid(),"Station preset changed the launcher");
+    auto crew=station;
+    crew.module=0;
+    check(station.mass()-crew.mass()==2320 && station.height()-crew.height()==1,
+          "Station hardware mass or height");
+    auto invalid=station;
+    invalid.payload+=500;
+    check(!invalid.valid(),"Station accepted an inconsistent launch mass");
+    d.perform(Action::morePayload);
+    check(*d.atlas->blueprint==station,"Station accepted additional payload");
+    d.perform(Action::lessPayload);
+    check(*d.atlas->blueprint==station,"Station allowed removal of structure");
+    capture(d,@"station-hangar.png");
+    capture(d,@"station-hangar-compact.png",800,540);
+    auto file=[NSURL fileURLWithPath:@"center-station.perirocket"];
+    saveFile(file,d);
+    d.perform(Action::defaultRocket);
+    check(*d.atlas->blueprint==solar::Rocket{},"Reset did not restore Crew");
+    openFile(file,d);
+    check(d.atlas && d.atlas->blueprint==station,"Station design round trip");
+    d.perform(Action::crewModule);
+    check(d.atlas->blueprint==crew,"Crew selection lost the launcher");
+    d.perform(Action::defaultRocket);
+
+    for (bool deployed:{false,true}) {
+        three::Mesh habitat;
+        three::station(habitat,{},deployed);
+        double radius=0,top=-10,bottom=10;
+        for (const auto& face:habitat.faces) for (auto v:{face.a,face.b,face.c}) {
+            radius=std::max(radius,std::hypot(v.x,v.z));
+            top=std::max(top,v.y);
+            bottom=std::min(bottom,v.y);
+        }
+        check(top==solar::Docking::arm && bottom==-3,"Station port or base datum");
+        check(deployed?radius>11:radius<=2.2,"Station array deployment");
+        std::cout << "Station " << (deployed?"deployed":"folded") << " radius " << radius
+                  << " m, " << habitat.faces.size() << " triangles\n";
+    }
+}
+
 void rocket(Display& d) {
     d.perform(Action::buildRocket);
+    habitat(d);
     d.perform(Action::surveyModule);
     check(d.atlas->blueprint && d.atlas->blueprint->module==1,"Survey module selection");
     const auto design=*d.atlas->blueprint;

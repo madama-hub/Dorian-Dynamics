@@ -12,6 +12,11 @@ constexpr double targetDv=10000; // design reference, not a launch constraint
 constexpr int maxStages=4, maxParts=5;
 
 Action item(Action first,int i) { return static_cast<Action>(int(first)+i); }
+Action moduleAction(int i) {
+    return i==solar::stationModule?Action::stationPreset:item(Action::crewModule,i);
+}
+constexpr int moduleCount=int(solar::modules.size());
+constexpr double stationMass=solar::stationPayload+solar::modules[solar::stationModule].addedMass;
 NSString* number(double n, NSString* format) { return [NSString stringWithFormat:format,n]; }
 NSString* tonnes(double kg) { return number(kg/1000.,@"%.1f t"); }
 bool ready(const solar::Rocket& r) { return r.valid() && r.twr()>1 && clearance::check(r).empty(); }
@@ -61,8 +66,8 @@ struct Layout {
         return NSMakeRect(right+p-(plus?39:158),payload-13,28,26);
     }
     NSRect module(int i) const {
-        const double cell=std::min(94.,(right-left-p-22)/3.);
-        return NSMakeRect(w*.5+(i-1.5)*cell+2,h-m-101,cell-4,38);
+        const double cell=std::min(94.,(right-left-p-22)/moduleCount);
+        return NSMakeRect(w*.5+(i-.5*moduleCount)*cell+2,h-m-101,cell-4,38);
     }
     double divider() const { return mode-22; }
     bool compactStats() const { return divider()-bottom<286; }
@@ -111,8 +116,10 @@ void buttons(const Atlas& a,const Layout& l,Buttons& b) {
     b(Action::moreEngines,l.countBtn(true,true),@"+",s.engines<maxParts);
     b(Action::lessTanks,l.countBtn(false,false),@"−",s.tanks>1);
     b(Action::moreTanks,l.countBtn(false,true),@"+",s.tanks<maxParts);
-    b(Action::lessPayload,l.payloadBtn(false),@"−",r.payload>500);
-    b(Action::morePayload,l.payloadBtn(true),@"+",r.payload<10000);
+    if (r.module!=solar::stationModule) {
+        b(Action::lessPayload,l.payloadBtn(false),@"−",r.payload>500);
+        b(Action::morePayload,l.payloadBtn(true),@"+",r.payload<10000);
+    }
     b(Action::autoStage,l.staging(),r.automatic?@"Automatic":@"Manual");
     b(Action::buildCancel,l.cancel(),@"Back");
     if (!clearance::check(r).empty()) b(Action::partConflict,l.launch(),@"Review overlaps",true,true);
@@ -228,8 +235,10 @@ void vehicle(const Atlas& a,const Layout& l,Action hovered) {
                        x+47,y-8,11,dim);
         text(number(r.stageDeltaV(k),@"%.0f m/s"),end-20,y,12,active?mint:muted,1);
     }
-    text(@"Payload",x+15,l.payload,12,white,0,false,0,true);
-    text(number(r.payload,@"%.0f kg"),end-85,l.payload,12,white,.5,true,0,true);
+    const bool station=r.module==solar::stationModule;
+    text(station?@"Station mass":@"Payload",x+15,l.payload,12,white,0,false,0,true);
+    if (station) text(number(stationMass,@"%.0f kg"),end-20,l.payload,12,mint,1,true,0,true);
+    else text(number(r.payload,@"%.0f kg"),end-85,l.payload,12,white,.5,true,0,true);
     text(@"Staging",x+15,l.mode,12,white,0,false,0,true);
 
     line(x+15,divider,end-15,divider,dim,.2);
@@ -316,6 +325,13 @@ void begin(Atlas& a) {
 void perform(Atlas& a,Action action) {
     if (!a.blueprint) return;
     auto& r=*a.blueprint;
+    if (action==Action::stationPreset) {
+        r.module=solar::stationModule;
+        r.payload=solar::stationPayload;
+        return;
+    }
+    if (r.module==solar::stationModule && (action==Action::morePayload || action==Action::lessPayload))
+        return;
     if (action>=Action::crewModule && action<=Action::cargoModule) {
         r.module=int(action)-int(Action::crewModule);
         return;
@@ -400,7 +416,7 @@ Action pick(const Atlas& a,NSPoint p,NSSize size) {
     buttons(a,l,controls);
     if (controls.hit!=Action::none) return controls.hit;
     if (l.compactStats() && NSPointInRect(p,l.stats())) return Action::panel;
-    for(int k=0;k<3;++k) if (NSPointInRect(p,l.module(k))) return item(Action::crewModule,k);
+    for (int k=0;k<moduleCount;++k) if (NSPointInRect(p,l.module(k))) return moduleAction(k);
     for (int k=0;k<l.count;++k)
         if (NSPointInRect(p,l.stage(k))) return item(Action::stage1,k);
     for (int k=0;k<4;++k) {
@@ -415,18 +431,19 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
     bars(a,l);
     catalog(a,l,hovered);
     vehicle(a,l,hovered);
-    const auto modules=NSUnionRect(l.module(0),l.module(2));
+    const auto modules=NSUnionRect(l.module(0),l.module(moduleCount-1));
     hud::surface(NSInsetRect(modules,-4,-3),22);
-    for(int i=0;i<3;i++) {
+    for (int i=0;i<moduleCount;++i) {
         const auto rect=l.module(i);
         const auto& module=solar::modules[i];
         const bool selected=i==a.blueprint->module;
         const double x=NSMidX(rect),y=NSMidY(rect);
-        const bool hot=hovered==item(Action::crewModule,i);
+        const bool hot=hovered==moduleAction(i);
         hud::control(rect,{.hot=hot,.selected=selected});
         const bool detail=hot && module.addedMass>0;
         text([NSString stringWithUTF8String:module.name],x,y+(detail?7:0),12,selected?mint:white,.5,false,0,true);
-        if (detail) text(number(module.addedMass,@"+%.0f kg"),x,y-8,10,muted,.5);
+        if (detail) text(i==solar::stationModule?number(stationMass,@"%.0f kg"):
+                         number(module.addedMass,@"+%.0f kg"),x,y-8,10,muted,.5);
     }
     Buttons controls{hovered,{},true};
     buttons(a,l,controls);
@@ -437,7 +454,8 @@ NSString* description(const Atlas& a) {
     const auto& s=r.stages[a.selectedStage];
     return [NSString stringWithFormat:@"Stage %d of %d, %d %s engines, %d %s tanks, payload %.0f kg, %@ staging, mass %.0f kg, liftoff TWR %.2f, ideal delta-v %.0f m/s, %@.%@",
         a.selectedStage+1,int(r.stages.size()),s.engines,solar::engines[s.engine].name,s.tanks,
-        solar::tanks[s.tank].name,r.payload,r.automatic?@"automatic":@"manual",r.mass(),r.twr(),r.deltaV(),status(r),
+        solar::tanks[s.tank].name,r.module==solar::stationModule?stationMass:r.payload,
+        r.automatic?@"automatic":@"manual",r.mass(),r.twr(),r.deltaV(),status(r),
         ready(r) && replacesFlight(a)?@" Launchpad replaces the current flight. Back returns to it.":@""];
 }
 } // namespace viewer::builder

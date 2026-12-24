@@ -4,6 +4,7 @@
 #include "mission.hpp"
 #include "orbital_flight.hpp"
 #include "tracking.hpp"
+#include "station.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -195,6 +196,7 @@ void seek(Atlas& a,Tick target) {
 void edit(Atlas& a) {
     if (!a.flyingView()) return;
     auto& t=a.tape;
+    a.stationNotice=nil;
     if (t.now<t.end || t.play) {
         trim(t);
         if (a.orbital) a.orbital->time.discardFuture();
@@ -238,7 +240,8 @@ bool advance(Atlas& a,Ns elapsed) {
         const auto ns=std::min<Tick>(left,room/speed);
         const auto start=t.now;
         const auto entryStart=a.entry?a.entry->elapsedNs():0;
-        t.end=t.now=start+ns*speed;
+        const Tick available=a.transferActive()?4*a.orbital->pilot.transfer.remaining:ns*speed;
+        t.end=t.now=start+std::min(ns*speed,available);
         integrate(a,Ns(ns),false);
         if (a.entry) {
             const auto used=std::max<std::int64_t>(0,a.entry->elapsedNs()-entryStart);
@@ -341,6 +344,7 @@ void mapBurn(Atlas& a,Tick before) {
 }
 
 void perform(Atlas& a,Action action) {
+    if (stationOps::handle(a,action)) return;
     const bool live=a.flyingView();
     const auto prior=kind(a);
     auto& t=a.tape;
@@ -359,7 +363,7 @@ void perform(Atlas& a,Action action) {
             // Focusing a body changes neither the mission clock nor its
             // history. Only a subsequent control input starts a new branch.
             a.boosterFocus=!a.boosterFocus;
-            if (a.flightMap && a.flightTracking.target>=11)
+            if (a.flightMap && (a.flightTracking.target==11 || a.flightTracking.target==12))
                 tracking::focus(a,a.pilotingBooster()?Action::mapBooster:Action::mapCraft);
             a.debrisFocus=-1;
             a.fuelTank=0;

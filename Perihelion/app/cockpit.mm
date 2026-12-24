@@ -125,12 +125,15 @@ Sample sample(const Atlas& a) {
             const auto q=f.pilot.displayOrientation();
             s.nose=q.rotate({1,0,0}); s.top=q.rotate({0,-1,0}); s.right=q.rotate({0,0,-1});
             const auto& d=f.pilot.dock;
-            if (d.active) s.status=d.joined?@"Assembled":d.flyModule?@"Service module":@"Upper stage";
+            if (a.carryingStation() && !a.station) s.status=@"Station";
+            if (a.transferActive()) s.status=@"Transfer";
+            if (d.active) s.status=d.joined?@"Docked":d.flyModule?(d.station?@"Station":@"Module"):@"Upper stage";
             if (d.flyModule) {
                 s.nose=d.target.orientation.rotate({1,0,0}); s.top=d.target.orientation.rotate({0,-1,0});
                 s.right=d.target.orientation.rotate({0,0,-1});
             }
-            if (!f.pilot.resources.power.online()) s.alert=@"Battery depleted";
+            if (a.stationNotice) s.alert=a.stationNotice;
+            else if (!f.pilot.resources.power.online()) s.alert=@"Battery depleted";
             else if (f.pilot.jets.rcs && !f.pilot.jets.propellant) s.alert=@"RCS empty";
             else if (f.pilot.jets.saturation()>.999) s.alert=@"Wheel saturated";
         }
@@ -494,6 +497,13 @@ struct HUD {
             if (s.alert.length) {
                 card(NSMakeRect(c-142,alertY-16,284,32));
                 text(s.alert,c,alertY,13,danger,.5,false,0,true);
+            } else if (a.transferActive()) {
+                const auto& transfer=a.orbital->pilot.transfer;
+                const auto sec=(transfer.remaining+999999999)/1000000000;
+                const auto readout=[NSString stringWithFormat:@"Match in %02llu:%02llu:%02llu   ·   %.1f m/s",
+                    sec/3600,(sec/60)%60,sec%60,norm(transfer.arrival)];
+                card(NSMakeRect(c-149,alertY-16,298,32));
+                text(readout,c,alertY,12,mint,.5,true);
             } else if (dock && !a.showFuel && !a.flightSettings && !a.flightData) {
                 const auto& p=a.orbital->pilot;
                 const auto& rocket=*a.orbital->vehicle;
@@ -583,7 +593,7 @@ struct HUD {
                 else button(A::toggleRcs,NSMakeRect(95,99,75,26),@"RCS",a.ascent->jets.rcs);
             }
         } else if (orbit) {
-            if (a.orbitalPilot()) {
+            if (a.orbitalPilot() && !a.transferActive()) {
                 const auto& pilot=a.orbital->pilot;
                 card(NSMakeRect(18,68,180,36),18);
                 button(A::cycleSas,NSMakeRect(21,71,82,30),pilot.sas?@"SAS":@"Direct",pilot.sas);
@@ -592,7 +602,9 @@ struct HUD {
                 button(A::fuelPanel,NSMakeRect(21,115,174,28),@"Systems",a.showFuel);
             }
             card(NSMakeRect(18,20,180,40),20);
-            if (dock) {
+            if (a.transferActive()) {
+                button(A::cancelTransfer,NSMakeRect(22,24,172,32),@"Abort transfer");
+            } else if (dock) {
                 button(A::serviceModule,NSMakeRect(22,24,172,32),dock->joined?@"Undock":dock->assist?@"Cancel approach":@"Auto approach",dock->assist);
             } else {
                 button(A::planBurn,NSMakeRect(22,24,90,32),@"Maneuver");
@@ -614,14 +626,16 @@ struct HUD {
             if (!landed || reviewing) right(A::switchStage,@"Upper stage",68);
         } else if (craft && (s.ready || s.done))
             right(a.plane?A::buildPlane:A::buildRocket,@"Hangar",68);
-        else if (dock && !dock->joined) right(A::flyModule,dock->flyModule?@"Fly rocket":@"Fly module",68);
+        else if (dock && !dock->joined) right(A::flyModule,dock->flyModule?@"Fly rocket":dock->station?@"Fly station":@"Fly module",68);
+        else if (a.transferActive()) right(A::orbitalMap,@"Track on map",68);
+        else if (a.carryingStation() && !a.station && !dock) right(A::deployStation,@"Deploy station",68,true);
         else if (orbit && !dock) right(A::keepOrbit,@"Keep orbit",68);
         else if (a.ascent && !a.ascent->done() && a.ascent->stage()<int(a.ascent->design.stages.size()))
             right(A::separate,@"Separate",68,a.ascent->waiting);
         if (!booster && !a.flightData && !a.flightSettings && !a.showFuel) {
-            if (recovery) right(A::switchStage,recovery->done()?@"View booster":@"Fly booster",116);
-            if (orbit && a.orbitalPilot() && (!dock || !dock->joined))
-                right(dock?A::endService:A::serviceModule,dock?@"End encounter":@"Rendezvous",recovery?164:116);
+            if (recovery && !a.transferActive()) right(A::switchStage,recovery->done()?@"View booster":@"Fly booster",116);
+            if (orbit && a.orbitalPilot() && !a.transferActive() && (!a.carryingStation() || a.station) && (!dock || !dock->joined))
+                right(dock?A::endService:a.station?A::stationTransfer:A::serviceModule,dock?@"End encounter":a.station?@"Rendezvous":@"Practice dock",recovery?164:116,a.station && !dock);
             if (a.ascent && !a.ascent->debris.pieces.empty())
                 right(A::cycleDebris,@"Cycle view",recovery?164:116);
         }

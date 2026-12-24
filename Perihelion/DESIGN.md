@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.40 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.41 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -33,6 +33,8 @@
 **Implemented in 0.16 through 0.25.** [Continuous flight](experiments/01-solar-system/CONTINUOUS-FLIGHT.md) adds configurable rockets, an adaptive globe, native Metal rendering, shared atmospheric equations, torque-controlled 3D ascent, automatic orbital handoff and terrain-aware return. The solar timeline used in the chase view is provisional. Opening the map or planner accepts the result. Format 7 stores the achieved state and impulses.
 
 **Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
+
+**Implemented in 0.41.** [Station campaign](experiments/01-solar-system/STATION41.md). One free station and one visiting vehicle follow the same solar epoch and force model. Their massless trajectories can be integrated separately because neither changes the massive bodies. A station stores a deployment state. Sampling, forecasting and rewind use a derived trajectory at the active world tick. The second vehicle’s flight record carries its matching impulse and any subsequent release states. [Numerical targeting](experiments/01-solar-system/TARGET41.md) produces a stand-off. The chaser’s thrusters close it while the station rotates its port. The capture solver takes over at contact. Deployment commits the first launch, retires the carrier and starts a fresh vehicle history at Sage Flats. Mission format 18 preserves the station and supports reading older frame layouts.
 
 **Implemented in 0.40.** [Integrated vehicle systems](experiments/01-solar-system/FLIGHT40.md) combine the four proposed 0.37–0.40 studies in one release. Finite suspension loads continue through first contact. Electrical and fuel limits constrain actuation. Reduced thermal states cross staging and entry. One independently controlled service module uses local relative dynamics. Capture shifts the tracked reference from the rocket to the joined center of mass, and release reverses that convention. Both changes are events on the existing timeline. Numerical tests remain independent of the renderer. The original launch module and the exercise module each have one nose port.
 

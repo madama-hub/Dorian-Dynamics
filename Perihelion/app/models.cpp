@@ -431,9 +431,71 @@ void spentStage(Mesh& m,const solar::Stage& stage) {
     if (stage.valid()) stageMesh(m,stage,0,false,false,1);
 }
 
+void station(Mesh& m,V center,bool deployArrays) {
+    // Pressure vessel, observation band and a recessed forward hatch. Both
+    // stacked and free-flight drawings share the same port datum.
+    constexpr Color beacon=finish::lamp(0x5efad1);
+    turn(m,center,32,{
+        {-3,0},{-3,1.58,carbon},{-2.85,1.76,steel},{-2.61,1.76,basalt},
+        {-2.51,1.76,copper},{-2.15,1.67,frost},{-2.05,1.67,nickel},
+        {-.76,1.67,porcelain},{-.65,1.73,alloy},{.11,1.73,basalt},
+        {.22,1.67,steel},{1.25,1.67,enamel},{1.35,1.68,copper},
+        {1.88,1.68,carbon},{1.96,1.68,nickel},{2.47,1.05,porcelain},
+        {2.55,.90,steel},{2.83,.90,carbon},{2.87,.98,alloy},
+        {3,.98,amber},{3,.76,nickel},{2.88,.76,basalt},{2.88,0,carbon}
+    });
+    for (int i=0;i<16;++i) {
+        const auto angle=i*tau/16;
+        panel(m,center+V{0,1.43,0},angle,1.686,.37,.45,glass);
+        panel(m,center+V{0,1.74,0},angle,1.69,.06,.45,finish::glazing(0x669ec8));
+        if (i%4==0) panel(m,center+V{0,2.7,0},angle,.913,.09,.26,beacon);
+        if (i%4!=0) panel(m,center+V{0,-2.05,0},angle,1.676,1.29,.032,alloy);
+    }
+    // Orient the serial and running lights toward the two broadside views.
+    for (double front:{-1.,1.}) {
+        for (int i=0;i<2;++i)
+            stencil(m,center+V{front*(i-.5)*.30,-.27,front*1.74},
+                    {front*.23,0,0},{0,.49,0},i,frost);
+        for (double x:{-.53,.53})
+            m.box(center+V{x,-.27,front*1.66},{.12,.08,.04},beacon);
+    }
+    for (double side:{-1.,1.}) {
+        auto point=[&](double x,double y,double z=0.) { return center+V{side*x,y,z}; };
+        m.beam(point(1.62,-.25),point(1.92,-.25),.34,alloy,12);
+        if (!deployArrays) {
+            // Stacked panel packs fit inside the launcher's 2.2 m radius.
+            m.box(point(1.91,-.25),{.40,3.54,.92},steel);
+            for (int k=0;k<8;++k)
+                m.box(point(2.115,-1.72+k*.42),{.02,.37,.79},glass);
+            for (double y:{-1.81,-.25,1.31})
+                m.box(point(1.91,y),{.44,.095,.99},amber);
+            continue;
+        }
+        // A central spar carries two blankets. Each side is visible when
+        // orbiting the vehicle, even with back-face culling enabled.
+        m.beam(point(1.92,-.25),point(2.3,-.25),.245,copper,12);
+        m.box(point(6.6,-.25),{8.62,.16,.17},nickel);
+        for (double sign:{-1.,1.}) {
+            const double y=-.25+sign*1.24;
+            m.box(point(6.84,y),{8.12,2.16,.063},alloy);
+            for (double x:{2.81,10.87}) m.box(point(x,y),{.094,2.33,.115},copper);
+            for (int col=0;col<10;++col) for (int row=0;row<3;++row) {
+                const double x=3.276+col*.792,h=y+(row-1)*.696;
+                const auto cell=finish::glazing((col+row)%3?0x1c3970:0x29508e);
+                for (double face:{-1.,1.}) {
+                    const auto p=point(x,h,face*.034);
+                    const V dx{face*.386,0,0},dy{0,.338,0};
+                    m.quad(p-dx-dy,p+dx-dy,p+dx+dy,p-dx+dy,cell);
+                }
+            }
+        }
+        m.box(point(10.98,-.25),{.16,.18,.18},side<0?finish::lamp(0xff5634):beacon);
+    }
+}
+
 static void assemble(Mesh& m,const solar::Rocket& design,int active,int selected,
                      solar::Deflection def,solar::Stress stress,BendChain bends,
-                     const solar::Fragment* lost) {
+                     const solar::Fragment* lost,bool deployArrays=false) {
     if (!design.valid() || active<0 || active>int(design.stages.size())) return;
     double y=0;
     const bool split=lost && lost->kind==solar::Fragment::Kind::upper;
@@ -465,6 +527,8 @@ static void assemble(Mesh& m,const solar::Rocket& design,int active,int selected
             panel(m,{0,y+.87,0},a,2.23,1.35,1.25,steel);
             for(int j=0;j<4;++j) panel(m,{0,y+.92+j*.315,0},a,2.24,.27,1.10,glass);
         }
+    } else if (design.module==solar::stationModule) {
+        station(m,{0,y+.5*solar::modules[design.module].height,0},deployArrays);
     } else {
         turn(m,{0,y,0},32,{{0,0},{0,2.2,carbon},{.3,2.2,basalt},{1.25,2.66,alloy},
             {1.5,2.66,amber},{4.45,2.66,enamel},{4.66,2.66,amber},{5.5,2.35,porcelain},
@@ -502,8 +566,8 @@ static void assemble(Mesh& m,const solar::Rocket& design,int active,int selected
 }
 
 void rocket(Mesh& m,const solar::Rocket& d,int active,int selected,
-            solar::Deflection def,solar::Stress stress,BendChain bends) {
-    assemble(m,d,active,selected,def,stress,bends,nullptr);
+            solar::Deflection def,solar::Stress stress,BendChain bends,bool deployArrays) {
+    assemble(m,d,active,selected,def,stress,bends,nullptr,deployArrays);
 }
 
 void fragmentMesh(Mesh& m,const solar::Rocket& d,const solar::Fragment& piece,

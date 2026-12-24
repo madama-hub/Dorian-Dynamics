@@ -76,6 +76,13 @@ public:
     void restart();
     Ticks currentTicks() const { return now_; }
     Ticks latestTicks() const { return latest_; }
+    // Synchronize an independent coasting tracer with the world clock,
+    // including forward samples beyond the last previously viewed instant.
+    void sampleAt(Ticks target) {
+        moveTo(target<limit?target:limit);
+        paused_=true;
+        reverse_=false;
+    }
     void seekTicksExact(Ticks target) {
         moveTo(target<latest_?target:latest_);
         paused_=true;

@@ -1,5 +1,6 @@
 #include "orbital_flight.hpp"
 #include "earth.hpp"
+#include "station.hpp"
 #include "spacecraft.hpp"
 #include "world.hpp"
 
@@ -51,7 +52,12 @@ void coast(Atlas::OrbitalView& view,Ns duration,bool replaying=false) {
                     p.attitude.omega=dock.combined(body).acceleration(angular,{});
                 }
             }
+            const bool guiding=dock.active && dock.station && dock.assist && !dock.joined;
+            const auto manual=p.jets.translation;
+            if (guiding)
+                p.jets.translation=dock.chaserCommand(p.attitude,body,view.vehicle->height(view.active));
             auto dv=p.step(dock.joined?dock.combined(body):body,power);
+            if (guiding) p.jets.translation=manual;
             perihelion::Vec3 shift{};
             if (dock.active) {
                 const auto event=dock.step(h,p.attitude,p.body(*view.vehicle,view.active),
@@ -60,7 +66,8 @@ void coast(Atlas::OrbitalView& view,Ns duration,bool replaying=false) {
                 shift=event.shift;
             }
             const bool impulse=dv!=perihelion::Vec3{} || shift!=perihelion::Vec3{};
-            if (!dock.active && (!impulse || replaying)) continue;
+            const bool separated=prior.dock.active && prior.dock.station && !dock.active;
+            if (!separated && !dock.active && (!impulse || replaying)) continue;
             time.advanceFlight(Ns(next-elapsed),view.fraction);
             elapsed=next;
             // Replay integrates hardware but the timeline already carries
@@ -73,6 +80,7 @@ void coast(Atlas::OrbitalView& view,Ns duration,bool replaying=false) {
                 view.paused=true;
                 return;
             }
+            if (separated) stationOps::release(view);
             if (dock.active) dock.anchor=time.displayCraft().position;
         }
     }
@@ -129,6 +137,7 @@ bool insert(Atlas& a) {
     o.vehicle=s.design;
     o.active=s.stage()-1;
     auto& p=o.pilot;
+    if (a.mapPilot) p.released=a.mapPilot->released;
     p.resources=s.resources;
     p.shield.inherit(s.parts);
     p.jets=s.jets;
@@ -190,7 +199,14 @@ void beginEntry(Atlas& a) {
 void advance(Atlas& a,std::chrono::nanoseconds elapsed,bool replaying) {
     auto& o=*a.orbital;
     if (o.paused || elapsed.count()<=0) return;
-    coast(o,elapsed*o.rate(),replaying);
+    auto duration=elapsed*o.rate();
+    if (a.transferActive()) {
+        auto& remaining=o.pilot.transfer.remaining;
+        duration=std::min(duration,Ns(remaining));
+        coast(o,duration,replaying);
+        remaining-=duration.count();
+        if (!remaining) stationOps::arrive(a,replaying);
+    } else coast(o,duration,replaying);
     if (o.time.finished() || o.time.run().flight()->landed()) o.paused=true;
 }
 

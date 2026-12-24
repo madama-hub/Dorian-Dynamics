@@ -212,6 +212,7 @@ void perform(Atlas& a, Action action) {
     } else if (p.done && a.entry) {
         auto& world=a.orbital?a.orbital->time:a.time;
         if (!world.finishReturn(p.seconds)) return;
+        a.retainStation();
         if (a.orbital) a.time=std::move(a.orbital->time);
         a.orbital.reset();
         a.mapVehicle.reset();

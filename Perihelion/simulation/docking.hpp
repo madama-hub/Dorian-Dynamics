@@ -14,7 +14,7 @@ struct Docking {
     static constexpr double arm=3.,dry=4200.,initialGap=24.;
     static constexpr Q faceBack{0,{0,0,1}};
     bool active=false,joined=false,assist=false,flyModule=false,release=false,link=true;
-    bool rejected=false;
+    bool rejected=false,station=false;
     V d{},u{},lever{},spinInput{},anchor{};
     Q alignment{};
     Attitude target{};
@@ -110,6 +110,20 @@ struct Docking {
         thrusters.propellant+=fluid;
         transferred+=fluid;
     }
+    // A real station holds position and aligns its port. The arriving
+    // vehicle supplies the closing impulse through its own body-axis RCS.
+    V chaserCommand(const Attitude& a,const RocketBody& r,double length) const {
+        // Wait for the station to turn its nose before chasing the port.
+        // Following its moving tip during a large slew wastes propellant.
+        if (angle(a)>.095) return {};
+        const auto axis=a.orientation.rotate({1,0,0});
+        const auto offset=gap(a,r,length);
+        const auto lateral=offset-dot(offset,axis)*axis;
+        const double hold=norm(lateral)>.42?2.:-.13;
+        const auto goal=limit(.23*(offset-hold*axis),.42);
+        const auto acc=limit(1.25*(goal+portSpeed(a,r,length)),.96*Actuators::jetForce/r.mass);
+        return (r.mass/Actuators::jetForce)*a.orientation.conjugate().rotate(acc);
+    }
     Event step(double dt,Attitude& a,const RocketBody& r,double length,V primaryDv) {
         if (joined) {
             attachPose(a);
@@ -128,7 +142,7 @@ struct Docking {
             const double standoff=norm(lateral)>.42 || angle(a)>.095 ? 2. : -.13;
             const auto desired=limit(.30*(standoff*axis-offset),.72);
             const auto cmd=limit(1.25*(desired-portSpeed(a,r,length)),.32);
-            drive=(mass()/Actuators::jetForce)*target.orientation.conjugate().rotate(cmd);
+            drive=station?V{}:(mass()/Actuators::jetForce)*target.orientation.conjugate().rotate(cmd);
         }
         if (!bus.online()) { drive={}; rate=target.omega; }
         const auto held=jets.translation;
@@ -182,8 +196,9 @@ struct Docking {
         w.number(jets.propellant); w.vector(jets.force);
         w.number(lostEnergy); w.number(transferred); w.number(sharedJ);
         bus.write(w);
+        w.flag(station);
     }
-    void read(StateReader& in) {
+    void read(StateReader& in,bool persistent=true) {
         *this=Docking{};
         active=in.flag();
         if (!active) return;
@@ -195,6 +210,7 @@ struct Docking {
         jets.propellant=in.number(); jets.force=in.vector();
         lostEnergy=in.number(); transferred=in.number(); sharedJ=in.number();
         bus.read(in);
+        station=persistent && in.flag();
         auto valid=[](Q q){return std::abs(std::hypot(q.w,norm(q.v))-1.)<1.e-8;};
         if (!(valid(alignment) && valid(target.orientation) && jets.valid() && norm(d)<=100000. &&
               norm(u)<1e5 && norm(anchor)>earthRadius && norm(anchor)<1.e16 && norm(target.omega)<10 &&

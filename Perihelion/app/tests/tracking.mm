@@ -138,6 +138,62 @@ void flightNavigation(Display& d) {
     check(norm(a.projection(size).eye-pose.eye)<.01 && a.time.currentTicks()==saved,"Station zoom round trip");
 }
 
+void stationNavigation() {
+    Display d;
+    d.perform(Action::atlas);
+    d.perform(Action::spaceCenter);
+    d.perform(Action::orbitalMap);
+    auto& a=*d.atlas;
+    a.time.singleStep(1);
+    auto& station=a.station.emplace();
+    station.time=a.time;
+    station.time.place({400,0});
+    station.origin.at=station.time.currentTicks();
+    station.origin.base=station.time.displayCraft();
+    auto project=[&] {
+        const auto state=a.stationState();
+        check(state.has_value(),"Station missing after deployment");
+        return a.projection(size).project(a.mapBodies()[solar::earthIndex].position+state->position);
+    };
+    auto followStation=[&] {
+        const auto p=project();
+        const auto hit=a.pick({p.x,p.y},size);
+        check(hit==Action::mapStation && tracking::control(a,hit),"Station marker cannot be selected");
+        check(tracking::focus(a,hit),"Station double click failed");
+        tracking::advance(a,2s);
+        const auto center=project();
+        check(std::hypot(center.x-size.width/2,center.y-size.height/2)<.01,
+              "Map camera missed the station");
+    };
+    check(tracking::focus(a,Action::fourth),"Missing Earth focus");
+    tracking::advance(a,2s);
+    followStation();
+    a.time.singleStep(1);
+    tracking::advance(a,1s);
+    const auto p=project();
+    check(std::hypot(p.x-size.width/2,p.y-size.height/2)<.01,"Lost station after clock advance");
+    capture(d,@"tracking-station.png");
+    a.time.seekTicksExact(0);
+    tracking::advance(a,0ns);
+    check(!a.stationState() && a.tracking.target==solar::earthIndex &&
+          !tracking::focus(a,Action::mapStation),"Station persisted before deployment");
+    centered(a,solar::earthIndex);
+    a.time.seekTicksExact(a.time.latestTicks());
+    auto& launch=a.ascent.emplace();
+    launch.state=solar::Orbit{320,0}.insert();
+    launch.phase=solar::Ascent::Phase::orbit;
+    check(orbitalFlight::insert(a),"Test chaser insertion");
+    d.perform(Action::orbitalMap);
+    check(a.flightMap && a.pick({size.width-100,83},size)==Action::stationTransfer,
+          "Station has no rendezvous command");
+    capture(d,@"flight-station.png");
+    followStation();
+    a.orbital->pilot.transfer.remaining=1'000'000'000;
+    check(a.pick({size.width-100,41},size)==Action::cancelTransfer &&
+          a.pick({size.width-200,41},size)!=Action::planBurn,
+          "Transfer map exposed an unavailable burn or hid abort");
+}
+
 void run() {
     Display d;
     d.perform(Action::atlas);
@@ -188,6 +244,7 @@ void run() {
     d.perform(Action::orbitMission);
     check(a.ascent && !a.flightMap,"Launching after tracking failed");
     flightNavigation(d);
+    stationNavigation();
     std::cout << "Continuous solar tracking, paused zoom, orbital motion, saved focus and drag passed\n";
 }
 } // namespace

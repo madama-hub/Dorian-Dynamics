@@ -127,20 +127,31 @@ std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
                 [NSString stringWithFormat:@"%@   %g×",s.paused?@"Play":@"Pause",s.rate]});
         list.push_back({Action::faster,NSMakeRect(w*.5+59,24,36,34),@"+"});
     }
-    if (a.recoveryStage()) {
+    if (a.recoveryStage() && !a.transferActive()) {
         list.push_back({Action::switchStage,NSMakeRect(w-165,66,141,34),a.pilotingBooster()?@"Upper stage":@"Pilot booster"});
     } else if (a.ascent && !a.ascent->debris.pieces.empty()) {
         list.push_back({Action::cycleDebris,NSMakeRect(w-165,66,141,34),@"Cycle debris"});
     }
     if (a.orbital && !a.entry && !a.pilotingBooster()) {
+        if (a.transferActive()) {
+            list.push_back({Action::cancelTransfer,NSMakeRect(w-177,24,153,34),@"Abort transfer"});
+            return list;
+        }
         if (a.orbitalPilot() && a.orbital->pilot.dock.active) {
             const auto& d=a.orbital->pilot.dock;
             list.push_back({Action::serviceModule,NSMakeRect(w-177,24,153,34),
                             d.joined?@"Undock":d.assist?@"Cancel approach":@"Auto approach"});
             return list;
         }
+        if (!s.done && a.orbitalPilot() && a.stationState()) {
+            const auto row=a.recoveryStage()?108:66;
+            list.push_back({Action::stationTransfer,NSMakeRect(w-177,row,153,34),@"Rendezvous   O"});
+        }
         if (!s.done) list.push_back({Action::planBurn,NSMakeRect(w-236,24,101,34),@"Plan burn"});
-        list.push_back({Action::keepOrbit,NSMakeRect(w-129,24,105,34),@"Keep orbit"});
+        const auto deploy=a.carryingStation() && !a.station;
+        if (!deploy || !s.done)
+            list.push_back({deploy?Action::deployStation:Action::keepOrbit,NSMakeRect(w-129,24,105,34),
+                            deploy?@"Deploy station":@"Keep orbit"});
     }
     return list;
 }
@@ -208,6 +219,11 @@ void paths(const Atlas& a,const View& view,NSSize size,std::vector<NSRect> occup
     const auto& earth=a.mapBodies()[solar::earthIndex];
     v.eye=v.eye-earth.position;
     if (norm(v.eye)>v.focal*R*.4) return;
+    // Both paths share the Earth-relative frame. A parked station may be
+    // the only vehicle in the system between launches.
+    if (!a.stationJoined() && a.stationState())
+        curve(v,a.stationArc().path,tracking::stationColor,size);
+    if (!a.flightMap && !a.time.run().inFlight()) return;
     const auto sample=a.flightMap?read(a):Sample{a.time.displayCraft(),@"Spacecraft",0,1,false,
                                                  a.time.paused(),a.time.run().flight()->landed()};
     auto track=[&](Sample s,Color color,bool active,bool orbital) {
@@ -271,13 +287,16 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
     const auto w=size.width,h=size.height;
     const auto focus=a.flightTracking.target;
     NSString* followed=focus<0?@"Earth":focus==10?@"Earth–Moon":focus==11?@"Vehicle":focus==12?@"Booster":
+        focus==tracking::stationId?@"Station":
         [NSString stringWithUTF8String:solar::initial[focus].name];
     box(NSMakeRect(22,h-76,292,40),20,panel,.87,.17);
     text(a.flightTracking.duration?@"Focusing":@"Following",39,h-56,12,dim);
     text(followed,107,h-56,14,white,0,false,0,true);
     const auto seconds=static_cast<long long>(s.seconds+1.e-7);
     text([NSString stringWithFormat:@"T+%02lld:%02lld",seconds/60,seconds%60],297,h-56,12,dim,1,true);
-    if (a.orbitalPilot() && a.orbital->pilot.dock.active && !a.pilotingBooster()) {
+    NSString* proximity=nil;
+    auto proximityColor=tracking::stationColor;
+    if (a.orbitalPilot() && a.orbital->pilot.dock.active && !a.orbital->pilot.dock.station && !a.pilotingBooster()) {
         const auto& d=a.orbital->pilot.dock;
         const auto earth=a.mapBodies()[solar::earthIndex].position;
         const auto bus=view.project(earth+s.state.position);
@@ -287,9 +306,21 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
             dotAt(module.x,module.y,4,gold,.95);
             if (a.flightTracking.labels) text(@"Module",module.x,module.y+14,11,gold,.5);
         }
-        box(NSMakeRect(w*.5-95,110,190,27),13,panel,.86,.14);
-        text(d.joined?@"Docked":[NSString stringWithFormat:@"Module   ·   %@",distance(norm(d.d))],
-             w*.5,123,12,gold,.5,true);
+        proximity=d.joined?@"Docked":[NSString stringWithFormat:@"Module   ·   %@",distance(norm(d.d))];
+        proximityColor=gold;
+    } else if (a.stationJoined() && !a.pilotingBooster()) {
+        proximity=@"Station docked";
+    } else if (const auto station=a.stationState()) {
+        const auto range=distance(norm(station->position-r));
+        if (a.transferActive()) {
+            const auto time=(a.orbital->pilot.transfer.remaining+999999999)/1000000000;
+            proximity=[NSString stringWithFormat:@"Station  %@  ·  %02llu:%02llu:%02llu",
+                       range,time/3600,time/60%60,time%60];
+        } else proximity=[NSString stringWithFormat:@"Station   ·   %@",range];
+    }
+    if (proximity) {
+        box(NSMakeRect(w*.5-127,110,254,27),13,panel,.96,.14);
+        text(proximity,w*.5,123,12,proximityColor,.5,true);
     }
     const auto scale=a.flightCamera.distance/view.focal;
     const auto decade=std::pow(10.,std::floor(std::log10(114*scale)));

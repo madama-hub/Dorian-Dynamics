@@ -21,12 +21,24 @@ int body(Action action) {
     if (action==Action::moon) return moon;
     if (action==Action::spacecraft || action==Action::mapCraft) return probe;
     if (action==Action::mapBooster) return booster;
+    if (action==Action::mapStation) return stationId;
     if (action>=Action::primary && action<=Action::ninth) return int(action)-int(Action::primary);
     return -1;
 }
 int base(const Atlas& a) { return a.flightMap || a.local()?earth:a.lunar?pair:0; }
+bool available(const Atlas& a,int id) {
+    if (id==probe) return a.flightMap || a.time.run().inFlight();
+    if (id==booster) return a.flightMap && a.recoveryStage();
+    if (id==stationId) return !a.stationJoined() && a.stationState().has_value();
+    return true;
+}
 Vec3 point(const Atlas& a,int id) {
     if (id==pair) return lunarView::center(a.mapBodies()).position;
+    if (id==stationId) {
+        // A rewind may cross deployment before the next tracking update.
+        const auto target=a.stationState();
+        return a.mapBodies()[earth].position+(target?target->position:Vec3{});
+    }
     if (id==probe || id==booster) {
         const auto home=a.mapBodies()[earth].position;
         if (a.flightMap)
@@ -39,7 +51,7 @@ bool station(const Atlas& a) { return (a.flightMap && a.flyingView()) || (!a.atC
 
 void select(Atlas& a,int id) {
     if (a.flightMap) { a.flightSelection=id; return; }
-    a.selected=id==probe?earth:id;
+    a.selected=id>=probe?earth:id;
     a.craftView=false;
     a.lunar=id==moon || (a.lunar && a.selected==earth);
     if (!a.lunar) a.relativeToEarth=false;
@@ -120,12 +132,11 @@ void zoom(Atlas& a,double change) {
 
 bool focus(Atlas& a,Action action) {
     const int id=body(action);
-    if (id<0 || !station(a) || (id==probe && !a.flightMap && !a.time.run().inFlight()) ||
-        (id==booster && (!a.flightMap || !a.recoveryStage()))) return false;
+    if (id<0 || !station(a) || !available(a,id)) return false;
     Vec3 pan;
     const int old=detach(a,pan);
     select(a,id);
-    if (!a.flightMap && (id==earth || id==moon || id==probe)) { a.lunar=true; a.inner=false; }
+    if (!a.flightMap && (id==earth || id==moon || id>=probe)) { a.lunar=true; a.inner=false; }
     auto dest=a.mapCamera();
     dest.offset={};
     if (id==earth) {
@@ -135,10 +146,19 @@ bool focus(Atlas& a,Action action) {
     } else if (id>=probe) {
         const auto radius=norm(point(a,id)-point(a,earth));
         dest.distance=std::clamp(.65*(radius-solar::earthRadius),2000.,2.5e7);
+        // The first station focus keeps Earth and the orbital path in view.
+        // Tighten to the actual separation once a chaser comes alongside.
+        if (id==stationId) dest.distance=7.6*radius;
+        if (id==stationId && available(a,probe)) {
+            // In the final approach frame both vehicles at their real separation.
+            const auto separation=norm(point(a,probe)-point(a,id));
+            dest.distance=std::min(dest.distance,std::max(80.,6.*separation));
+        }
         // Approach from above the selected vehicle, never through Earth.
         const auto up=unit(point(a,id)-point(a,earth));
         dest.azimuth=std::atan2(up.x,-up.y);
         dest.elevation=std::asin(std::clamp(up.z,-1.,1.));
+        if (id==stationId && dest.distance>4*radius) dest.elevation=.84;
     } else dest.distance=8.*world::radius(id);
     start(a,id,dest,old,pan);
     return true;
@@ -152,6 +172,7 @@ bool control(Atlas& a,Action action) {
     }
     const int id=body(action);
     if (id>=0 && action!=Action::spacecraft) {
+        if (!available(a,id)) return false;
         Vec3 pan;
         const auto old=detach(a,pan);
         select(a,id);
@@ -204,15 +225,29 @@ bool control(Atlas& a,Action action) {
 bool advance(Atlas& a,std::chrono::nanoseconds elapsed) {
     if (!station(a)) return false;
     auto& t=a.mapTracking();
-    if (a.flightMap && (t.target==booster || t.from==booster) && !a.recoveryStage()) {
-        t={}; a.flightCamera.offset={}; a.flightSelection=earth;
+    if (a.flightMap && a.flightSelection==stationId && !available(a,stationId))
+        a.flightSelection=a.stationJoined()?probe:earth;
+    if ((t.target==stationId || t.from==stationId) && a.stationJoined() && available(a,probe)) {
+        // Keep the camera on the joined assembly after capture.
+        if (t.target==stationId) t.target=probe;
+        if (t.from==stationId) t.from=probe;
+    }
+    if (!available(a,t.target) || (t.duration && !available(a,t.from))) {
+        // Retiring a target must not leave the camera inside the Earth.
+        const auto labels=t.labels;
+        t={}; t.labels=labels;
+        t.target=earth;
+        t.anchor=point(a,earth)-point(a,base(a));
+        a.mapCamera().offset=t.anchor;
+        a.mapCamera().distance=4.9*solar::earthRadius;
+        if (a.flightMap) a.flightSelection=earth;
         return true;
     }
     if (t.target<0) {
         // Existing files already carry the full reference-frame offset.
         // Reattach a centered body, leaving deliberately panned views alone.
-        if (norm(a.mapCamera().offset)>1) for (int id=0;id<=probe;++id) {
-            if (id==probe && !a.flightMap && !a.time.run().inFlight()) continue;
+        if (norm(a.mapCamera().offset)>1) for (int id=0;id<=stationId;++id) {
+            if (!available(a,id)) continue;
             const auto delta=point(a,id)-point(a,base(a));
             if (norm(delta-a.mapCamera().offset)>.01) continue;
             t.target=id;
@@ -263,23 +298,25 @@ bool advance(Atlas& a,std::chrono::nanoseconds elapsed) {
 
 namespace {
 constexpr Color colors[]{0xffbf69,0xbfbab7,0xf5c78b,cyan,0xff8b65,0xe9a583,
-                         0xf4de9b,0x6ee5d8,0x82a8ff,0xe6e1d7,mint,mint,0xff9876};
+                         0xf4de9b,0x6ee5d8,0x82a8ff,0xe6e1d7,mint,mint,0xff9876,stationColor};
 constexpr double sizes[]{14,4.5,6.5,7,5.5,11,9,7.5,7.5,4};
 struct Marker {
     int id;
     Pixel p;
     double r;
     NSRect label{};
-    bool near=false;
+    bool near=false,labelOnly=false;
 };
 NSRect bounds(const Atlas&,NSSize size) {
     const double left=0;
     return NSMakeRect(left,0,size.width-left,size.height);
 }
 Action action(int i) {
+    if (i==stationId) return Action::mapStation;
     return i==booster?Action::mapBooster:i==probe?Action::mapCraft:i==moon?Action::moon:follow(i+1);
 }
 NSString* name(const Atlas& a,int i) {
+    if (i==stationId) return @"Station";
     if (i==booster) return @"Booster";
     if (i==probe) {
         if (!a.flightMap) return @"Spacecraft";
@@ -302,18 +339,21 @@ std::vector<Marker> layout(const Atlas& a,const View& v,NSSize size) {
     const double lunarSpan=norm(b[moon].position-b[earth].position);
     std::vector<NSRect> occupied{
         NSMakeRect(0,size.height-(a.flightMap?81:72),size.width,81),
-        NSMakeRect(0,0,size.width,a.flightMap?104:142)
+        NSMakeRect(0,0,size.width,a.flightMap?(a.station?143:104):142)
     };
     if (a.plan || a.draft || (!a.flightMap && a.mapPanel))
         occupied.push_back(NSMakeRect(0,0,270,size.height));
     std::vector<Marker> marks;
-    for (int i=0;i<=booster;++i) {
+    for (int i=0;i<=stationId;++i) {
         if ((a.draft || a.plan) && i>=probe) continue;
-        if (i==pair || (i==probe && !a.flightMap && !a.time.run().inFlight()) ||
-            (i==booster && (!a.flightMap || !a.recoveryStage()))) continue;
+        if (i==pair || !available(a,i)) continue;
         const auto p=v.project(point(a,i));
         if (i==moon && primary.depth>0 && v.focal*lunarSpan/primary.depth<13) continue;
-        if (i>=probe && (p.depth<.25 || (!a.flightMap && v.focal*solar::earthRadius/p.depth<4))) continue;
+        if (i>=probe && p.depth<.25) continue;
+        if (i>=probe && i!=stationId && !a.flightMap && v.focal*solar::earthRadius/p.depth<4.) continue;
+        // At planetary scale the station and Earth share one pixel. Keep
+        // the label selectable without covering the planet's hit target.
+        const bool labelOnly=i==stationId && v.focal*solar::earthRadius/p.depth<1.;
         double r=std::clamp(v.focal*solar::earthRadius/std::max(1.,p.depth),3.,6.);
         bool near=false;
         if (i<pair) {
@@ -331,15 +371,17 @@ std::vector<Marker> layout(const Atlas& a,const View& v,NSSize size) {
             if (near && norm(b[i].position-v.eye)>5.*radius) continue;
         }
         if (!near && !NSPointInRect({p.x,p.y},NSInsetRect(box,-r,-r))) continue;
-        marks.push_back({i,p,r,{},near});
+        marks.push_back({i,p,r,{},near,labelOnly});
         if (!near && r<120) occupied.push_back(NSMakeRect(p.x-r-2,p.y-r-2,2*r+4,2*r+4));
     }
     std::stable_partition(marks.begin(),marks.end(),[&](auto& m){return m.id==selected(a) || m.id>=probe;});
+    const bool lunarScale=(a.flightMap || a.lunar) && a.mapCamera().distance>7e8 && a.mapCamera().distance<3e9;
+    if (lunarScale) std::stable_partition(marks.begin(),marks.end(),
+        [](const auto& m){return m.id==earth || m.id==moon;});
     if (a.mapTracking().labels) for (auto& m:marks) {
         if (m.near || ((a.draft || a.plan) && m.id==earth)) continue;
         const auto [x,y,z]=m.p;
-        if ((a.flightMap || a.lunar) && a.mapCamera().distance>7e8 && a.mapCamera().distance<3e9 &&
-            (m.id==earth || m.id==moon)) {
+        if (lunarScale && (m.id==earth || m.id==moon)) {
             const auto l=lunarView::layout(a,v,size);
             m.label=m.id==moon?l.moonLabel:l.earthLabel;
             occupied.push_back(m.label);
@@ -526,7 +568,7 @@ void draw(const Atlas& a,const View& v,NSSize size) {
         }
         if (fade) { CGContextEndTransparencyLayer(g); CGContextRestoreGState(g); }
     }
-    if (guides && !a.draft && !a.plan && (a.flightMap || a.time.run().inFlight())) {
+    if (guides && !a.draft && !a.plan && (a.flightMap || a.time.run().inFlight() || available(a,stationId))) {
         std::vector<NSRect> occupied;
         for (auto& m:marks) {
             if (!NSIsEmptyRect(m.label)) occupied.push_back(NSInsetRect(m.label,-4,-4));
@@ -534,10 +576,15 @@ void draw(const Atlas& a,const View& v,NSSize size) {
         }
         flightMap::paths(a,v,size,std::move(occupied));
     }
-    for (const auto& m:marks) if (m.id>=probe) {
+    for (const auto& m:marks) if (m.id>=probe && !m.labelOnly) {
         const auto [x,y,z]=m.p;
         const auto c=colors[m.id];
         glow(x,y,3.2*m.r,c,.52);
+        if (m.id==stationId) {
+            // The two wings stay visible even when the chaser covers the hub.
+            for (double dx:{-11.,6.}) box(NSMakeRect(x+dx,y-4,5,8),1,c,1);
+            line(x-7,y,x+7,y,c,1,1.5);
+        }
         dotAt(x,y,m.r+1,sky,1);
         dotAt(x,y,m.r-.5,c,1);
         dotAt(x,y,m.r*.33,white,1);
@@ -559,10 +606,18 @@ Action pick(const Atlas& a,const View& v,NSSize size,NSPoint p) {
     const auto marks=layout(a,v,size);
     Action best=Action::none;
     double nearest=1e9;
+    // At rendezvous the pick radii can overlap. Select the nearer marker
+    // on screen and leave both labels independently clickable.
     for (auto m:marks) {
         if (NSPointInRect(p,m.label)) return action(m.id);
+        if (m.id<probe || m.labelOnly) continue;
         const auto d=std::hypot(p.x-m.p.x,p.y-m.p.y);
-        if (m.id>=probe && d<=m.r+3.) return action(m.id);
+        if (d<=m.r+3. && d<nearest) { best=action(m.id); nearest=d; }
+    }
+    if (best!=Action::none) return best;
+    for (auto m:marks) {
+        if (m.id>=probe) continue;
+        const auto d=std::hypot(p.x-m.p.x,p.y-m.p.y);
         if (m.id==moon && d<=m.r && !m.near) return Action::moon;
         if (m.near) {
             const auto v0=point(a,m.id)-v.eye;

@@ -92,7 +92,8 @@ double Rocket::dragArea(int active) const {
 }
 
 bool Rocket::valid() const {
-    return module>=0 && module<int(modules.size()) && !stages.empty() && stages.size()<=4 && payload>=500 && payload<=10000 &&
+    return module>=0 && module<int(modules.size()) && (module!=stationModule || payload==stationPayload) &&
+        !stages.empty() && stages.size()<=4 && payload>=500 && payload<=10000 &&
         std::fmod(payload,500.)==0 && validAttachments(parts,int(stages.size())) &&
         std::all_of(stages.begin(),stages.end(),[](const Stage& s){ return s.valid(); });
 }

@@ -58,7 +58,7 @@ std::vector<Button> buttons(const Atlas& atlas, NSSize size) {
     }
     const int id=atlas.tracking.target;
     NSString* following=id<0?(atlas.craftView?@"Earth":atlas.lunar?@"Earth–Moon":@"Sun"):
-        id==10?@"Earth–Moon":id==11?@"Spacecraft":name(id);
+        id==10?@"Earth–Moon":id==11?@"Spacecraft":id==tracking::stationId?@"Station":name(id);
     std::vector<Button> result{
         {Action::fit,NSMakeRect(20,h-64,129,38),following},
         {Action::panel,NSMakeRect(155,h-64,95,38),atlas.craftView?@"Info":@"Bodies"},
@@ -323,6 +323,7 @@ void Atlas::dispatch(Action action) {
                 if (d.joined) d.release=true;
                 else {
                     d.assist=!d.assist;
+                    if (d.station && d.assist) { p.jets.rcs=p.sas=true; d.flyModule=false; }
                     d.spinInput=d.jets.translation={};
                 }
                 return;
@@ -534,6 +535,7 @@ void Atlas::dispatch(Action action) {
             return;
         }
         if (action==Action::removeCraft) {
+            retainStation();
             time.removeFlight();
             mapVehicle.reset();
             mapPilot.reset();
@@ -615,6 +617,7 @@ void Atlas::dispatch(Action action) {
         case Action::latest: time.seek(1); break;
         case Action::reset:
             time.restart();
+            station.reset();
             kept={};
             mapVehicle.reset();
             mapPilot.reset();
@@ -642,7 +645,7 @@ Action Atlas::pick(NSPoint point, NSSize size) const {
         const auto command=history::pick(*this,point,size.width,size.height);
         if (command!=Action::none) return command;
     }
-    if (atCenter()) return spaceport::pick(point,size);
+    if (atCenter()) return spaceport::pick(point,size,this);
     if (flightMap && flyingView()) return viewer::flightMap::pick(*this,point,size);
     if (cinematic && surface()) return Action::none;
     if (airframe || plane) return aviation::pick(*this,point,size);
@@ -708,7 +711,7 @@ void Atlas::drawMap(const View& view,NSSize size) const {
 void Atlas::drawScene(NSSize size, Action hovered) const {
     if (atCenter()) {
         landscape::draw(*this,size);
-        return spaceport::draw(size,hovered);
+        return spaceport::draw(size,hovered,this);
     }
     if (flightMap && flyingView()) return viewer::flightMap::draw(*this,size,hovered);
     if (cinematic && surface()) return landscape::draw(*this,size);

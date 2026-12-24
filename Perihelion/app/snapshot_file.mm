@@ -10,7 +10,7 @@ bool fileActionsAllowed(const Display& d) {
 
 bool flightSnapshot(const Display& d) {
     return d.atlas && !d.atlas->assembling() &&
-           (d.atlas->plane || d.atlas->ground || d.atlas->mission() || d.atlas->time.run().flight());
+           (d.atlas->plane || d.atlas->ground || d.atlas->mission() || d.atlas->station || d.atlas->time.run().flight());
 }
 
 // A named save can capture a vehicle on the pad. Automatic recovery is
@@ -18,6 +18,7 @@ bool flightSnapshot(const Display& d) {
 bool activeFlight(const Display& d) {
     if (!fileActionsAllowed(d) || !d.atlas) return false;
     const auto& a=*d.atlas;
+    if (a.station) return true;
     if (a.plane) return a.plane->phase!=solar::PlaneFlight::Phase::ready && !a.plane->done();
     if (a.entry) return a.entry->phase!=solar::EntryFlight::Phase::ready && !a.entry->done();
     if (a.ascent) return a.ascent->phase!=solar::Ascent::Phase::ready && (!a.ascent->done() || a.debrisRunning());
@@ -105,7 +106,8 @@ void openFile(NSURL* url, Display& display, bool allowStudy) {
                || contents.starts_with(checkpoint::v9Header) || contents.starts_with(checkpoint::v10Header)
                || contents.starts_with(checkpoint::v11Header) || contents.starts_with(checkpoint::v12Header)
                || contents.starts_with(checkpoint::v13Header) || contents.starts_with(checkpoint::v14Header)
-               || contents.starts_with(checkpoint::v15Header) || contents.starts_with(checkpoint::v16Header)) {
+               || contents.starts_with(checkpoint::v15Header) || contents.starts_with(checkpoint::v16Header)
+               || contents.starts_with(checkpoint::v17Header)) {
         auto loaded=checkpoint::decode(contents);
         display.atlas.emplace(std::move(loaded));
         display.parkedAtlas.reset();

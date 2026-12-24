@@ -29,8 +29,11 @@ inline constexpr std::array tanks{
 // Hardware added above the baseline capsule. The baseline structure is
 // included in the original stage mass budget to preserve legacy flights.
 struct Module { const char* name; double addedMass, height; };
+inline constexpr int stationModule=3;
+inline constexpr double stationPayload=2000.; // plus hardware = 4200 kg dry + 120 kg RCS
 inline constexpr std::array modules{
-    Module{"Crew",0,5}, Module{"Survey",500,5.8}, Module{"Cargo",1500,7.2}
+    Module{"Crew",0,5}, Module{"Survey",500,5.8}, Module{"Cargo",1500,7.2},
+    Module{"Station",2320,6}
 };
 
 struct Stage {

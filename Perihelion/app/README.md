@@ -1,6 +1,8 @@
-# Perihelion 0.40 · From orbital mechanics to a Mac window
+# Perihelion 0.41 · From orbital mechanics to a Mac window
 
-[Docking controls and reference flight](../experiments/01-solar-system/FLIGHT40.md). In a launched orbit **O** introduces a nearby service module and starts approach. **F** switches pilots while separate. **O** releases the joined vehicles. **U** shows electrical supply, feed controls on ascent and a service link while docked. Click **End encounter** once separate to continue to the maneuver planner or reentry. The live **M** map works throughout.
+[Two-launch station guide](../experiments/01-solar-system/STATION41.md). In the hangar **S** selects Station. In orbit **O** deploys that first payload. On the next flight **O** starts rendezvous with the persistent target. From the repository root `open -n Perihelion/Perihelion.app --args --rendezvous` opens the transfer map after both launches. **Space** resumes, **M** switches cameras, and the simulator pauses for final approach.
+
+[Docking controls and reference flight](../experiments/01-solar-system/FLIGHT40.md). In a crew orbit without a deployed station **O** introduces a nearby practice module and starts approach. **F** switches pilots while separate. **O** releases the joined vehicles. **U** shows electrical supply, feed controls on ascent and a service link while docked. Click **End encounter** once separate to continue to the maneuver planner or reentry. The live **M** map works throughout.
 
 [Follow a launch from the rotating ground to orbit](../experiments/01-solar-system/PHYSICS36.md). On the pad the selected angle controls the launch plane. Earth’s spin changes the resulting inclination. During ascent **/** shows the hottest attached part in kelvin and the critical part’s fraction of its allowable load. **M** previews a gravity-only coast using the same orbital solver as playback.
 

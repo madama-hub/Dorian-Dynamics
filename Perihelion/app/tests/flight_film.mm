@@ -192,8 +192,58 @@ void draw(const Display& display,CVPixelBufferRef buffer,bool dynamics) {
     CVPixelBufferUnlockBaseAddress(buffer,0);
 }
 
-void record(NSURL* output,bool dynamics,bool pilot,bool docking) {
-    const int frameCount=docking?20*fps:(dynamics || pilot)?dynamicsFrames:frames;
+// Single campaign with cuts across the uneventful parts of the two climbs
+// and transfer. Every cut advances the real vehicle and station clocks.
+void stationFrame(Display& d,int i) {
+    auto& a=*d.atlas;
+    const auto frame=[](int n) {return nanoseconds(std::llround(n*1.e9/fps));};
+    const auto dt=frame(i)-frame(i-1);
+    if (!i) {
+        d.perform(Action::buildRocket);
+        d.perform(Action::stationPreset);
+    } else if (i==2*fps || i==10*fps) {
+        d.perform(Action::buildLaunch);
+        d.perform(Action::groundLaunch);
+        d.perform(Action::hide);
+    } else if (i==5*fps) {
+        history::advance(a,237s+dt);
+        if (!a.carryingStation()) throw std::runtime_error("Missed station insertion");
+        a.cinematic=false;
+        a.orbital->paused=true;
+    } else if (i==7*fps) {
+        d.perform(Action::deployStation);
+    } else if (i==8*fps+fps/2) {
+        d.perform(Action::buildRocket);
+    } else if (i==13*fps) {
+        history::advance(a,277s+dt);
+        a.cinematic=false;
+        d.perform(Action::stationTransfer);
+        if (!a.transferActive()) throw std::runtime_error("No intercept");
+        d.perform(Action::orbitalMap);
+        a.orbital->paused=true;
+    } else if (i==15*fps) {
+        a.orbital->paused=false;
+        const auto remaining=a.orbital->pilot.transfer.remaining;
+        // Round up to a whole wall nanosecond. The arrival clamp consumes
+        // only the remaining physical time if the final frame straddles it.
+        history::advance(a,nanoseconds((remaining-1536000000000ULL+1023)/1024));
+    } else if (i>15*fps && i<=19*fps) {
+        history::advance(a,microseconds(15625));
+    } else if (i>19*fps) {
+        if (i==19*fps+1) {
+            if (!a.orbital || !a.orbital->pilot.dock.station) throw std::runtime_error("Missed station");
+            a.cinematic=true;
+            a.orbital->paused=false;
+        }
+        history::advance(a,microseconds(312500));
+        const double t=double(i-19*fps)/(13*fps);
+        a.chase={.66-1.13*t,.14-.29*t,.94-.16*t,0};
+        if (i>=32*fps-1 && !a.stationJoined()) throw std::runtime_error("Station capture failed");
+    } else if (a.ascent) history::advance(a,dt);
+}
+
+void record(NSURL* output,bool dynamics,bool pilot,bool docking,bool station) {
+    const int frameCount=station?32*fps:docking?20*fps:(dynamics || pilot)?dynamicsFrames:frames;
     if ([NSFileManager.defaultManager fileExistsAtPath:output.path])
         throw std::runtime_error("Refusing to overwrite an existing movie");
     NSError* error=nil;
@@ -226,17 +276,18 @@ void record(NSURL* output,bool dynamics,bool pilot,bool docking) {
         orbitalFlight::practiceDocking(*display.atlas);
         display.perform(Action::play);
         display.perform(Action::hide);
-    } else if (!dynamics && !pilot) {
+    } else if (!dynamics && !pilot && !station) {
         display.perform(Action::orbitMission);
         display.perform(Action::hide);
     }
     auto& a=*display.atlas;
-    const int speed=(dynamics || pilot || docking)?1:a.ascent->rates[a.ascent->rate];
+    const int speed=(dynamics || pilot || docking || station)?1:a.ascent->rates[a.ascent->rate];
     nanoseconds previous{};
     try {
         for (int i=0;i<frameCount;++i) @autoreleasepool {
             const double screen=double(i)/fps;
-            if (docking) {
+            if (station) stationFrame(display,i);
+            else if (docking) {
                 if (i==16*fps) {
                     if (!a.orbitalPilot() || !a.orbital->pilot.dock.joined)
                         throw std::runtime_error("Missed capture");
@@ -292,16 +343,17 @@ int main(int argc,char** argv) {
         const bool dynamics=argc==3 && std::string_view(argv[2])=="--dynamics";
         const bool pilot=argc==3 && std::string_view(argv[2])=="--pilot";
         const bool docking=argc==3 && std::string_view(argv[2])=="--docking";
-        if (argc!=2 && !dynamics && !pilot && !docking) {
-            std::cerr << "Usage: flight_film destination.mp4 [--dynamics|--pilot|--docking]\n";
+        const bool station=argc==3 && std::string_view(argv[2])=="--station";
+        if (argc!=2 && !dynamics && !pilot && !docking && !station) {
+            std::cerr << "Usage: flight_film destination.mp4 [--dynamics|--pilot|--docking|--station]\n";
             return 2;
         }
         auto url=[NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]]];
         try {
             if (![url.pathExtension.lowercaseString isEqualToString:@"mp4"])
                 throw std::runtime_error("Please specify an .mp4 destination");
-            record(url,dynamics,pilot,docking);
-            std::cout << "Saved " << url.path.UTF8String << " (" << (docking?20*fps:(dynamics || pilot)?dynamicsFrames:frames) << " frames at " << fps << " fps)\n";
+            record(url,dynamics,pilot,docking,station);
+            std::cout << "Saved " << url.path.UTF8String << " (" << (station?32*fps:docking?20*fps:(dynamics || pilot)?dynamicsFrames:frames) << " frames at " << fps << " fps)\n";
         } catch (const std::exception& e) {
             std::cerr << e.what() << '\n';
             return 1;

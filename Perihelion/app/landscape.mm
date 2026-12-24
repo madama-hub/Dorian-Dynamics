@@ -33,7 +33,7 @@ struct Frame {
     const solar::Fragment* follow=nullptr;
     const solar::Booster* recovery=nullptr;
     Transform lower{},module{};
-    bool encounter=false;
+    bool encounter=false,stationTarget=false,deployArrays=false;
     bool onBooster=false;
     V focusOffset{};
     BendChain bends{};
@@ -144,6 +144,7 @@ Frame frame(const Atlas& a) {
         if (o.vehicle) {
             f.rocket=&*o.vehicle;
             f.active=o.active;
+            f.deployArrays=o.vehicle->module==solar::stationModule;
             // The inclination rotation is already in the pilot quaternion.
             const auto rotation=solar::Quaternion::fromRotation({0,0,-solar::earth::omega*o.time.flightSeconds()});
             const auto pose=rotation*o.pilot.displayOrientation();
@@ -155,6 +156,7 @@ Frame frame(const Atlas& a) {
                 f.pose=f.rigid(center,pose,0,body.center);
                 f.module=f.rigid(center+offset,d.joined?pose*d.alignment:rotation*d.target.orientation,0);
                 f.encounter=true;
+                f.stationTarget=d.station;
             } else f.pose=f.rigid(state.position,pose,0, o.pilot.body(*o.vehicle,o.active).center);
         } else {
             // A directly placed tracer has no physical attitude state.
@@ -235,7 +237,7 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     V target=f.follow?f.focusOffset+V{0,f.place.altitude+f.framing*chase.lift,0}:
         f.pose.base+(aircraft?1.5:f.size-.51*f.framing)*f.pose.y+V{0,f.size*chase.lift,0};
     if (a.plane && !a.airframe) target=f.focusOffset+V{0,f.size*chase.lift,0};
-    double framing=f.framing;
+    double framing=f.deployArrays?std::max(23.,f.framing):f.framing;
     if (f.recovery && !f.follow) {
         const double lowerLength=f.rocket->stages.front().height();
         const V lower=f.lower.base+.5*lowerLength*f.lower.y;
@@ -278,7 +280,7 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     if (f.encounter) {
         const auto bus=f.pose.base+.5*f.size*f.pose.y;
         target=.5*(bus+f.module.base)+V{0,f.size*chase.lift,0};
-        framing=std::max(f.size,norm(f.module.base-bus)+.5*f.size+9.);
+        framing=std::max(framing,norm(f.module.base-bus)+.5*f.size+(f.stationTarget?12.:9.));
     }
     double span=std::max(80.,height-(a.blueprint?253:range?322:instruments?204:215)*scale);
     if (a.airframe) span=std::min(span,width-2*std::clamp(width*.248,198*scale,248*scale)-45*scale);
@@ -362,13 +364,15 @@ struct Stack {
     solar::Deflection controls{};
     solar::Stress damage{};
     BendChain bends{};
+    bool deployArrays=false;
     int index=-1,highlight=-1;
     const Mesh& get(const solar::Rocket& r,const Frame& f,int selected) {
         if (design!=r || index!=f.active || highlight!=selected || controls!=f.controls ||
-            damage!=f.damage || bends!=f.bends) {
+            damage!=f.damage || bends!=f.bends || deployArrays!=f.deployArrays) {
             mesh.clear();
             bends=f.bends;
-            rocket(mesh,r,f.active,selected,f.controls,f.damage,bends);
+            deployArrays=f.deployArrays;
+            rocket(mesh,r,f.active,selected,f.controls,f.damage,bends,deployArrays);
             design=r;
             controls=f.controls;
             damage=f.damage;
@@ -527,7 +531,7 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
     if (f.rocket) {
         lowerStage(buffer,f);
         if (f.encounter) {
-            // Service module local +Y is the docking axis. The ring at
+            // Both targets use local +Y as the docking axis. The ring at
             // y=3 m is the physical port used by the proximity solver.
             static const Mesh depot=[] {
                 Mesh m;
@@ -559,7 +563,10 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
                 }
                 return m;
             }();
-            buffer.draw(depot,f.module);
+            if (f.stationTarget) {
+                static const Mesh habitat=[] { Mesh m; station(m,{},true); return m; }();
+                buffer.draw(habitat,f.module);
+            } else buffer.draw(depot,f.module);
             Mesh port;
             port.cylinder({0,f.size-.12,0},{0,f.size+.24,0},.68,.87,0xebb165,32);
             buffer.draw(port,pose);

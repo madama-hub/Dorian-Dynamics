@@ -47,7 +47,8 @@ enum class Action {
     testDynamics, cycleSas, cycleDebris, flightData, centerStick, toggleWheels, toggleRcs, fullThrottle, flightSettings,
     serviceModule, flyModule, endService, serviceLink, openFeed, crossfeed, generator,
     fuelPanel, tankPrevious, tankNext, tankLess, tankMore, transferLeft, transferRight,
-    flightHistory, takeControl, toggleGear, mapCraft, mapBooster, recovery, switchStage, toggleLegs
+    flightHistory, takeControl, toggleGear, mapCraft, mapBooster, recovery, switchStage, toggleLegs,
+    stationPreset, mapStation, deployStation, stationTransfer, cancelTransfer
 };
 
 constexpr Action follow(int number) {
@@ -178,6 +179,24 @@ struct Atlas : SolarSnapshot {
     std::optional<solar::Rocket> mapVehicle;
     std::optional<solar::OrbitControl> mapPilot;
     bool orbitalPilot() const { return orbital && orbital->vehicle && !entry && !assembling(); }
+    struct Station {
+        mutable solar::Timeline time;
+        solar::OrbitControl::StationOrigin origin;
+        mutable std::optional<solar::OrbitControl::StationOrigin> cached;
+        mutable std::optional<solar::CoastArc> arc;
+        mutable solar::Timeline::Ticks arcEpoch=0;
+    };
+    std::optional<Station> station;
+    std::optional<perihelion::Tracer> stationState() const;
+    const solar::CoastArc& stationArc() const;
+    bool carryingStation() const { return orbitalPilot() && orbital->vehicle->module==solar::stationModule; }
+    NSString* stationNotice=nil;
+    bool stationJoined() const;
+    bool transferActive() const;
+    void retainStation() {
+        const auto* p=orbital?&orbital->pilot:mapPilot?&*mapPilot:nullptr;
+        if (station && p && p->released) station->origin=*p->released;
+    }
     int mapStage=0;
     bool mission() const { return ascent || entry || orbital; }
     bool surface() const { return mission() || ground || assembling() || plane || exploring; }

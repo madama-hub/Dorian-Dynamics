@@ -1,8 +1,14 @@
 # Perihelion
 
-**0.40 · Dock a service module, share resources and return**
+**0.41 · Two launches, one space station**
 
-[Fly the docking exercise](experiments/01-solar-system/FLIGHT40.md) with `open -n Perihelion/Perihelion.app --args --docking` from the repository root. Press **Space** to approach, **F** to switch vehicles before capture, **U** for power and RCS transfers and **O** to undock. In a normal launched orbit, **O** starts a rendezvous.
+[Fly the two-launch mission](experiments/01-solar-system/STATION41.md). From the repository root run `open -n Perihelion/Perihelion.app --args --station`. Press **Return** twice, then **O** in orbit to deploy the station and return home. Use **W** to build the crew vehicle. After its launch, **O** starts the transfer and **M** shows both orbits. At the arrival pause, press **Space** to approach. **⌘S** saves the world outside the hangar.
+
+[Payload and deployment](experiments/01-solar-system/HABITAT41.md) · [Targeting and convergence](experiments/01-solar-system/TARGET41.md) · [Next five proposed experiments](experiments/01-solar-system/STATION41.md#next-five-proposed-experiments)
+
+**Earlier flight exercises**
+
+[Fly the docking exercise](experiments/01-solar-system/FLIGHT40.md) with `open -n Perihelion/Perihelion.app --args --docking` from the repository root. Press **Space** to approach, **F** to switch vehicles before capture, **U** for power and RCS transfers and **O** to undock. With no station present, **Practice dock** starts the nearby service exercise.
 
 [Watch the landing legs settle](experiments/01-solar-system/CONTACT40.md) · [Isolate a fuel tank](experiments/01-solar-system/RESOURCES40.md) · [Compare a shielded and damaged return](experiments/01-solar-system/DAMAGE40.md)
 
