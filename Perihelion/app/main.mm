@@ -65,6 +65,7 @@ NSString* openedNotice(const Display& d) {
 } // namespace
 
 @interface OrbitView : NSView
+- (void)practiceRecovery;
 - (void)control:(Action)action;
 - (BOOL)validateFileItem:(NSMenuItem*)item;
 - (BOOL)recoverBeforeQuit;
@@ -85,6 +86,11 @@ NSString* openedNotice(const Display& d) {
 }
 
 - (BOOL)isOpaque { return YES; }
+- (void)practiceRecovery {
+    if (display.atlas) missionView::practiceRecovery(*display.atlas);
+    lastUpdate=Clock::now();
+    self.needsDisplay=YES;
+}
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent*)e { return YES; }
 - (BOOL)mouseDownCanMoveWindow { return NO; }
@@ -171,7 +177,9 @@ NSString* openedNotice(const Display& d) {
         if (display.atlas->atCenter() || display.atlas->assembling() || display.atlas->exploring) return;
         if (display.atlas->flyingView()) {
             // Ended and paused flights can still be rewound or replayed.
-            if (history::advance(*display.atlas,elapsed)) self.needsDisplay=YES;
+            const bool flying=history::advance(*display.atlas,elapsed);
+            const bool moving=display.atlas->flightMap && tracking::advance(*display.atlas,elapsed);
+            if (flying || moving) self.needsDisplay=YES;
             return;
         }
         if (display.atlas->editing()) return;
@@ -320,7 +328,7 @@ NSString* openedNotice(const Display& d) {
         action==Action::rewind || action==Action::latest || action==Action::start ||
         action==Action::takeControl || action==Action::scrub || action==Action::insertionTime ||
         action==Action::play || (action==Action::groundLaunch && display.atlas && display.atlas->orbital) ||
-        action==Action::resumeLast || action==Action::orbitalMap) [self clearStick];
+        action==Action::resumeLast || action==Action::switchStage || action==Action::orbitalMap) [self clearStick];
     if (action==Action::save || action==Action::open || action==Action::resumeLast) {
         if (!fileActionsAllowed(display)) NSBeep();
         else if (action==Action::resumeLast) {
@@ -406,13 +414,15 @@ NSString* openedNotice(const Display& d) {
     [NSCursor.closedHandCursor set];
     double dx = p.x-previous.x, dy = p.y-previous.y;
     const bool piloting=display.atlas && display.atlas->flyingView() && (display.atlas->plane || display.atlas->ascent);
-    const bool shift=event.buttonNumber==1 ||
-        (event.modifierFlags & (piloting?NSEventModifierFlagOption:NSEventModifierFlagShift));
-    if (display.atlas && !display.atlas->editing()) tracking::interrupt(*display.atlas);
+    const bool map=display.atlas && display.atlas->flightMap;
+    const bool shift=event.buttonNumber==1 || (event.modifierFlags & NSEventModifierFlagOption) ||
+        ((!piloting || map) && (event.modifierFlags & NSEventModifierFlagShift));
+    if (display.atlas && (map || !display.atlas->editing())) tracking::interrupt(*display.atlas);
     if (display.atlas && display.atlas->atCenter()) return;
     if (display.atlas && display.atlas->flightMap) {
-        if (pressed!=Action::none) return;
-        display.atlas->flightCamera.orbit(dx,dy);
+        auto& camera=display.atlas->flightCamera;
+        if (shift) camera.pan(dx,dy,display.atlas->projection(self.bounds.size));
+        else camera.orbit(dx,dy);
     } else if (display.atlas && display.atlas->surface()) {
         auto& camera=display.atlas->chase;
         if (pressed!=Action::none) return;
@@ -449,24 +459,20 @@ NSString* openedNotice(const Display& d) {
 - (void)rightMouseUp:(NSEvent*)event { [self mouseUp:event]; }
 
 - (void)smartMagnifyWithEvent:(NSEvent*)event {
-    if (!display.atlas || display.atlas->atCenter() || display.atlas->editing()) return;
+    if (!display.atlas || display.atlas->atCenter() ||
+        (display.atlas->editing() && !display.atlas->flightMap)) return;
     [self updateClock];
     auto action=display.pick([self point:event],self.bounds.size);
     if (tracking::focus(*display.atlas,action)) self.needsDisplay=YES;
 }
 
-- (void)zoomMap:(double)change {
-    auto& c=display.atlas->flightCamera;
-    c.zoom(change);
-    const double base=Camera{}.distance;
-    c.distance=std::clamp(c.distance,base*.05,base*6);
-}
+- (void)zoomMap:(double)change { tracking::zoom(*display.atlas,change); }
 - (void)scrollWheel:(NSEvent*)event {
     if (display.help) return;
     const auto dy = event.scrollingDeltaY*(event.hasPreciseScrollingDeltas ? .006 : .10);
     const double change=std::clamp(-dy,-.38,.38);
     if (display.atlas && display.atlas->atCenter()) return;
-    if (display.atlas && display.atlas->flightMap) [self zoomMap:change];
+    if (display.atlas && (display.atlas->flightMap || !display.atlas->surface())) [self zoomMap:change];
     else if (display.atlas && display.atlas->surface()) display.atlas->chase.scale(change,display.atlas->exploring);
     else {
         if (display.atlas) tracking::interrupt(*display.atlas);
@@ -477,7 +483,7 @@ NSString* openedNotice(const Display& d) {
 - (void)magnifyWithEvent:(NSEvent*)event {
     if (display.help) return;
     if (display.atlas && display.atlas->atCenter()) return;
-    if (display.atlas && display.atlas->flightMap) [self zoomMap:-event.magnification*1.35];
+    if (display.atlas && (display.atlas->flightMap || !display.atlas->surface())) [self zoomMap:-event.magnification*1.35];
     else if (display.atlas && display.atlas->surface()) display.atlas->chase.scale(-event.magnification*1.35,display.atlas->exploring);
     else {
         if (display.atlas) tracking::interrupt(*display.atlas);
@@ -488,7 +494,10 @@ NSString* openedNotice(const Display& d) {
 - (void)rotateWithEvent:(NSEvent*)event {
     if (display.help) return;
     if (display.atlas && display.atlas->atCenter()) return;
-    if (display.atlas && display.atlas->flightMap) display.atlas->flightCamera.roll+=event.rotation*.017453292519943;
+    if (display.atlas && display.atlas->flightMap) {
+        tracking::interrupt(*display.atlas);
+        display.atlas->flightCamera.roll+=event.rotation*.017453292519943;
+    }
     else if (display.atlas && display.atlas->surface()) display.atlas->chase.rotate(-event.rotation*2.5,0);
     else {
         if (display.atlas) tracking::interrupt(*display.atlas);
@@ -505,7 +514,8 @@ NSString* openedNotice(const Display& d) {
     const int roll=(key('e') || key(NSRightArrowFunctionKey))-(key('q') || key(NSLeftArrowFunctionKey));
     const int yaw=key('d')-key('a');
     if (a.plane) a.plane->setStick(pitch,roll,yaw);
-    if (a.ascent || a.orbitalPilot()) {
+    if (a.pilotingBooster()) a.boosterControls().setStick(pitch,roll,yaw);
+    else if (a.ascent || a.orbitalPilot()) {
         if (a.ascent) a.ascent->setStick(pitch,roll,yaw);
         else a.orbital->pilot.setStick(pitch,roll,yaw);
         auto& jets=a.ascent?a.ascent->jets:a.orbital->pilot.jets;
@@ -538,7 +548,7 @@ NSString* openedNotice(const Display& d) {
     auto& a=*display.atlas;
     if (!down && (a.tape.play || a.tape.now<a.tape.end)) return;
     if (code=='b' && !a.plane) return;
-    if (a.plane?a.plane->done():a.ascent?a.ascent->done():!a.orbitalPilot()) return;
+    if (a.pilotingBooster()?a.boosterControls().done():a.plane?a.plane->done():a.ascent?a.ascent->done():!a.orbitalPilot()) return;
     history::edit(a);
     held[code]=down;
     if (code=='b') a.plane->setBrakes(down);
@@ -556,7 +566,8 @@ NSString* openedNotice(const Display& d) {
 }
 - (void)flagsChanged:(NSEvent*)event {
     [super flagsChanged:event];
-    if (!display.atlas || !display.atlas->flyingView() || !(display.atlas->plane || display.atlas->ascent)) return;
+    if (display.atlas && display.atlas->flightMap) { powerDirection=0; powerTime=0; return; }
+    if (!display.atlas || !display.atlas->flyingView() || !(display.atlas->plane || display.atlas->ascent || display.atlas->pilotingBooster())) return;
     const auto flags=event.modifierFlags;
     const int direction=(flags & NSEventModifierFlagCommand)?0:
         bool(flags & NSEventModifierFlagShift)-bool(flags & NSEventModifierFlagControl);
@@ -582,10 +593,20 @@ NSString* openedNotice(const Display& d) {
     if (display.atlas) {
         const auto keyCode=[key characterAtIndex:0];
         if (display.atlas->flyingView()) {
+            if (display.atlas->flightMap) {
+                if (keyCode=='0') action=Action::full;
+                else if (keyCode=='9') action=Action::lunar;
+                else if (keyCode=='8') action=Action::fit;
+                if (action!=Action::none) {
+                    if (!event.isARepeat) [self control:action];
+                    return;
+                }
+            }
             switch (keyCode) {
                 case ',': action=Action::rewind; break;
                 case '.': case NSEndFunctionKey: action=Action::latest; break;
                 case NSHomeFunctionKey: action=Action::start; break;
+                case '/': if (!display.atlas->flightMap && !display.atlas->plane && !display.atlas->mission()) action=Action::flightData; break;
                 case ' ': action=Action::play; break;
                 case 27: if (display.atlas->tape.visible) action=Action::flightHistory; break;
             }
@@ -663,7 +684,7 @@ NSString* openedNotice(const Display& d) {
             auto& a=*display.atlas;
             const bool rocket=bool(a.ascent);
             const bool orbit=a.orbitalPilot();
-            const bool rcs=orbit?a.orbital->pilot.jets.rcs:rocket && a.ascent->jets.rcs;
+            const bool rcs=!a.pilotingBooster() && (orbit?a.orbital->pilot.jets.rcs:rocket && a.ascent->jets.rcs);
             if (event.isARepeat) return;
             if (keyCode==27 && (a.flightData || a.flightSettings || a.showFuel)) {
                 [self control:a.showFuel?Action::fuelPanel:a.flightData?Action::flightData:Action::flightSettings];
@@ -686,17 +707,20 @@ NSString* openedNotice(const Display& d) {
                 case 'y': action=Action::toggleWheels; break;
                 case 'u': action=Action::fuelPanel; break;
                 case 'r': if (rocket || orbit) action=Action::toggleRcs; break;
-                case 'v': if (rocket) action=Action::toggleGimbal; else if (a.plane) action=Action::toggleGear; break;
+                case 'v': if (a.pilotingBooster()) action=Action::toggleLegs; else if (rocket) action=Action::toggleGimbal; else if (a.plane) action=Action::toggleGear; break;
                 case 'b': if (orbit) action=Action::planBurn; else if (rocket) action=Action::separate; break;
                 case 'k': if (orbit) action=Action::keepOrbit; break;
                 case 'p': if (orbit) action=Action::returnMission; break;
-                case '\t': if (rocket) action=Action::cycleDebris; break;
+                case '\t':
+                    if (a.recoveryStage() && !(event.modifierFlags & NSEventModifierFlagOption)) action=Action::switchStage;
+                    else if (rocket && !a.pilotingBooster()) action=Action::cycleDebris;
+                    break;
                 case 'x': action=Action::groundCut; break;
                 case 'z': action=Action::fullThrottle; break;
                 case '[': action=Action::throttleDown; break;
                 case ']': action=Action::throttleUp; break;
                 case 'm': action=Action::orbitalMap; break;
-                case 'c': action=Action::resetView; break;
+                case 'c': action=rocket && a.ascent->phase==solar::Ascent::Phase::ready?Action::recovery:Action::resetView; break;
                 case 'i': case '/': action=Action::flightData; break;
                 case '+': case '=': action=Action::faster; break;
                 case '-': action=Action::slower; break;
@@ -957,6 +981,8 @@ NSString* openedNotice(const Display& d) {
     if (self.launchSnapshot) {
         [self.map openSnapshot:self.launchSnapshot];
         self.launchSnapshot=nil;
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--recovery"]) {
+        [self.map practiceRecovery];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--flight"]) {
         [self.map control:Action::orbitMission];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--flight-lab"] ||

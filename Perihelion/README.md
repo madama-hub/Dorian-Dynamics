@@ -1,8 +1,10 @@
 # Perihelion
 
-**0.33 · Fuel slosh, aircraft landing gear and flight rewind**
+**0.34 · Fly both stages on one solar map**
 
-[Build and fly the 0.33 development source](experiments/01-solar-system/REWIND.md). This version has yet to be built or tested. The previous installed app remains 0.32. Aircraft **V** toggles gear and **B** applies brakes while held. **Comma** rewinds, **Space** pauses or replays, and **period** returns to the latest state. Steering from the past replaces the recorded future.
+[Try a guided or manual booster landing](experiments/01-solar-system/RECOVERY.md) from the repository root with `open -n Perihelion/Perihelion.app --args --recovery`. Press **Space** to fly the final approach. For the entire mission use `--flight` and press **Return**. **C** selects recovery on the pad and **Tab** switches vehicles after separation. **M** opens the same solar map as the tracking station. Drag, pinch or scroll anywhere over the map, then double-click a body to follow it.
+
+[Flight history, landing gear and fuel slosh](experiments/01-solar-system/REWIND.md). Aircraft **V** toggles gear and **B** applies brakes while held. **Comma** rewinds, **Space** pauses or replays, and **period** returns to the latest state. Steering from the past replaces the recorded future.
 
 [Fly a loop, turn around and pulse the orbital thrusters](experiments/01-solar-system/PILOT.md). Use **↑ / ↓** to raise or lower the nose, **← / →** to roll and **A / D** to yaw. Releasing a key centers that axis. Click **Fuel** for individual tanks. Open the chart for flight data or the ellipsis for systems.
 
@@ -13,7 +15,7 @@ Double-click **Perihelion.app** or run `open -n Perihelion/Perihelion.app` from 
 - **M** opens the tracking station. Double-click a planet to follow it. The planetary epoch is noon TDB on 1 January 2000. **Esc** returns to the center.
 - During a flight **M** switches between the 3D vehicle and its live Earth map. The gold curve predicts unpowered motion under Earth's gravity alone. Flight continues until you pause.
 
-[Compare a 3° pitch disturbance with and without SAS](experiments/01-solar-system/DYNAMICS.md). From the repository root run `open -n Perihelion/Perihelion.app --args --dynamics` or press **T** then **D** in either hangar. In flight **T** changes stabilization mode. On a rocket **/** shows local air and engine readings and **Tab** follows the separated hardware.
+[Compare a 3° pitch disturbance with and without SAS](experiments/01-solar-system/DYNAMICS.md). From the repository root run `open -n Perihelion/Perihelion.app --args --dynamics` or press **T** then **D** in either hangar. In flight **T** changes stabilization mode. On a rocket **/** shows local air and engine readings and **Option–Tab** follows passive debris when a recoverable stage is present.
 
 **T** opens the [Flight lab](experiments/01-solar-system/CONTROLS.md) in both hangars. Move the surfaces or gimbal and press **V** for a close-up. The curve shows pitch moment with controls held fixed. The load gauge names the most stressed part. Start here with `open -n Perihelion/Perihelion.app --args --flight-lab`. During flight **F** cycles aircraft flaps, **A/D** control the rudder. On a rocket **V** locks or releases the gimbal.
 

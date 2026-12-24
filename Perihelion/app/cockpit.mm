@@ -1,6 +1,7 @@
 #include "cockpit.hpp"
-#include "drawing.hpp"
+#include "hud.hpp"
 #include "atmosphere.hpp"
+#include "world.hpp"
 #include "lab.hpp"
 #include <numbers>
 
@@ -13,7 +14,7 @@ using Plane=solar::PlaneFlight;
 using Rocket=solar::Ascent;
 using A=Action;
 constexpr double rad=std::numbers::pi/180.;
-constexpr Color panel=0x101822, muted=0xb6c4d1, mint=0x89f2ca, gold=0xffd183, danger=0xff947f;
+using hud::panel, hud::muted, hud::mint, hud::gold, hud::danger;
 double scalar(V u,V v) { return u.x*v.x+u.y*v.y+u.z*v.z; }
 V unit(V v,V fallback={1,0,0}) { return norm(v)>1.e-9?(1./norm(v))*v:fallback; }
 NSString* value(NSString* format,double n) { return [NSString stringWithFormat:format,n]; }
@@ -61,6 +62,24 @@ Sample sample(const Atlas& a) {
         else if (f.phase==Plane::Phase::flying && f.stalled) s.alert=@"Stall";
         else if (f.phase==Plane::Phase::rollout && !f.automatic && !f.brakes)
             s.alert=@"Hold B to brake";
+    } else if (a.pilotingBooster()) {
+        const auto& b=*a.recoveryStage();
+        const auto q=b.orientation();
+        auto frame=[&](V v){ return solar::launchFrame(v,a.launchInclination); };
+        s.planet(frame(b.state.position),frame(b.state.velocity));
+        s.nose=frame(q.rotate({1,0,0})); s.top=frame(q.rotate({0,-1,0})); s.right=frame(q.rotate({0,0,-1}));
+        s.time=b.seconds();
+        s.paused=a.ascent?a.ascent->paused:a.orbital->paused;
+        s.rate=a.ascent?a.ascent->rates[a.ascent->rate]:a.orbital->rate();
+        s.done=b.done(); s.throttle=b.throttle;
+        const auto& vehicle=a.ascent?a.ascent->design:*a.orbital->vehicle;
+        s.fuel=b.fuel/std::max(1.,vehicle.stageCapacity(0));
+        s.status=@[@"Stowed",@"Booster coast",@"Braking",@"Landing",@"Touchdown",@"Impact"][int(b.phase)];
+        if (b.success() && world::padDistance(frame(b.state.position))<=world::apronRadius-b.legRadius)
+            s.status=@"On pad 02";
+        if (b.done() && !b.success()) s.alert=[NSString stringWithUTF8String:b.reason];
+        else if (b.active() && !b.legs && b.clearance()<250 && s.climb<0) s.alert=@"Deploy landing legs";
+        else if (b.active() && b.fuel<=0) s.alert=@"Booster fuel depleted";
     } else if (a.ascent) {
         const auto& f=*a.ascent;
         const auto* part=a.followedPiece();
@@ -69,7 +88,7 @@ Sample sample(const Atlas& a) {
         auto frame=[&](V v){ return solar::launchFrame(v,a.launchInclination); };
         s.planet(frame(state.position),frame(state.velocity));
         s.nose=frame(q.rotate({1,0,0})); s.top=frame(q.rotate({0,-1,0})); s.right=frame(q.rotate({0,0,-1}));
-        s.time=f.seconds()+f.debris.elapsed; s.rate=f.rates[f.rate]; s.ready=f.phase==Rocket::Phase::ready;
+        s.time=a.ascentElapsed(); s.rate=f.rates[f.rate]; s.ready=f.phase==Rocket::Phase::ready;
         s.done=f.done() && !a.debrisRunning(); s.paused=f.paused;
         s.throttle=f.throttle; s.fuel=f.stageFuel()/f.design.stageCapacity(f.stage()-1);
         s.status=part?(part->landed?@"At rest":@"Debris"):s.ready?@"Launchpad":f.done()?@"Flight ended":
@@ -190,14 +209,12 @@ struct HUD {
     NSPoint location{};
     Action hit=A::none;
     void card(NSRect r,double corner=16) {
-        if (paint) box(r,corner,panel,.86,.20);
+        if (paint) hud::surface(r,corner);
     }
     void button(A action,NSRect rect,NSString* title,bool chosen=false,bool primary=false,NSString* icon=nil) {
         if (!paint) { if (NSPointInRect(location,rect)) hit=action; return; }
         const double x=NSMidX(rect),y=NSMidY(rect);
-        if (primary || hover==action || chosen)
-            box(rect,rect.size.height/2,primary?mint:chosen?0x395d5f:0x515e6b,primary?1:.86);
-        const auto color=primary?panel:chosen?mint:white;
+        const auto color=hud::control(rect,{.hot=hover==action,.selected=chosen,.primary=primary});
         if (icon) symbol(icon,x,y,18,color);
         else text(title,x,y,primary?14:12,color,.5,false,0,true);
     }
@@ -205,7 +222,8 @@ struct HUD {
         const double w=size.width,h=size.height;
         const double x=w-242,y=h-78;
         const bool craft=a.ascent || a.plane;
-        if (a.showFuel && (craft || a.orbitalPilot())) {
+        const auto* booster=a.pilotingBooster()?a.recoveryStage():nullptr;
+        if (!booster && a.showFuel && (craft || a.orbitalPilot())) {
             const bool edit=a.plane && s.ready;
             const double bottom=y-(edit?214:a.plane && !s.done?176:132);
             card(NSMakeRect(x,bottom,224,y-bottom));
@@ -249,9 +267,11 @@ struct HUD {
                 }
                 top-=35;
             };
-            const int count=craft?9:a.orbitalPilot()?7:3;
+            const int count=booster?4:craft?9:a.orbitalPilot()?7:3;
             card(NSMakeRect(x,y-count*35-18,224,count*35.+18));
-            if (craft) {
+            if (booster) {
+                item(A::switchStage,@"Upper stage",@"Tab");
+            } else if (craft) {
                 const bool plane=bool(a.plane);
                 const auto& jets=plane?a.plane->jets:a.ascent->jets;
                 item(A::groundAuto,@"Guidance",@"G",plane?a.plane->automatic:a.ascent->autopilot);
@@ -280,13 +300,13 @@ struct HUD {
                 item(A::toggleRcs,@"RCS",@"R",p.jets.rcs);
                 item(A::fuelPanel,@"Fuel tanks",@"U");
             }
-            item(A::resetView,@"Center camera",@"C");
+            item(A::resetView,@"Center camera",s.ready && a.ascent?@"":@"C");
             item(A::hide,@"Hide instruments",@"`");
             item(A::save,@"Save flight",@"⌘S");
         }
         if (!a.flightData || !paint) return;
         // The entire instrument panel is optional, including its hit area.
-        const double ht=std::min(h-192.,a.plane?390.:craft?342.:a.orbitalPilot() || a.entry?200.:110.);
+        const double ht=std::min(h-192.,booster?243.:a.plane?390.:craft?342.:a.orbitalPilot() || a.entry?200.:110.);
         card(NSMakeRect(x,y-ht,224,ht));
         double rowY=y-22;
         auto row=[&](NSString* key,NSString* val, Color c=white) {
@@ -296,6 +316,20 @@ struct HUD {
             rowY-=a.plane?std::min(22.,(ht-54)/15.):22.;
         };
         auto number=[&](NSString* name,NSString* fmt,double n) { row(name,value(fmt,n)); };
+        if (booster) {
+            const auto& b=*booster;
+            const double range=world::padDistance(solar::launchFrame(b.state.position,a.launchInclination));
+            row(@"Pad 02",range<1000?value(@"%.1f m",range):height(range));
+            row(@"Clearance",height(b.clearance()));
+            number(@"Vertical",@"%+.1f m/s",b.done()?b.contactVertical:s.climb);
+            number(@"Lateral",@"%.1f m/s",b.done()?b.contactHorizontal:b.horizontalSpeed());
+            number(@"Tilt",@"%+.1f°",b.tilt); number(@"Yaw",@"%+.1f°",b.yaw);
+            number(@"Thrust",@"%.1f kN",b.thrust*.001);
+            number(@"Mass",@"%.0f kg",b.mass());
+            number(@"Fuel",@"%.0f kg",b.fuel);
+            row(@"Landing legs",b.legs?@"Down":@"Up",b.legs?mint:muted);
+            return;
+        }
         if (a.orbital && !a.entry) {
             const double r=s.altitude+solar::earthRadius,v=norm(s.v),mu=solar::initial[solar::earthIndex].state.mu;
             const double inv=2/r-v*v/mu,p=r*r*(v*v-s.climb*s.climb)/mu;
@@ -371,8 +405,10 @@ struct HUD {
     void layout(const Atlas& a) {
         const auto s=sample(a);
         const double w=size.width,h=size.height,c=w*.5,bar=h-39;
-        const bool craft=a.ascent || a.plane;
-        const bool orbit=a.orbital && !a.entry;
+        const auto* recovery=a.recoveryStage();
+        const auto* booster=a.pilotingBooster()?recovery:nullptr;
+        const bool craft=a.ascent || a.plane || booster;
+        const bool orbit=a.orbital && !a.entry && !booster;
         const bool landed=s.done && craft;
         const auto r=std::clamp(h*.094,50.,79.);
         const auto y=r+20;
@@ -396,35 +432,49 @@ struct HUD {
         if (paint) {
             const double alertY=bar-(a.tape.visible?141:49);
             if (s.alert.length) {
-                box(NSMakeRect(c-142,alertY-16,284,32),16,panel,.9);
+                card(NSMakeRect(c-142,alertY-16,284,32));
                 text(s.alert,c,alertY,13,danger,.5,false,0,true);
             } else if (orbit && a.orbital->provisional && (a.time.run().flight() || a.time.latestTicks()>a.time.currentTicks())) {
-                box(NSMakeRect(c-170,alertY-16,340,32),16,panel,.9);
+                card(NSMakeRect(c-170,alertY-16,340,32));
                 text(@"Keeping this orbit replaces the previous flight history",c,alertY,12,gold,.5);
             }
             const double span=r+110;
             card(NSMakeRect(c-span,y-31,span*2,62),20);
-            const auto speed=norm(s.v);
-            text(value(speed>=1000?@"%.0f m/s":@"%.1f m/s",speed),c-r-56,y+8,16,white,.5,false,0,true);
-            text(a.plane?@"Airspeed":@"Speed",c-r-56,y-12,11,muted,.5);
-            text(height(s.altitude),c+r+56,y+8,16,white,.5,false,0,true);
-            text(value(@"%+.1f m/s",s.climb),c+r+56,y-12,11,s.climb< -10?gold:muted,.5,true);
+            // The navigation sphere always follows the true velocity vector.
+            // On final approach, split horizontal drift from the sink rate.
+            const auto speed=booster?(landed?booster->contactHorizontal:booster->horizontalSpeed()):norm(s.v);
+            const auto climb=booster && landed?booster->contactVertical:s.climb;
+            const bool final=booster && booster->clearance()<100;
+            const auto drift=final && speed>solar::Booster::maxHorizontal?gold:white;
+            const auto sink=final?(std::abs(climb)>solar::Booster::maxVertical?gold:mint):climb< -10?gold:muted;
+            text(value(speed>=1000?@"%.0f m/s":@"%.1f m/s",speed),c-r-56,y+8,16,drift,.5,false,0,true);
+            text(booster?@"Lateral":a.plane?@"Airspeed":@"Speed",c-r-56,y-12,11,muted,.5);
+            NSString* altitude=booster?[height(booster->clearance()) stringByAppendingString:@" AGL"]:height(s.altitude);
+            text(altitude,c+r+56,y+8,booster?13:16,white,.5,false,0,true);
+            text(value(@"%+.1f m/s",climb),c+r+56,y-12,11,sink,.5,true);
             navball(s,c,y,r);
         }
         if (craft) {
             if (paint) {
                 card(NSMakeRect(18,20,155,68));
-                auto meter=[&](NSString* name,double k,double y,Color color) {
+                auto meter=[&](NSString* name,double k,double y,Color color,NSString* reading=nil) {
                     k=std::clamp(k,0.,1.);
                     text(name,32,y,11,white,0,false,0,true);
-                    text(value(@"%.0f%%",k*100),159,y,11,muted,1,true);
+                    text(reading?reading:value(@"%.0f%%",k*100),159,y,11,muted,1,true);
                     box(NSMakeRect(32,y-12,127,4),2,white,.21);
                     if (k>0.) box(NSMakeRect(32,y-12,127*k,4),2,color,1.);
                 };
                 meter(@"Throttle",s.throttle,72,cyan);
-                meter(@"Fuel   ›",s.fuel,45,s.fuel<.1?gold:mint);
+                meter(booster?@"Fuel":@"Fuel   ›",s.fuel,45,s.fuel<(booster?.01:.10)?gold:mint,
+                      booster?value(@"%.0f kg",booster->fuel):nil);
             }
-            if (!paint && NSPointInRect(location,NSMakeRect(18,20,155,68))) hit=A::fuelPanel;
+            if (!paint && !booster && NSPointInRect(location,NSMakeRect(18,20,155,68))) hit=A::fuelPanel;
+            if (a.ascent && s.ready && a.ascent->design.stages.size()>1) {
+                const bool enabled=a.ascent->recovery;
+                card(NSMakeRect(18,136,155,36),18);
+                button(A::recovery,NSMakeRect(21,139,149,30),enabled?
+                    value(@"Recovery · %.1f t",a.ascent->recoveryReserve()*.001):@"Recovery off",enabled);
+            }
             if (a.plane) {
                 const auto& p=*a.plane;
                 const bool braking=p.brakes || (p.automatic && p.phase==Plane::Phase::rollout);
@@ -448,7 +498,11 @@ struct HUD {
                     text(braking?@"Braking":@"Brake B",137,base+18,11,braking?panel:muted,.5,false,0,true);
                 }
             }
-            if (!landed && !a.followedPiece()) {
+            if (booster && !landed) {
+                card(NSMakeRect(18,96,155,32));
+                button(A::groundAuto,NSMakeRect(21,99,74,26),booster->automatic?@"Guided":@"Manual",booster->automatic);
+                button(A::toggleLegs,NSMakeRect(95,99,75,26),booster->legs?@"Legs ↓":@"Legs ↑",booster->legs);
+            } else if (!landed && !a.followedPiece()) {
                 card(NSMakeRect(18,96,155,32));
                 NSString* mode;
                 if (a.plane) mode=a.plane->sas?@"SAS":@"Direct";
@@ -464,7 +518,7 @@ struct HUD {
                 button(A::cycleSas,NSMakeRect(21,71,82,30),pilot.sas?@"SAS":@"Direct",pilot.sas);
                 button(A::toggleRcs,NSMakeRect(106,71,89,30),@"RCS",pilot.jets.rcs);
                 card(NSMakeRect(18,112,180,34),17);
-                button(A::fuelPanel,NSMakeRect(21,115,174,28),@"Fuel tanks    U",a.showFuel);
+                button(A::fuelPanel,NSMakeRect(21,115,174,28),@"Fuel tanks",a.showFuel);
             }
             card(NSMakeRect(18,20,180,40),20);
             button(A::planBurn,NSMakeRect(22,24,90,32),@"Maneuver");
@@ -476,16 +530,23 @@ struct HUD {
         };
         const bool reviewing=a.tape.play || a.tape.now<a.tape.end;
         if (reviewing) right(A::play,a.tape.play?@"Pause":@"Replay",20,!a.tape.play);
+        else if (booster && landed) right(A::switchStage,@"Upper stage",20,true);
         else if (s.ready) {
             if (!a.entry || a.entry->valid) right(A::groundLaunch,a.plane?@"Take off":a.ascent?@"Launch":@"Deorbit",20,true);
         } else if (s.done) right(craft?A::reset:A::groundLaunch,craft?@"Fly again":@"Finish",20,true);
         else right(A::play,s.paused?@"Resume":@"Pause",20,s.paused);
-        if (craft && (s.ready || s.done))
+        if (booster) {
+            if (!landed || reviewing) right(A::switchStage,@"Upper stage",68);
+        } else if (craft && (s.ready || s.done))
             right(a.plane?A::buildPlane:A::buildRocket,@"Hangar",68);
         else if (orbit) right(A::keepOrbit,@"Keep orbit",68);
         else if (a.ascent && !a.ascent->done() && a.ascent->stage()<int(a.ascent->design.stages.size()))
             right(A::separate,@"Separate",68,a.ascent->waiting);
-        if (a.ascent && !a.ascent->debris.pieces.empty() && (!a.flightData && !a.flightSettings)) right(A::cycleDebris,@"Cycle view",116);
+        if (!booster && !a.flightData && !a.flightSettings && !a.showFuel) {
+            if (recovery) right(A::switchStage,recovery->done()?@"View booster":@"Fly booster",116);
+            if (a.ascent && !a.ascent->debris.pieces.empty())
+                right(A::cycleDebris,@"Cycle view",recovery?164:116);
+        }
         menu(a,s);
     }
 };

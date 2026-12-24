@@ -3,6 +3,7 @@
 #include "ground.hpp"
 #include "mission.hpp"
 #include "orbital_flight.hpp"
+#include "tracking.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -45,6 +46,7 @@ bool moving(const Atlas& a) {
 }
 
 void release(Atlas& a) {
+    if (a.recoveryStage()) a.boosterControls().stick={};
     if (a.plane) {
         a.plane->setStick(0,0,0);
         a.plane->brakes=false;
@@ -161,7 +163,7 @@ bool vehicleInput(Action v) {
         case Action::bankLeft: case Action::bankRight: case Action::rollLeft: case Action::rollRight:
         case Action::pitchUp: case Action::pitchDown: case Action::centerStick:
         case Action::rudderLeft: case Action::rudderRight: case Action::rudderCenter:
-        case Action::cycleFlaps: case Action::toggleGear: case Action::cycleSas:
+        case Action::cycleFlaps: case Action::toggleGear: case Action::toggleLegs: case Action::cycleSas:
         case Action::toggleGimbal: case Action::toggleRcs: case Action::toggleWheels:
         case Action::throttleUp: case Action::throttleDown: case Action::fullThrottle:
         case Action::groundCut: case Action::groundAuto: case Action::separate: case Action::abortAscent:
@@ -340,6 +342,46 @@ void perform(Atlas& a,Action action) {
     const auto prior=kind(a);
     auto& t=a.tape;
     if (live) {
+        if (action==Action::recovery) {
+            if (a.ascent && a.ascent->phase==solar::Ascent::Phase::ready)
+                a.ascent->setRecovery(!a.ascent->recovery);
+            return;
+        }
+        if (action==Action::switchStage && a.recoveryStage()) {
+            // Focusing a body changes neither the mission clock nor its
+            // history. Only a subsequent control input starts a new branch.
+            a.boosterFocus=!a.boosterFocus;
+            if (a.flightMap && a.flightTracking.target>=11)
+                tracking::focus(a,a.pilotingBooster()?Action::mapBooster:Action::mapCraft);
+            a.debrisFocus=-1;
+            a.fuelTank=0;
+            clearPanels(a);
+            a.chase={};
+            return;
+        }
+        if (a.pilotingBooster()) {
+            auto& b=a.boosterControls();
+            switch (action) {
+                case Action::groundAuto: case Action::toggleLegs:
+                case Action::fullThrottle: case Action::groundCut:
+                case Action::throttleUp: case Action::throttleDown:
+                case Action::pitchUp: case Action::pitchDown:
+                case Action::steerLeft: case Action::steerRight:
+                    if (!b.active()) return;
+                    edit(a);
+                    if (action==Action::groundAuto) return b.setAutomatic(!b.automatic);
+                    if (action==Action::toggleLegs) return b.toggleLegs();
+                    return b.adjust(action==Action::fullThrottle?1.:action==Action::groundCut?-1.:
+                                    action==Action::throttleUp?.05:action==Action::throttleDown?-.05:0.,
+                                    action==Action::pitchUp?2.:action==Action::pitchDown?-2.:0.,
+                                    action==Action::steerLeft?-2.:action==Action::steerRight?2.:0.);
+                // Never route a booster key into an upper-stage actuator.
+                case Action::returnMission: case Action::planBurn: case Action::keepOrbit:
+                case Action::groundLaunch: case Action::fuelPanel: case Action::cycleDebris:
+                    return;
+                default: if (vehicleInput(action)) return;
+            }
+        }
         switch (action) {
             case Action::flightHistory:
                 t.visible=!t.visible;
@@ -412,10 +454,17 @@ void perform(Atlas& a,Action action) {
             return;
         }
     }
+    const bool retainRecovery=a.ascent && a.ascent->recovery;
     a.dispatch(action);
 
     if (a.assembling()) return;
     const auto next=kind(a);
+    if (a.ascent && a.ascent->phase==solar::Ascent::Phase::ready) {
+        if (action==Action::buildLaunch || action==Action::orbitMission)
+            a.ascent->setRecovery(a.ascent->design.stages.size()>1);
+        else if (action==Action::reset || action==Action::groundLaunch)
+            a.ascent->setRecovery(retainRecovery);
+    }
     if (next==Kind::none) { t={}; return; }
     if (prior==Kind::entry && (next==Kind::orbit ||
         (next==Kind::entry && a.orbital && action==Action::reset))) {

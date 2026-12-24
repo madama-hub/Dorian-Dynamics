@@ -92,18 +92,24 @@ void rotationalExchange() {
     p.fuel=13000;
     p.sas=false;
     p.setStick(.2,.8,-.25);
-    const auto body=p.body(design,1);
+    double peak=0.;
     for (int i=0;i<32;++i) {
-        check(p.step(body)==V{},"Wheels generated a translation");
-        const auto net=body.momentum(p.attitude.omega)+p.jets.momentum;
+        // The fluid moves during every control interval. Use the same
+        // current tensor and liquid angular momentum as the live flight.
+        check(p.step(p.body(design,1))==V{},"Wheels generated a translation");
+        const auto body=p.body(design,1);
+        const auto net=body.momentum(p.attitude.omega)+body.liquidMomentum+p.jets.momentum;
+        peak=std::max(peak,norm(net));
         check(norm(net)<1.e-7,"Wheel angular momentum exchange");
     }
+    std::cout<<"Peak wheel + bus + liquid angular momentum "<<peak<<" kg m²/s\n";
     check(p.jets.saturation()>.999 && p.attitude.omega.x>0,"Wheel saturation or roll direction");
     p.jets.wheels=false;
     p.jets.rcs=true;
     p.jets.propellant=.001;
     p.jets.translation={0,1,0};
-    check(norm(p.step(body))>0 && p.jets.propellant==0 && p.step(body)==V{},"Partial last pulse");
+    check(norm(p.step(p.body(design,1)))>0 && p.jets.propellant==0 &&
+          p.step(p.body(design,1))==V{},"Partial last pulse");
 }
 }
 

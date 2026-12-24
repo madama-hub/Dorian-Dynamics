@@ -192,10 +192,10 @@ void cockpit() {
         d.perform(action);
     };
     click({84,45},A::fuelPanel);
-    click({610,340},A::tankLess);
+    click({610,321},A::tankLess);
     const auto fuel=a.plane->fuel;
     check(fuel<a.plane->design.capacity() && a.plane->centers().mass.z<0,"Partial right tank");
-    click({709,296},A::transferRight);
+    click({709,274},A::transferRight);
     check(a.plane->fuel==fuel && a.plane->centers().mass.z>0,"Wing transfer changed mass or wrong direction");
     capture(d,@"tank-selector.png",800,540);
     d.perform(A::reset);
@@ -247,6 +247,9 @@ void stages() {
     d.perform(A::orbitMission);
     auto& a=*d.atlas;
     a.ascent->rate=0;
+    // This case follows passive wreckage. Recovery mode instead hands the
+    // same physical mass to the piloted booster, covered by recovery_tests.
+    if (a.ascent->recovery) d.perform(A::recovery);
     d.perform(A::groundLaunch);
     missionView::advance(a,52s);
     check(a.ascent && !a.ascent->done() && a.ascent->joint.angle()>0,"Flexible launch");

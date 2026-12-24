@@ -19,7 +19,20 @@ int main() {
     flight.launch();
     flight.advance(8333334ns); // one 120 Hz step, at rest so q = 0
     const double burn=14500*2.4e-5/120;
-    const double expected=(14500/(3260-.5*burn)-.025*9.81)/120;
+    // At rest all three springs support the initial weight. Longitudinal
+    // momentum from thrust goes into translation, wheel spin I*omega/r,
+    // rolling resistance and 0.12 m/s² of bearing drag at each rim.
+    const auto& gear=landingGears[flight.design.gear];
+    double spin=0,load=0;
+    for (int i=0;i<3;++i) {
+        const auto& w=flight.wheels[i];
+        check(w.contact && w.spin>0,"Wheel failed to spin up");
+        const double rimMass=gear.mass*(i==0?.026:.057); // I/r²
+        spin+=rimMass*(wheelRadius(flight.design,i)*w.spin+.12/120);
+        load+=w.load;
+    }
+    check(std::abs(load-3260*9.81)<1e-8,"Initial suspension support");
+    const double expected=((14500-gear.rolling*3260*9.81)/120-spin)/(3260-.5*burn);
     const double velocityError=flight.vx-expected;
     check(std::abs(velocityError)<1e-12 && std::abs(flight.fuel-(500-burn))<1e-10,
           "Initial runway acceleration or mass flow");
@@ -56,10 +69,20 @@ int main() {
         approach.phase=PlaneFlight::Phase::flying;
         approach.automatic=false;
         approach.throttle=0;
-        approach.y=.01; approach.z=offset;
+        approach.y=.5; approach.z=offset;
         approach.vx=45; approach.vy=-2;
         approach.pitch=approach.pitchTarget=7;
-        approach.advance(10ms);
-        check(approach.done() && approach.success()==(offset==0),"Runway touchdown classification");
+        approach.setBrakes(true);
+        for (int n=0;n<120 && approach.phase==PlaneFlight::Phase::flying;++n)
+            approach.advance(8333334ns);
+        check(approach.phase==PlaneFlight::Phase::rollout && approach.onWheels() &&
+              approach.touchdownSpeed>0 && approach.touchdownSpeed<gear.maxSink &&
+              approach.vx>40 && approach.vx<45,"Wheel contact must begin a rolling landing");
+        const double contact=approach.x;
+        approach.advance(20s);
+        check(approach.done() && approach.success()==(offset==0) && approach.speed()==0 &&
+              approach.x>contact+100 && approach.x<contact+350,"Runway rollout and stop");
+        std::cout<<"After contact, lateral offset "<<offset<<" m, braking distance "
+                 <<approach.x-contact<<" m\n";
     }
 }

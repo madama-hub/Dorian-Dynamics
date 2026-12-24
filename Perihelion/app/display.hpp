@@ -46,7 +46,7 @@ enum class Action {
     rudderLeft, rudderRight, rudderCenter, cycleFlaps, toggleGimbal,
     testDynamics, cycleSas, cycleDebris, flightData, centerStick, toggleWheels, toggleRcs, fullThrottle, flightSettings,
     fuelPanel, tankPrevious, tankNext, tankLess, tankMore, transferLeft, transferRight,
-    flightHistory, takeControl, toggleGear
+    flightHistory, takeControl, toggleGear, mapCraft, mapBooster, recovery, switchStage, toggleLegs
 };
 
 constexpr Action follow(int number) {
@@ -68,7 +68,7 @@ struct Atlas : SolarSnapshot {
         Camera start{},finish{};
         double elapsed=0,duration=0,blend=0,peak=0;
         bool labels=true;
-    } tracking;
+    } tracking,flightTracking;
     struct ChaseCamera {
         double yaw=.55, elevation=.123, zoom=1, lift=0;
         void rotate(double dx,double dy) {
@@ -101,8 +101,22 @@ struct Atlas : SolarSnapshot {
     bool showFuel=false;
     int fuelTank=0;
     int debrisFocus=-1;
+    bool boosterFocus=false;
+    bool mapPanel=false;
+    const solar::Booster* recoveryStage() const {
+        if (assembling() || entry) return nullptr;
+        const auto* b=ascent?&ascent->booster:orbitalPilot()?&orbital->pilot.booster:nullptr;
+        return b && b->launched()?b:nullptr;
+    }
+    bool pilotingBooster() const { return boosterFocus && recoveryStage(); }
+    solar::Booster& boosterControls() { return ascent?ascent->booster:orbital->pilot.booster; }
+    double ascentElapsed() const {
+        if (!ascent) return 0;
+        const auto& b=ascent->booster;
+        return std::max(ascent->seconds()+ascent->debris.elapsed,b.launched()?b.separatedAt+b.seconds():0.);
+    }
     bool debrisRunning() const {
-        return ascent && ascent->done() && !ascent->success() && ascent->debris.moving();
+        return ascent && ascent->done() && !ascent->success() && (ascent->debris.moving() || ascent->booster.active());
     }
     const solar::Fragment* followedPiece() const {
         if (!ascent) return nullptr;
@@ -110,7 +124,7 @@ struct Atlas : SolarSnapshot {
         const int index=debrisFocus<0?d.coreIndex():debrisFocus;
         return index>=0 && index<int(d.pieces.size())?&d.pieces[index]:nullptr;
     }
-    void resetInstruments() { debrisFocus=-1; fuelTank=0; showFuel=flightData=flightSettings=false; }
+    void resetInstruments() { boosterFocus=false; debrisFocus=-1; fuelTank=0; showFuel=flightData=flightSettings=false; }
     ChaseCamera pretestChase{};
     solar::Deflection testDeflection{};
     double testSpeed=75,testAlpha=0,testFill=1;
@@ -120,7 +134,17 @@ struct Atlas : SolarSnapshot {
     std::optional<solar::Aircraft> airframe;
     std::optional<solar::PlaneFlight> plane;
     bool centerOpen=false, flightMap=false;
-    Camera flightCamera;
+    // Both map views share the renderer and world. Only a look direction,
+    // followed object and pan are independent of the parked station camera.
+    Camera flightCamera{1.13,.37,0,4.9*solar::earthRadius};
+    int flightSelection=3;
+    bool flightGuides=true;
+    const Camera& mapCamera() const { return flightMap?flightCamera:camera; }
+    Camera& mapCamera() { return flightMap?flightCamera:camera; }
+    const Tracking& mapTracking() const { return flightMap?flightTracking:tracking; }
+    Tracking& mapTracking() { return flightMap?flightTracking:tracking; }
+    const Bodies& mapBodies() const;
+    void drawMap(const View&,NSSize) const;
     bool atCenter() const { return centerOpen && !editing(); }
     bool assembling() const { return airframe || blueprint; }
     bool flyingView() const { return !assembling() && (mission() || plane || ground); }

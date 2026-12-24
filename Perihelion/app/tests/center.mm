@@ -287,9 +287,13 @@ void layouts() {
     solar::PlaneFlight forward(ac);
     forward.launch();
     forward.advance(20s);
-    check(forward.phase==solar::PlaneFlight::Phase::crashed && std::abs(forward.pitch-22.52)<2 &&
-          forward.strike==solar::PlaneFlight::Strike::tail && forward.y>0,"Forward panels should cause a tail strike");
-    std::cout << "Forward panels caused a tail strike at " << forward.seconds() << " s, pitch " << forward.pitch << " deg\n";
+    std::cout << "Forward panel outcome " << int(forward.phase) << " strike " << int(forward.strike)
+              << " at " << forward.seconds() << " s, " << forward.y << " m, " << forward.pitch << " deg\n";
+    // With independent wheel reactions this configuration noses over.
+    // The hull hits before wheel compression reaches the collapse limit.
+    check(forward.phase==solar::PlaneFlight::Phase::crashed && forward.pitch<-75 &&
+          forward.strike==solar::PlaneFlight::Strike::gear && forward.y>0,
+          "Forward panels should cause a nose strike");
     capture(d,@"plane-forward.png");
     saveFile([NSURL fileURLWithPath:@"Forward-wings.periplane"],d);
     ac.parts.back().station=.08;

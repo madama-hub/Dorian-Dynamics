@@ -327,7 +327,7 @@ static void lunarAtlas() {
     if (a.lunar || !a.inner || a.selected!=4 || a.relativeToEarth)
         throw std::runtime_error("Selecting Mars from lunar view");
     d.perform(Action::full);
-    d.perform(d.pick({310,480},NSMakeSize(800,540)));
+    d.perform(d.pick({415,495},NSMakeSize(800,540)));
     if (!a.lunar || a.bodies()!=week || t.rate()!=2 || t.days()!=7)
         throw std::runtime_error("Scale changed the simulation");
     for (int day=8;day<=32;++day) { t.advance(milliseconds(500)); verify(); }
@@ -477,13 +477,14 @@ static void solarAtlas() {
     click(p.x,p.y);
     if (d.atlas->selected!=2) throw std::runtime_error("Moving marker hit test");
     const auto eye=d.projection(size).eye;
-    click(140,90);
+    click(201,755);
+    click(80,710);
     click(195,624);
     if (!d.atlas->relativeToSun || d.projection(size).eye!=eye)
         throw std::runtime_error("Changing origin moved the map");
     capture(d,@"solar-vectors.png",800,540);
-    click(140,90);
-    click(490,737);
+    click(80,710);
+    click(1050,755);
     if (d.atlas->inner) throw std::runtime_error("Full view");
     for (int i=0;i<9;++i) {
         click(120,635-i*38);
@@ -509,7 +510,7 @@ static void solarAtlas() {
     click(657,62);
     d.perform(Action::add);
     if (d.preview || d.atlas->selected!=8) throw std::runtime_error("Edited the catalogue");
-    click(410,738);
+    click(975,755);
     d.perform(Action::ssb);
     if (!d.atlas->inner || d.atlas->relativeToSun) throw std::runtime_error("Inner or SSB");
     d.perform(follow(7));
@@ -536,7 +537,7 @@ static void spacecraftMap() {
     const auto before=a.encode();
     if (d.pick({201,42},NSMakeSize(800,540))!=Action::spacecraft)
         throw std::runtime_error("Compact spacecraft button missing");
-    click(133,138);
+    click(201,42);
     if (!a.draft || a.time.run().flight()) throw std::runtime_error("Preview mutated the world");
     capture(d,@"orbit-preview.png",1280,800);
     capture(d,@"orbit-preview-compact.png",800,540);
@@ -582,7 +583,7 @@ static void spacecraftMap() {
     capture(other,@"spacecraft-far.png",1280,800);
     d.perform(Action::lunar);
     if (a.craftView || !a.lunar || !a.time.run().inFlight()) throw std::runtime_error("Moon during flight");
-    click(133,138);
+    click(201,42);
     const auto tracked=a.encode();
     click(80,90);
     if (!a.draft) throw std::runtime_error("Edit flight");
@@ -591,7 +592,7 @@ static void spacecraftMap() {
     d.scrub(390,size);
     if (a.time.run().inFlight()) throw std::runtime_error("Probe appeared before placement");
     capture(d,@"spacecraft-pending.png",1280,800);
-    click(1072,167);
+    click(201,90);
     if (!a.time.run().inFlight() || !a.time.paused() || a.time.run().flight()->state!=a.settings().insert())
         throw std::runtime_error("Return to insertion");
     d.perform(Action::latest);
@@ -600,7 +601,9 @@ static void spacecraftMap() {
     d.perform(Action::polarOrbit);
     d.perform(Action::launchCraft);
     if (a.settings().inclinationTenths!=900) throw std::runtime_error("Apply with Return");
-    click(1190,167);
+    if (!a.mapPanel) click(201,755);
+    if (!a.mapPanel || d.pick({201,399},size)!=Action::removeCraft) throw std::runtime_error("Missing Remove in Info");
+    click(201,399);
     if (a.time.run().flight() || !a.lunar || a.craftView) throw std::runtime_error("Remove probe");
     std::cout << "Orbit preview, placement, flight controls and Mac file replay passed\n";
 }
@@ -682,7 +685,8 @@ static void flightControls() {
     d.perform(Action::atlas);
     auto& a=*d.atlas;
     auto click=[&](double x,double y) { d.perform(d.pick({x,y},{1280,800})); };
-    click(331,165);
+    click(201,755);
+    click(331,710);
     if (!a.blueprint) throw std::runtime_error("Missing builder");
     capture(d,@"builder.png",1280,800);
     std::cout << "Renderer " << (landscape::accelerated()?"Metal":"CPU") << '\n';
@@ -711,7 +715,8 @@ static void flightControls() {
     if (!a.exploring) throw std::runtime_error("Missing surface");
     capture(d,@"solid.png",1000,660);
     d.perform(Action::exitGround);
-    click(198,45);
+    if (!a.mapPanel) click(201,755);
+    click(530,710);
     if (!a.ground) throw std::runtime_error("Missing launch site");
     capture(d,@"range.png",1280,800);
     d.perform(Action::groundLaunch);
@@ -761,7 +766,8 @@ static void flightControls() {
     d.perform(Action::followFlight);
     if (!a.orbital || !a.orbital->vehicle) throw std::runtime_error("Return to 3D flight");
     d.perform(Action::exitGround);
-    click(198,90);
+    if (!a.mapPanel) click(201,755);
+    click(84,439);
     if (!a.plan) throw std::runtime_error("Missing planner");
     d.perform(Action::burnLater);
     const auto expected=a.prediction.after;

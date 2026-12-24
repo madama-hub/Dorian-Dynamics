@@ -1,5 +1,5 @@
 #include "lab.hpp"
-#include "drawing.hpp"
+#include "hud.hpp"
 #include "atmosphere.hpp"
 #include "clearance.hpp"
 #include "stability.hpp"
@@ -9,7 +9,8 @@
 namespace viewer::lab {
 using namespace drawing;
 namespace {
-constexpr Color panel=0x091626, slate=0x172b42, mint=0x75edc1, coral=0xff9078, amber=0xffc674;
+using hud::panel, hud::mint, hud::muted;
+constexpr Color amber=hud::gold, coral=hud::danger;
 constexpr double alphaLimit=15.,rad=std::numbers::pi/180.;
 constexpr double cone=solar::Ascent::gimbalLimit;
 using A=Action;
@@ -34,7 +35,7 @@ std::vector<Row> rows(const Atlas& a) {
     const auto& d=a.testDeflection;
     std::vector<Row> result{
         {A::testSpeed,@"Airspeed",0,a.airframe?220.:450.,a.testSpeed,@"m/s"},
-        {A::testAlpha,a.testDynamics?@"Reference α":@"Attack angle",-alphaLimit,alphaLimit,a.testAlpha,@"°"},
+        {A::testAlpha,a.testDynamics?@"Reference α":@"Angle of attack",-alphaLimit,alphaLimit,a.testAlpha,@"°"},
         {A::testFill,a.airframe?@"Fuel":@"Stage fuel",0,100,100*a.testFill,@"%"}
     };
     if (a.airframe) {
@@ -120,9 +121,9 @@ struct UI {
             if (NSPointInRect(location,r)) hit=action;
             return;
         }
-        box(r,7,chosen?0x1a4652:hovered==action?0x345268:slate,.99,chosen?.42:.18);
-        text(title,NSMidX(r),NSMidY(r),12,chosen?mint:white,.5,false,0,true);
-        if (chosen) line(NSMinX(r)+6,r.origin.y+1,NSMaxX(r)-6,r.origin.y+1,mint,1,1.5);
+        const bool done=action==A::testControls;
+        const auto color=hud::control(r,{.hot=hovered==action,.selected=chosen,.primary=done});
+        text(title,NSMidX(r),NSMidY(r),done?14:13,color,.5,false,0,true);
     }
     void slider(const Row& row,int i) {
         const auto r=f.track(i);
@@ -143,7 +144,7 @@ struct UI {
         line(origin,y,value,y,col,1,3);
         dotAt(value,y,hovered==row.action?9:7,col,.21);
         dotAt(value,y,5,col,1);
-        dotAt(value,y,2,panel,1);
+
     }
 };
 
@@ -155,7 +156,7 @@ void plot(const Atlas& a,const Frame& f) {
     const double x=f.right+16,end=f.w-32,t=f.top;
     const bool neutral=std::abs(d.slope)<1.e-6;
     const auto color=neutral?amber:d.slope<0?mint:coral;
-    text(@"PITCH STABILITY",x,t-22,11,cyan,0,true,.75,true);
+    text(@"Pitch stability",x,t-22,14,white,0,false,0,true);
     text(a.testSpeed==0?@"No airflow":neutral?@"Neutral":d.slope<0?@"Restoring":@"Destabilizing",
          x,t-49,19,color,0,false,0,true);
     text([NSString stringWithFormat:@"%+.3g kN·m/° at 0°",d.slope*rad*.001],x,t-73,12,white,0,true);
@@ -178,7 +179,7 @@ void plot(const Atlas& a,const Frame& f) {
     text(units,end,t-108,11,dim,1,true);
     auto y=[&](double m){return NSMidY(r)+.5*NSHeight(r)*m/limit;};
     auto u=[&](double alpha){return NSMidX(r)+.5*NSWidth(r)*alpha/alphaLimit;};
-    box(r,6,0x040e1c,.94,.13);
+    box(r,8,0x040e1c,.6);
     for (int i=-1;i<=1;++i) {
         line(x,y(i*.5*limit),end,y(i*.5*limit),dim,i?.18:.65);
         line(u(i*7.5),NSMinY(r),u(i*7.5),NSMaxY(r),dim,i?.18:.52);
@@ -213,7 +214,7 @@ void plot(const Atlas& a,const Frame& f) {
              end,NSMinY(r)-63,12,flat||balance?mint:dim,1,true);
     }
     line(x,b+90,end,b+90,dim,.31);
-    text(@"STRUCTURAL LOAD",x,b+71,11,cyan,0,true,.75,true);
+    text(@"Structural load",x,b+71,14,white,0,false,0,true);
     stressGauge(d.stress,x,b+29,end-x);
     if (f.height>442) {
         text(d.stress.failed()?@"Exceeds the design limit":@"100% marks the failure limit",
@@ -240,9 +241,9 @@ void response(const Atlas& a,const Frame& f) {
     for (const auto* trace:{&test.fixed,&test.sas})
         for (const auto& p:trace->points) extent=std::max(extent,std::ceil(std::abs(p.offset)*1.1));
     auto y=[&](double deg){return NSMidY(r)+.5*NSHeight(r)*deg/extent;};
-    text(@"PITCH RELEASE",x,t-22,11,cyan,0,true,.75,true);
+    text(@"Pitch release",x,t-22,14,white,0,false,0,true);
     text(@"+3°",end,t-22,13,white,1,true,0,true);
-    box(r,6,0x040e1c,.96,.16);
+    box(r,8,0x040e1c,.6);
     const auto band=std::max(1.,y(.15)-y(0));
     box(NSMakeRect(x,y(0)-band,NSWidth(r),2*band),1,mint,.12);
     for (int i=1;i<=3;++i) {
@@ -255,7 +256,7 @@ void response(const Atlas& a,const Frame& f) {
     text([NSString stringWithFormat:@"%.2f s",a.testTime],end,t-88,11,white,1,true);
     line(time(a.testTime),NSMinY(r),time(a.testTime),NSMaxY(r),white,.55);
     text(@"0 s",x,NSMinY(r)-13,10,dim,0,true);
-    text(@"Drag time",NSMidX(r),NSMinY(r)-13,10,dim,.5);
+    text(@"Time",NSMidX(r),NSMinY(r)-13,10,dim,.5);
     text(@"8 s",end,NSMinY(r)-13,10,dim,1,true);
 
     auto curve=[&](const Trace& trace,NSString* title,double row,Color color) {
@@ -320,48 +321,52 @@ void controls(const Atlas& a,UI& ui) {
     const double w=f.w,h=f.h,t=f.top;
     const bool plane=bool(a.airframe);
     if (ui.painting) {
-        box(NSMakeRect(14,h-66,w-28,52),13,panel,.97,.17);
-        symbol(@"waveform.path.ecg",41,h-40,20,cyan);
-        text(@"Flight lab",63,h-40,18,white,0,false,0,true);
-        text(plane?@"AIRCRAFT":@"ROCKET",175,h-41,11,cyan,0,true,1,true);
-        if (w>1130) text(@"Drag to rotate   ·   Scroll to zoom",300,h-41,12,dim);
-        box(NSMakeRect(16,f.bottom,f.side,f.height),14,panel,.97,.2);
-        box(NSMakeRect(f.right,f.bottom,f.side,f.height),14,panel,.97,.2);
-        text(@"TEST CONDITIONS",32,t-22,11,cyan,0,true,.75,true);
+        hud::surface(NSMakeRect(14,h-62,156,44),22);
+        symbol(@"waveform.path.ecg",41,h-40,19,mint);
+        text(@"Flight lab",63,h-40,17,white,0,false,0,true);
+        hud::surface(NSMakeRect(w-525,h-62,511,44),22);
+        hud::surface(NSMakeRect(16,f.bottom,f.side,f.height));
+        hud::surface(NSMakeRect(f.right,f.bottom,f.side,f.height));
+        text(@"Test conditions",32,t-22,14,white,0,false,0,true);
         const auto y=NSMinY(f.track(2))-14;
         line(32,y+7,f.side,y+7,dim,.31);
-        text(plane?@"CONTROL SURFACES":@"ENGINE VECTOR",32,y-10,11,amber,0,true,.75,true);
+        text(plane?@"Control surfaces":@"Engine vector",32,y-10,14,white,0,false,0,true);
         if (!plane) {
             const double b=f.bottom;
             text(@"6° cone  ·  core engines",32,b+21,11,dim);
         }
         if (a.testDynamics) response(a,f);
         else plot(a,f);
-        box(NSMakeRect(14,14,w-28,52),13,panel,.97,.17);
         const bool overlap=plane?!clearance::check(*a.airframe).empty():!clearance::check(*a.blueprint).empty();
-        text(overlap?@"Parts overlap":a.testDynamics?@"Pitch rig":@"Static test",31,41,14,overlap?coral:mint,0,false,0,true);
-        text(@"Sea level  ·  Rated thrust",154,41,12,white);
+        hud::surface(NSMakeRect(14,19,307,44),22);
+        dotAt(33,41,4,overlap?coral:mint,1);
+        text(overlap?@"Parts overlap":a.testDynamics?@"Pitch rig":@"Static test",46,41,13,overlap?coral:white,0,false,0,true);
+        text(@"Sea level · Rated thrust",154,41,12,muted);
         const double q=solar::atmosphere::pressure(0,a.testSpeed);
-        text([NSString stringWithFormat:@"q %.2f kPa",q*.001],w-31,41,13,cyan,1,true,0,true);
-        if (a.testDynamics)
-            text(w>1060?@"Fixed flow   ·   Balanced before release   ·   Green band ±0.15°":
-                 w>870?@"Fixed flow   ·   Balanced at rest":@"Balanced rig",w*.576,41,12,dim,.5);
-        else if (w>980) text(@"Negative slope means a nose-up disturbance produces a correcting moment.",
-                         w*.566,41,12,dim,.5);
-        else text(@"Controls held fixed",w*.57,41,12,dim,.5);
+        hud::surface(NSMakeRect(w-182,19,168,44),22);
+        text([NSString stringWithFormat:@"q %.2f kPa",q*.001],w-98,41,13,cyan,.5,true,0,true);
+        // Keep the experiment's assumptions nearby, with a longer explanation
+        // when there is room and the pointer is over the plot.
+        const bool detail=ui.hovered==A::testGraph && w>=1060;
+        NSString* note=a.testDynamics?
+            (detail?@"Both runs start trimmed. Green marks ±0.15°.":@"Fixed flow · Trimmed at release"):
+            (detail?@"A negative slope at 0° gives a restoring moment.":@"Controls held fixed");
+        const double length=detail?359:218,center=(w+139)*.5;
+        hud::surface(NSMakeRect(center-length*.5,19,length,44),22);
+        text(note,center,41,12,muted,.5);
     }
     ui.button(A::testDynamics,NSMakeRect(w-518,h-56,113,32),
-              a.testDynamics?@"Static   D":@"Dynamics   D",a.testDynamics);
+              a.testDynamics?@"Static test":@"Dynamics");
     ui.button(A::testDetail,NSMakeRect(w-398,h-56,125,32),
-              a.testDetail?@"Overview   V":plane?@"Tail view   V":@"Engines   V",a.testDetail);
-    ui.button(A::testReset,NSMakeRect(w-266,h-56,100,32),@"Reset   R");
-    ui.button(A::testControls,NSMakeRect(w-159,h-56,131,32),@"Done   T",true);
+              a.testDetail?@"Overview":plane?@"Tail view":@"Engines");
+    ui.button(A::testReset,NSMakeRect(w-266,h-56,100,32),@"Reset");
+    ui.button(A::testControls,NSMakeRect(w-159,h-56,131,32),@"Done",true);
     int i=0;
     for (const auto& row:rows(a)) ui.slider(row,i++);
     if (!plane) {
         const int count=int(a.blueprint->stages.size());
         ui.button(A::partStage,NSMakeRect(32,f.bottom+39,f.side-32,28),
-                  [NSString stringWithFormat:@"Stage %d / %d    S",a.testStage+1,count],true);
+                  [NSString stringWithFormat:@"Stage %d / %d",a.testStage+1,count],true);
     }
     if (!ui.painting && NSPointInRect(ui.location,a.testDynamics?f.history():f.graph())) ui.hit=A::testGraph;
 }

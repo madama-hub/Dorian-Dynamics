@@ -3,6 +3,7 @@
 #include "display.hpp"
 
 namespace viewer::missionView {
+void practiceRecovery(Atlas&);
 void advance(Atlas& a, std::chrono::nanoseconds elapsed);
 void integrate(Atlas& a, std::chrono::nanoseconds elapsed);
 void draw(const Atlas& a, NSSize size, Action hovered);

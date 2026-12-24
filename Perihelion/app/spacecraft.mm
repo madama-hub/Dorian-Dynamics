@@ -1,19 +1,26 @@
 #include "spacecraft.hpp"
-#include "drawing.hpp"
+#include "hud.hpp"
 #include "lunar.hpp"
 
 #include <numbers>
 
 namespace viewer::spacecraft {
 using namespace drawing;
-using lunarView::unit;
 using lunarView::cross;
 namespace {
 constexpr Color mint=0x70edbe, amber=0xffc778, panel=0x0d1724;
 constexpr double tau=2*std::numbers::pi;
 constexpr double left=57, right=234;
 
-struct Button { Action action; NSRect rect; NSString* title; };
+// This inspector belongs to the tracking station. The live flight map has
+// separate controls and the placement editor keeps its own sidebar.
+NSRect inspector(NSSize size,bool ready) {
+    const double top=size.height-78;
+    const double bottom=std::max(top-350.,121.)+(ready?0.:40.);
+    return NSMakeRect(20,bottom,243,top-bottom);
+}
+
+struct Button { Action action; NSRect rect; NSString* title; bool quick=false; };
 std::vector<Button> buttons(const Atlas& a, NSSize size) {
     const double h=size.height, w=size.width;
     if (a.draft) {
@@ -33,20 +40,34 @@ std::vector<Button> buttons(const Atlas& a, NSSize size) {
     }
     const bool ready=a.time.run().inFlight() && !a.time.run().flight()->landed();
     std::vector<Button> items{
-        {Action::planCraft,NSMakeRect(28,71,102,38),@"New orbit   N"},
-        {ready?Action::planBurn:Action::insertionTime,NSMakeRect(138,71,125,38),ready?@"Maneuver   B":@"Go to start"},
-        {Action::insertionTime,NSMakeRect(w-278,152,119,30),@"To insertion"},
-        {Action::removeCraft,NSMakeRect(w-151,152,123,30),@"Remove probe"}
+        {Action::planCraft,NSMakeRect(20,72,120,38),@"New orbit",true},
+        {ready?Action::followFlight:Action::insertionTime,NSMakeRect(148,72,115,38),
+         ready?@"3D flight  Z":@"To insertion",true}
     };
-    if (ready) items.push_back({Action::followFlight,NSMakeRect(442,152,100,30),@"3D flight  Z"});
-    if (ready) items.push_back({Action::returnMission,NSMakeRect(289,152,147,30),@"Return to Earth   D"});
+    if (a.mapPanel) {
+        const double b=NSMinY(inspector(size,ready));
+        if (ready) {
+            items.push_back({Action::planBurn,NSMakeRect(28,b+50,111,34),@"Maneuver"});
+            items.push_back({Action::returnMission,NSMakeRect(145,b+50,110,34),@"Return"});
+            items.push_back({Action::insertionTime,NSMakeRect(28,b+10,111,34),@"To insertion"});
+        }
+        items.push_back({Action::removeCraft,NSMakeRect(ready?145:28,b+10,ready?110:227,34),@"Remove"});
+    }
     return items;
 }
 
 void controls(const Atlas& a, NSSize size, Action hovered) {
     const auto orbit=a.settings();
-    for (const auto& [action,rect,title]:buttons(a,size)) {
+    for (const auto& [action,rect,title,quick]:buttons(a,size)) {
         const double x=NSMidX(rect), y=NSMidY(rect);
+        if (!a.draft) {
+            const bool hot=hovered==action,primary=action==Action::followFlight;
+            if (quick) hud::surface(rect,19);
+            const auto color=hud::control(quick?NSInsetRect(rect,3,3):rect,
+                {.hot=hot,.selected=action==Action::planBurn,.primary=primary,.raised=!quick});
+            text(title,x,y,quick?13:12,action==Action::removeCraft?hud::danger:color,.5,false,0,true);
+            continue;
+        }
         if (action==Action::altitude || action==Action::orbitTilt) {
             const double fraction=action==Action::altitude ?
                 std::sqrt((orbit.altitudeKm-200)/35800.) : orbit.inclinationTenths/1800.;
@@ -60,9 +81,9 @@ void controls(const Atlas& a, NSSize size, Action hovered) {
         const bool selected=(action==Action::lowOrbit && orbit.altitudeKm==400 && orbit.inclinationTenths==516) ||
             (action==Action::polarOrbit && orbit.altitudeKm==800 && orbit.inclinationTenths==900) ||
             (action==Action::highOrbit && orbit.altitudeKm==35786 && orbit.inclinationTenths==0);
-        const bool main=action==Action::launchCraft || action==Action::planBurn;
+        const bool main=action==Action::launchCraft;
         box(rect,8,main?mint:selected?0x175045:hovered==action?0x28445d:0x142232,1,.15);
-        text(title,x,y,main?14:12,main?sky:selected?mint:action==Action::removeCraft?amber:white,.5,false,0,true);
+        text(title,x,y,main?14:12,main?sky:selected?mint:white,.5,false,0,true);
     }
 }
 
@@ -108,35 +129,39 @@ void readout(const Atlas& a, NSSize size, const perihelion::Tracer& state, bool 
     const double invA=2/r-speed*speed/mu;
     const double minutes=invA>0?tau/std::sqrt(mu*invA*invA*invA)/60:0;
     const bool stopped=flying && flight.landed();
-    const double height=std::min(324.,h-244);
-    box(NSMakeRect(28,h-112-height,235,height),16,panel,.98,.15);
-    dotAt(48,h-136,4,mint,1);
-    text(flight.launched?@"Payload":@"Probe 01",61,h-136,16,white,0,false,0,true);
-    text(!flying?@"PENDING":stopped?@"SURFACE":@"COAST",246,h-136,10,flying&&!stopped?mint:amber,1,true,1,true);
-    line(44,h-158,247,h-158,dim,.19);
-    text(flying?@"ALTITUDE":@"PLANNED ALTITUDE",45,h-181,10,dim,0,true,.8,true);
-    text([NSString stringWithFormat:@"%.2f km",(r-solar::earthRadius)/1000],44,h-211,23,mint,0,true,0,true);
-    auto row=[&](double y,NSString* title, NSString* value) {
-        text(title,45,h-y,12,dim);
-        text(value,247,h-y,12.5,white,1,true);
+    const auto rect=inspector(size,flying && !stopped);
+    const double top=NSMaxY(rect),x=NSMinX(rect)+15,end=NSMaxX(rect)-15;
+    const double rule=NSMinY(rect)+(flying && !stopped?94:54);
+    const auto accent=flying && !stopped?hud::mint:hud::gold;
+    hud::surface(rect);
+    text(flight.launched?@"Payload":@"Probe",x,top-23,15,white,0,false,0,true);
+    text(!flying?@"Pending":stopped?@"On surface":@"Coasting",end,top-23,12,accent,1);
+    line(x,top-43,end,top-43,white,.12);
+    text(flying?@"Altitude":@"Planned altitude",x,top-63,12,hud::muted);
+    text([NSString stringWithFormat:@"%.2f km",(r-solar::earthRadius)/1000],end,top-63,16,accent,1,false,0,true);
+    // Keep the time and maneuver totals visible even on short windows.
+    const double step=(top-63-rule-20)/6.;
+    auto row=[&](int i,NSString* title,NSString* value) {
+        const double y=top-63-step*i;
+        text(title,x,y,12,hud::muted);
+        text(value,end,y,12,white,1,true);
     };
-    row(251,@"Speed",[NSString stringWithFormat:@"%.3f km/s",speed/1000]);
-    row(282,@"Inclination",[NSString stringWithFormat:@"%.2f°",inclination]);
-    row(313,@"Period",minutes?[NSString stringWithFormat:@"%.2f min",minutes]:@"Unbound");
-    line(44,h-337,247,h-337,dim,.19);
-    row(359,flying?@"Flight time":@"Until insertion",[NSString stringWithFormat:@"%.1f min",std::abs(elapsed)/60]);
-    if (height>292) {
-        double total=0;
-        int count=0;
-        for (const auto& event:flight.burns) {
-            if (event.ticks()>a.time.currentTicks()) break;
-            total+=norm(event.deltaV);
-            ++count;
-        }
-        NSString* summary=count?[NSString stringWithFormat:@"%d burn%@  ·  Δv %.1f m/s",count,count==1?@"":@"s",total]:
-            !flying?@"Rewound before placement":flight.launched?@"Launch vehicle payload":@"Earth-relative  ·  10 sources";
-        text(summary,45,h-391,11,count?amber:dim);
+    row(1,@"Speed",[NSString stringWithFormat:@"%.3f km/s",speed/1000]);
+    row(2,@"Inclination",stopped?@"—":[NSString stringWithFormat:@"%.2f°",inclination]);
+    row(3,@"Period",stopped?@"—":minutes?[NSString stringWithFormat:@"%.2f min",minutes]:@"Unbound");
+    row(4,flying?@"Flight time":@"Until insertion",[NSString stringWithFormat:@"%.1f min",std::abs(elapsed)/60]);
+    double total=0;
+    int count=0;
+    for (const auto& event:flight.burns) {
+        if (event.ticks()>a.time.currentTicks()) break;
+        total+=norm(event.deltaV);
+        ++count;
     }
+    if (count) row(5,[NSString stringWithFormat:@"%d burn%@",count,count==1?@"":@"s"],
+                   [NSString stringWithFormat:@"Δv %.1f m/s",total]);
+    else row(5,@"Frame",@"Earth-relative");
+    row(6,@"JD · TDB",[NSString stringWithFormat:@"%.5f",solar::jdTDB+a.time.flightSeconds()/solar::day]);
+    line(x,rule,end,rule,white,.12);
 }
 
 // Project an illustrative satellite glyph. Its long axis follows screen velocity.
@@ -167,47 +192,6 @@ void satellite(Pixel p, Pixel next, bool behind) {
     }
 }
 
-// The local map's sky and globe stay still between camera moves. Cache one
-// background, using rounded sunlight only for shading. All overlays stay live.
-void background(const View& view, NSSize size, Vec3 sun) {
-    static NSBitmapImageRep* backdrop=nil;
-    static View pose{};
-    static Vec3 light{};
-    auto bin=[](double x) { return std::round(x*2000)/2000; };
-    const Vec3 direction{bin(sun.x),bin(sun.y),bin(sun.z)};
-    const auto w=NSInteger(std::ceil(size.width)), h=NSInteger(std::ceil(size.height));
-    if (!backdrop || backdrop.pixelsWide!=w || backdrop.pixelsHigh!=h || pose!=view || light!=direction) {
-        if (!backdrop || backdrop.pixelsWide!=w || backdrop.pixelsHigh!=h)
-            backdrop=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:w pixelsHigh:h
-                bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
-                colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
-        pose=view;
-        light=direction;
-        [NSGraphicsContext saveGraphicsState];
-        NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:backdrop];
-        skyDome(view,size);
-        auto g=context();
-        const auto origin=view.project({});
-        const double r=solar::earthRadius;
-        if (origin.depth>r) {
-            const double radius=view.focal*r/std::sqrt(origin.depth*origin.depth-r*r);
-            Globe earth{origin,r,radius,0,Surface::earth,unit(light)};
-            if (radius>std::min(size.width-282,size.height-240)*.46)
-                CGContextClipToRect(g,NSMakeRect(274,143,size.width-274,size.height-239));
-            drawBody(view,earth,{},size);
-            CGContextSetStrokeColorWithColor(g,ink(cyan,.52).CGColor);
-            CGContextSetLineWidth(g,1.2);
-            CGContextStrokeEllipseInRect(g,NSMakeRect(origin.x-radius,origin.y-radius,2*radius,2*radius));
-        }
-        [NSGraphicsContext restoreGraphicsState];
-    }
-    auto g=context();
-    CGContextSaveGState(g);
-    CGContextSetBlendMode(g,kCGBlendModeCopy);
-    CGContextDrawImage(g,CGRectMake(0,0,w,h),backdrop.CGImage);
-    CGContextRestoreGState(g);
-}
-
 void map(const Atlas& a, const View& view, NSSize size, const perihelion::Tracer& state, bool flying) {
     const auto& b=a.bodies();
     const double r=solar::earthRadius;
@@ -216,7 +200,6 @@ void map(const Atlas& a, const View& view, NSSize size, const perihelion::Tracer
     auto g=context();
     CGContextSaveGState(g);
     CGContextSetLineCap(g,kCGLineCapRound);
-    CGContextClipToRect(g,NSMakeRect(274,143,size.width-274,size.height-239));
     auto hidden=[&](Vec3 point) {
         const Vec3 delta=point-view.eye;
         const double f=std::clamp(-dot(view.eye,delta)/dot(delta,delta),0.,1.);
@@ -284,12 +267,20 @@ void map(const Atlas& a, const View& view, NSSize size, const perihelion::Tracer
 }
 } // namespace
 
-void drawEarth(const Atlas& a, const View& view, NSSize size) {
-    const auto& b=a.bodies();
-    background(view,size,unit(b[0].position-b[solar::earthIndex].position));
+void drawEarth(const Atlas& a,const View& view,NSSize size) {
+    // The preview solver supplies Earth-relative vectors. Translate the
+    // eye exactly once for the shared barycentric map behind its overlays.
+    auto sky=view;
+    sky.eye=sky.eye+a.mapBodies()[solar::earthIndex].position;
+    a.drawMap(sky,size);
 }
 
 void fit(Atlas& a) {
+    if (!a.draft) {
+        a.tracking.target=-1;
+        a.tracking.duration=0.;
+        a.tracking.anchor={};
+    }
     a.camera=Camera{};
     a.camera.distance=4.8*a.settings().radius();
     if (!a.draft && a.time.run().inFlight()) {
@@ -320,7 +311,7 @@ void focus(Atlas& a) {
 static void update(Atlas& a, solar::Orbit orbit) {
     // Preserve the zoom ratio and viewing direction while the orbit changes.
     a.camera.distance*=orbit.radius()/a.settings().radius();
-    a.camera.zoom(0);
+    a.camera.distance=std::clamp(a.camera.distance,solar::earthRadius+10.,Camera::maxDistance);
     a.draft=orbit;
 }
 
@@ -374,9 +365,12 @@ Action pick(const Atlas& a, NSPoint p, NSSize size) {
 }
 
 void draw(const Atlas& a, const View& view, NSSize size, Action hovered) {
+    if (!a.draft && !a.mapPanel) return controls(a,size,hovered);
     const bool flying=!a.draft && a.time.run().inFlight();
     const auto state=flying?a.time.displayCraft():a.draft?a.settings().insert():a.time.run().flight()->checkpoints.front();
-    map(a,view,size,state,flying);
+    // Only the editor has a synthetic circular preview. A live spacecraft
+    // is rendered in the same inertial map as its planet and the Moon.
+    if (a.draft) map(a,view,size,state,flying);
     readout(a,size,state,flying);
     controls(a,size,hovered);
 }

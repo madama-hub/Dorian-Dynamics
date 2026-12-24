@@ -33,6 +33,12 @@ PlaneFlight vacuum(const Aircraft& d={}) {
     // accelerates the CM but supplies no moment about it.
     PlaneFlight f(d);
     f.phase=PlaneFlight::Phase::flying;
+    // Airborne struts are unloaded. Starting with the pad's compressed
+    // springs would change the reference inertia on the first flight step.
+    for (auto& wheel:f.wheels) {
+        wheel.compression=0;
+        wheel.contact=false;
+    }
     f.y=160000;
     f.setSas(false);
     f.throttle=0;
@@ -121,8 +127,18 @@ void tanks() {
     f.advance(3s);
     check(save(restored)==save(f) && f.tanks[2].kg==0 && f.tanks[0].kg==f.tanks[1].kg &&
           std::abs(f.fuel-(501-5*14500*2.4e-5))<1.e-9,"Fuel continuity across manifold switch");
-    auto legacy=save(f);
-    legacy.resize(legacy.size()-8*(13+f.tanks.size()));
+    // A v4 airborne record had scalar attitude and a single fuel quantity.
+    // Use an airborne fixture because v4 constrained rollout to y=z=0.
+    auto airborne=vacuum(d);
+    airborne.setTank(2,f.tanks[2].kg);
+    airborne.setTank(3,f.tanks[3].kg);
+    airborne.setTank(0,f.tanks[0].kg);
+    airborne.setTank(1,f.tanks[1].kg);
+    airborne.advance(10ms);
+    auto legacy=save(airborne);
+    StateWriter fluid;
+    airborne.slosh.write(fluid);
+    legacy.resize(legacy.size()-fluid.bytes.size()-8*(13+airborne.tanks.size()+4+3*7));
     legacy.front()=4;
     const auto old=read(legacy);
     for (const auto& t:old.tanks)

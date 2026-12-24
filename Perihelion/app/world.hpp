@@ -18,6 +18,11 @@ struct Location {
 };
 
 double radius(int body);
+// Surveyed on the +Y equatorial departure from Sage Flats. This site is
+// fixed in world coordinates irrespective of the selected rocket or pilot.
+inline constexpr double downrangeMetres=621700., apronHeight=337., apronRadius=12.;
+V downrangeUp();
+double padDistance(V earthRelative);
 Color surfaceColor(int body,V unitNormal);
 Color mapColor(int body,V unitNormal); // includes the high-altitude cloud tint
 double height(int body,V unitNormal);

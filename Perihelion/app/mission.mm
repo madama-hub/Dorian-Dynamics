@@ -76,11 +76,29 @@ void advance(Atlas& a, std::chrono::nanoseconds elapsed) {
     history::advance(a,elapsed);
 }
 
+void practiceRecovery(Atlas& a) {
+    // Startup shortcut only. Fly the stock mission through the ordinary
+    // recorder, keeping every earlier phase available in the scrubber.
+    if (a.editing()) return;
+    a.perform(Action::orbitMission);
+    if (!a.ascent || !a.ascent->recovery) return;
+    a.ascent->rate=0;
+    a.perform(Action::groundLaunch);
+    advance(a,std::chrono::seconds(490));
+    if (a.recoveryStage()) a.perform(Action::switchStage);
+    if (a.ascent && !a.ascent->paused) a.perform(Action::play);
+}
+
 void integrate(Atlas& a, std::chrono::nanoseconds elapsed) {
     if (a.ascent) {
         const bool failed=a.ascent->done();
         a.ascent->advance(elapsed);
-        if (a.ascent->success()) { a.resetInstruments(); orbitalFlight::insert(a); }
+        if (a.ascent->success()) {
+            const bool focus=a.pilotingBooster();
+            a.resetInstruments();
+            a.boosterFocus=focus;
+            orbitalFlight::insert(a);
+        }
         else if (a.ascent->done() && !failed) {
             a.debrisFocus=-1;
             a.cinematic=false;
@@ -206,6 +224,11 @@ void perform(Atlas& a, Action action) {
 }
 
 NSString* description(const Atlas& a) {
+    if (a.pilotingBooster()) {
+        const auto& b=*a.recoveryStage();
+        return [NSString stringWithFormat:@"Booster, %.1f metres above terrain, vertical %.1f m/s, %.0f kg fuel, %@",
+            b.clearance(),b.radialSpeed(),b.fuel,b.done()?(b.success()?@"landed":@"crashed"):b.automatic?@"guided":@"manual"];
+    }
     if (a.orbital && !a.entry) return orbitalFlight::description(a);
     const auto p=read(a);
     return [NSString stringWithFormat:@"%@, %@, altitude %.1f m, speed %.1f m/s, %.1f seconds, %d times speed",

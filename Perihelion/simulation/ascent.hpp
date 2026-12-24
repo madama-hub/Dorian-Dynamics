@@ -4,6 +4,7 @@
 #include "attitude.hpp"
 #include "rocket.hpp"
 #include "debris.hpp"
+#include "booster.hpp"
 #include "actuators.hpp"
 #include <algorithm>
 #include <chrono>
@@ -61,6 +62,8 @@ struct Ascent {
     Actuators jets;
     Slosh slosh;
     DebrisField debris;
+    bool recovery=false;
+    Booster booster;
     double throttle=1, yaw=0, roll=0; // fraction, degrees, degrees
     double pitchTarget=0, yawTarget=0, rollTarget=0; // degrees in the local horizon
     std::vector<perihelion::Vec3> path{{earthRadius,0,0}};
@@ -69,6 +72,8 @@ struct Ascent {
     bool success() const { return phase==Phase::orbit; }
     int stage() const { return active+1; }
     double stageFuel() const { return std::max(0.,fuel-reserve); }
+    double recoveryReserve() const;
+    void setRecovery(bool enabled);
     double rcsUsed() const { return Actuators::capacity-jets.propellant; }
     double mass() const { return dry+fuel-rcsUsed(); }
     RocketBody body() const;

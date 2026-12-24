@@ -159,7 +159,7 @@ SolarSnapshot SolarSnapshot::decode(std::string_view data) {
     c.roll=in.number();
     c.distance=in.number();
     c.offset=in.vector();
-    check(std::abs(c.elevation)<=std::numbers::pi/2 && c.distance>=2e7 &&
+    check(std::abs(c.elevation)<=std::numbers::pi/2 && c.distance>=10. &&
           c.distance<=Camera::maxDistance && norm(c.offset)<=1e18);
 
     // Deduce the only legal record count before allocating the daily history.

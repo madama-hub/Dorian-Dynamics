@@ -1,7 +1,7 @@
 #include "flight_map.hpp"
 #include "drawing.hpp"
 #include "lunar.hpp"
-#include "spacecraft.hpp"
+#include "tracking.hpp"
 #include <numbers>
 
 namespace viewer::flightMap {
@@ -37,13 +37,13 @@ Sample read(const Atlas& a) {
         if (const auto* part=a.followedPiece()) {
             return {{solar::launchFrame(part->state.position,a.launchInclination),
                      solar::launchFrame(part->state.velocity,a.launchInclination)},
-                    part->landed?@"Debris on ground":@"Detached body",f.seconds()+f.debris.elapsed,
+                    part->landed?@"Debris on ground":@"Detached body",a.ascentElapsed(),
                     double(f.rates[f.rate]),false,f.paused,f.done() && !a.debrisRunning()};
         }
         NSString* title=ready?@"Launchpad":f.done()?@"Ascent ended":f.phase==Phase::coast?@"Coasting":
             [NSString stringWithFormat:@"Ascent   /   Stage %d",f.stage()];
         return {{solar::launchFrame(f.state.position,a.launchInclination),
-                 solar::launchFrame(f.state.velocity,a.launchInclination)},title,f.seconds()+f.debris.elapsed,
+                 solar::launchFrame(f.state.velocity,a.launchInclination)},title,a.ascentElapsed(),
                 double(f.rates[f.rate]),ready,f.paused,f.done() && !a.debrisRunning()};
     }
     if (a.entry) {
@@ -123,215 +123,225 @@ Guide guide(const Sample& s,double mu) {
     return g;
 }
 
-View projection(const Atlas& a,NSSize size,const Guide& g) {
-    auto pose=a.flightCamera;
-    pose.azimuth+=1.02;
-    const double tilt=pose.elevation/(pi/2);
-    pose.elevation+=.47*(1-tilt*tilt);
-    pose.roll-=.31;
-    const double zoom=std::clamp(pose.distance/Camera{}.distance,.10,6.);
-    // Keep Earth stationary while the vehicle climbs through low orbit.
-    const auto span=std::min(size.width-282,size.height-240);
-    const double extent=std::max(R*1.12,1000*std::ceil(g.extent/1000));
-    pose.distance=4.8*extent;
-    auto v=pose.view(size.width,size.height,{},{});
-    v.cx=(size.width+274)*.5;
-    v.cy=(size.height+47)*.5;
-    v.focal=span*2.00/zoom;
-    return v;
+// Clip each segment before projection. A close camera can straddle the
+// orbital plane, where projecting both endpoints would produce infinities.
+bool behind(const View& v,Vec3 p) {
+    const auto d=p-v.eye;
+    const auto t=std::clamp(-dot(v.eye,d)/std::max(1.,dot(d,d)),0.,1.);
+    return norm(v.eye+t*d)<R-.001;
 }
 
-bool behind(const View& v,Vec3 point) {
-    const auto d=point-v.eye;
-    return norm(v.eye+std::clamp(-dot(v.eye,d)/dot(d,d),0.,1.)*d)<R-.001;
-}
-
-void curve(const View& v,const Points& points,Color color) {
+void curve(const View& v,const Points& points,Color color,NSSize size) {
     if (points.size()<2) return;
     auto front=[NSBezierPath bezierPath],back=[NSBezierPath bezierPath];
-    NSBezierPath* current=nil;
-    Pixel last=v.project(points[0]);
+    auto p=v.project(points.front());
     for (size_t i=1;i<points.size();++i) {
-        auto next=v.project(points[i]);
-        auto path=behind(v,points[i])?back:front;
-        if (current!=path) [path moveToPoint:{last.x,last.y}];
-        [path lineToPoint:{next.x,next.y}];
-        current=path;
-        last=next;
+        const auto q=v.project(points[i]);
+        if (p.depth>.25 && q.depth>.25) {
+            double lo=0,hi=1;
+            const auto dx=q.x-p.x,dy=q.y-p.y;
+            auto clip=[&](double u,double d,double edge) {
+                if (!d) return u>=0 && u<=edge;
+                const auto a=-u/d,b=(edge-u)/d;
+                lo=std::max(lo,std::min(a,b));
+                hi=std::min(hi,std::max(a,b));
+                return lo<hi;
+            };
+            if (clip(p.x,dx,size.width) && clip(p.y,dy,size.height)) {
+                auto path=behind(v,points[i])?back:front;
+                [path moveToPoint:{p.x+lo*dx,p.y+lo*dy}];
+                [path lineToPoint:{p.x+hi*dx,p.y+hi*dy}];
+            }
+        }
+        p=q;
     }
-    const CGFloat dash[]={4,5};
+    const CGFloat dash[]={4,4};
     [back setLineDash:dash count:2 phase:0];
     for (auto path:{back,front}) {
-        path.lineJoinStyle=NSLineJoinStyleRound;
-        path.lineWidth=4;
-        [ink(sky,.65) setStroke];
-        [path stroke];
-        path.lineWidth=1.9;
-        [ink(color,path==front?1:.63) setStroke];
-        [path stroke];
+        path.lineWidth=path==front?3.5:2.5;
+        [ink(sky,.48) setStroke]; [path stroke];
+        path.lineWidth=path==front?1.9:1.15;
+        [ink(color,path==front?.95:.53) setStroke]; [path stroke];
     }
 }
 
 NSString* distance(double m) {
-    if (std::abs(m)<1000) return [NSString stringWithFormat:@"%.1f m",m];
-    return [NSString stringWithFormat:std::abs(m)>1e8?@"%.3g km":@"%.2f km",m/1000];
+    if (std::abs(m)<1000) return [NSString stringWithFormat:@"%.0f m",m];
+    if (std::abs(m)>=1.e10) return [NSString stringWithFormat:@"%.3g AU",m/solar::auMeters];
+    return [NSString stringWithFormat:std::abs(m)>1e8?@"%.3g km":@"%.1f km",m/1000];
 }
-
-void plot(const Atlas& a,const Sample& s,const Guide& g,NSSize size) {
-    const auto v=projection(a,size,g);
-    spacecraft::drawEarth(a,v,size);
-    auto ctx=context();
-    CGContextSaveGState(ctx);
-    CGContextClipToRect(ctx,NSMakeRect(274,143,size.width-274,size.height-239));
-    if (a.ascent && !s.ready) {
-        Points actual;
-        for (auto p:a.ascent->path) actual.push_back(solar::launchFrame(p,a.launchInclination));
-        actual.push_back(s.state.position);
-        curve(v,actual,cyan);
-    }
-    curve(v,g.path,gold);
-    const auto p=v.project(s.state.position);
-    auto mark=[&](Vec3 point,NSString* label,Color c) {
-        const auto q=v.project(point);
-        if (std::hypot(q.x-p.x,q.y-p.y)<38) return;
-        dotAt(q.x,q.y,5,sky,1);
-        dotAt(q.x,q.y,3,c,1);
-        const double y=q.y+(q.y>v.cy?16:-16);
-        box(NSMakeRect(q.x-16,y-9,32,18),6,panel,.96);
-        text(label,q.x,y,10,c,.5,true,0,true);
-    };
-    if (g.ap) mark(*g.ap,@"Ap",gold);
-    if (g.pe) mark(*g.pe,@"Pe",gold);
-    if (g.impact) mark(g.path.back(),@"×",coral);
-    const bool far=behind(v,s.state.position);
-    const double x=p.x+(p.x>v.cx?-53:53),y=p.y+(p.y>v.cy?-30:30);
-    line(p.x,p.y,x,y,sky,1,3);
-    line(p.x,p.y,x,y,mint,.95,1.3);
-    box(NSMakeRect(x-35,y-11,70,22),7,panel,.97,.18);
-    text(far?@"Far side":a.followedPiece()?@"Debris":@"Vehicle",x,y,11,mint,.5,false,0,true);
-    glow(p.x,p.y,25,mint,.54);
-    dotAt(p.x,p.y,9,sky,1);
-    dotAt(p.x,p.y,6,mint,1);
-    dotAt(p.x,p.y,2,white,1);
-    CGContextRestoreGState(ctx);
-}
-
-// Local height versus downrange surface distance. This makes metre-scale
-// hops visible without enlarging their trajectory on the globe.
-void profile(const Sample& s,const Guide& g,NSSize size) {
-    if (g.path.empty() || !g.impact || g.extent>R+30000 || size.height<590) return;
-    const double x=296,y=161,w=200,h=88;
-    const auto origin=unit(s.state.position);
-    auto range=[&](Vec3 r) { return R*std::atan2(norm(cross(origin,r)),dot(origin,r)); };
-    const double span=range(g.path.back()),peak=std::max(1.,g.extent-R);
-    box(NSMakeRect(x-12,y-10,w+24,h+32),10,panel,.90,.2);
-    text(@"COAST PROFILE",x,y+h+5,10,gold,0,true,.8,true);
-    text(distance(peak),x+w,y+h+5,10,white,1,true);
-    line(x,y+20,x+w,y+20,dim,.57);
-    text(@"Now",x,y+6,10,dim);
-    text([NSString stringWithFormat:@"%@ ahead",distance(span)],x+w,y+6,10,dim,1);
-    auto path=[NSBezierPath bezierPath];
-    for (auto r:g.path) {
-        const auto point=NSMakePoint(x+w*range(r)/std::max(1.,span),y+20+(h-26)*(norm(r)-R)/peak);
-        if (!path.elementCount) [path moveToPoint:point];
-        else [path lineToPoint:point];
-    }
-    [ink(gold,1) setStroke];
-    path.lineWidth=1.6;
-    [path stroke];
-    dotAt(x,y+20+(h-26)*(norm(s.state.position)-R)/peak,3.8,mint,1);
-}
-
-void telemetry(const Sample& s,const Guide& g,NSSize size) {
-    const auto top=size.height-100,height=std::min(393.,top-143);
-    box(NSMakeRect(26,top-height,232,height),15,panel,.95,.18);
-    dotAt(46,top-23,4,mint,1);
-    text(s.phase,59,top-23,15,white,0,false,0,true);
-    line(42,top-43,242,top-43,dim,.2);
-    text(@"ALTITUDE",43,top-62,10,dim,0,true,1,true);
-    text(distance(norm(s.state.position)-R),42,top-87,22,mint,0,true,0,true);
-    const auto pitch=(height-139)/6;
-    auto pair=[&](int i,NSString* name,NSString* value,Color color=white) {
-        const auto y=top-106-(i+.5)*pitch;
-        text(name,43,y,12,dim);
-        text(value,241,y,12,color,1,true,0,true);
-    };
-    const auto [r,v]=s.state;
-    const double speed=norm(v);
-    pair(0,@"Speed",[NSString stringWithFormat:@"%.1f m/s",speed]);
-    pair(1,@"Climb",[NSString stringWithFormat:@"%+.1f m/s",dot(unit(r),v)]);
-    pair(2,@"Inclination",g.plane?[NSString stringWithFormat:@"%.2f°",g.inclination]:@"—");
-    pair(3,@"Apogee",g.path.empty()?@"—":g.escape?@"Unbound":distance(g.high),gold);
-    pair(4,@"Perigee",g.path.empty()?@"—":distance(g.low),g.impact?coral:gold);
-    pair(5,@"Period",g.period?[NSString stringWithFormat:@"%.2f min",g.period/60]:@"—");
-    const auto y=top-height+19;
-    line(42,y+16,242,y+16,dim,.2);
-    NSString* status=g.path.empty()?@"No free-flight arc":g.impact?@"Intersects Earth":
-                     g.escape?@"Escape trajectory":@"Bound orbit";
-    text(status,43,y,12,g.impact?coral:g.escape?gold:mint,0,false,0,true);
-}
-
 struct Button { Action action; NSRect rect; NSString* label; };
 std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
-    const double w=size.width,y=size.height-74;
-    std::vector<Button> items{
-        {Action::save,NSMakeRect(w-410,y,75,34),@"Save"},
-        {Action::open,NSMakeRect(w-327,y,75,34),@"Open"},
-        {Action::fit,NSMakeRect(w-244,y,63,34),@"Fit"},
-        {Action::orbitalMap,NSMakeRect(w-173,y,147,34),@"Flight"}
-    };
-    if (a.ascent && !a.ascent->debris.pieces.empty())
-        items.push_back({Action::cycleDebris,NSMakeRect(w-211,39,170,34),@"Cycle view"});
-    if (!s.done) {
-        items.push_back({Action::slower,NSMakeRect(40,39,35,34),@"−"});
-        items.push_back({Action::faster,NSMakeRect(184,39,35,34),@"+"});
-        if (!s.ready || !a.entry || a.entry->valid)
-            items.push_back({s.ready?Action::groundLaunch:Action::play,NSMakeRect(82,39,95,34),
-                             s.ready?(a.entry?@"Deorbit":a.plane?@"Take off":@"Launch"):s.paused?@"Resume":@"Pause"});
-    }
-    if (a.orbital && !a.entry) {
-        if (!s.done) items.push_back({Action::planBurn,NSMakeRect(w-301,39,119,34),@"Plan burn"});
-        items.push_back({Action::keepOrbit,NSMakeRect(w-174,39,134,34),@"Keep orbit"});
-    }
-    return items;
-}
-
-void instruments(const Atlas& a,const Sample& s,const Guide& g,NSSize size,Action hovered) {
     const auto w=size.width,h=size.height;
-    text(@"Flight map",28,h-57,19,white,0,false,0,true);
-    const int t=int(s.seconds);
-    text([NSString stringWithFormat:@"%02d:%02d:%02d",t/3600,t/60%60,t%60],224,h-57,13,dim,0,true);
-    telemetry(s,g,size);
-    box(NSMakeRect(26,30,260,52),18,panel,.86,.19);
-    if (!s.done) text([NSString stringWithFormat:@"%g×",s.rate],235,56,14,white,0,true,0,true);
-    else text(@"Flight ended",43,56,13,white,0,false,0,true);
-    line(43,99,66,99,gold,1,2);
-    text(s.local?@"Local projection":@"Ballistic path",75,99,12,gold,0,false,0,true);
-    if (a.ascent && !s.ready) {
-        line(198,99,220,99,cyan,1,2);
-        text(@"Flown path",228,99,12,cyan);
+    const double y=h-74;
+    std::vector<Button> list{
+        {Action::spacecraft,NSMakeRect(w-409,y,95,34),@"Vehicle"},
+        {Action::lunar,NSMakeRect(w-307,y,79,34),@"Moon"},
+        {Action::full,NSMakeRect(w-221,y,77,34),@"Solar"},
+        {Action::orbitalMap,NSMakeRect(w-137,y,113,34),@"Flight   M"},
+        {Action::fit,NSMakeRect(23,24,76,34),@"Earth"},
+        {Action::trails,NSMakeRect(105,24,75,34),@"Orbits"},
+        {Action::labels,NSMakeRect(186,24,74,34),@"Labels"}
+    };
+    if (!s.done) {
+        list.push_back({Action::slower,NSMakeRect(w*.5-95,24,36,34),@"−"});
+        list.push_back({s.ready?Action::groundLaunch:Action::play,NSMakeRect(w*.5-55,24,110,34),
+            s.ready?(a.entry?@"Deorbit":a.plane?@"Take off":@"Launch"):
+                [NSString stringWithFormat:@"%@   %g×",s.paused?@"Play":@"Pause",s.rate]});
+        list.push_back({Action::faster,NSMakeRect(w*.5+59,24,36,34),@"+"});
     }
-    if (a.orbital && !a.entry && a.orbital->provisional && w>=940)
-        text(@"Both actions keep this orbit",324,56,12,dim);
-    for (auto& b:buttons(a,s,size)) {
-        const bool hot=b.action==hovered,primary=b.action==Action::orbitalMap;
-        box(b.rect,17,primary?(hot?0x9affd9:mint):(hot?0x294562:0x17263b),1,.17);
-        text(b.label,NSMidX(b.rect),NSMidY(b.rect),12,primary?sky:white,.5,false,0,true);
+    if (a.recoveryStage()) {
+        list.push_back({Action::switchStage,NSMakeRect(w-165,66,141,34),a.pilotingBooster()?@"Upper stage":@"Pilot booster"});
+    } else if (a.ascent && !a.ascent->debris.pieces.empty()) {
+        list.push_back({Action::cycleDebris,NSMakeRect(w-165,66,141,34),@"Cycle debris"});
     }
+    if (a.orbital && !a.entry && !a.pilotingBooster()) {
+        if (!s.done) list.push_back({Action::planBurn,NSMakeRect(w-236,24,101,34),@"Plan burn"});
+        list.push_back({Action::keepOrbit,NSMakeRect(w-129,24,105,34),@"Keep orbit"});
+    }
+    return list;
 }
 } // namespace
 
+const solar::Timeline& clock(const Atlas& a) { return a.orbital?a.orbital->time:a.time; }
+
+const Bodies& bodies(const Atlas& a) {
+    // This is a read-only sample from the authoritative solar integrator.
+    // Carry only the Verlet force cache between frames. Seeking backwards
+    // or crossing insertion replaces the anchor from the actual timeline.
+    const auto& t=clock(a);
+    const auto& initial=t.run().state();
+    const double dt=initial.step_seconds();
+    const double fraction=(t.currentTicks()%solar::Timeline::ticksPerStep)*
+                           (dt/solar::Timeline::ticksPerStep);
+    const double elapsed=a.entry?fraction+a.entry->seconds():a.orbital?fraction:
+                         a.ascent?a.ascentElapsed():a.plane?fraction+a.plane->seconds():
+                         a.ground?fraction+a.ground->seconds():fraction;
+    if (elapsed<=0.) return initial.bodies();
+    struct SampleCache {
+        std::optional<perihelion::Simulation> whole;
+        std::uint64_t anchor=0;
+        Bodies start,partial;
+        double last=-1;
+    };
+    static thread_local SampleCache cache;
+    const auto steps=std::uint64_t(elapsed/dt);
+    const auto goal=initial.steps()+steps;
+    if (!cache.whole || initial.steps()!=cache.anchor || initial.bodies()!=cache.start ||
+        goal<cache.whole->steps()) {
+        cache.anchor=initial.steps();
+        cache.start=initial.bodies();
+        cache.whole=initial;
+        cache.last=-1;
+    }
+    while (cache.whole->steps()<goal) cache.whole->step();
+    const double sub=elapsed-steps*dt;
+    if (sub<=1.e-10) return cache.whole->bodies();
+    if (elapsed!=cache.last) {
+        perihelion::Simulation tail(cache.whole->bodies(),sub);
+        tail.step();
+        cache.partial=tail.bodies();
+        cache.last=elapsed;
+    }
+    return cache.partial;
+}
+
+perihelion::Tracer vehicle(const Atlas& a) { return read(a).state; }
+perihelion::Tracer booster(const Atlas& a) {
+    if (const auto* b=a.recoveryStage())
+        return {solar::launchFrame(b->state.position,a.launchInclination),
+                solar::launchFrame(b->state.velocity,a.launchInclination)};
+    return vehicle(a);
+}
+
+void paths(const Atlas& a,const View& view,NSSize size,std::vector<NSRect> occupied) {
+    auto v=view;
+    const auto& earth=a.mapBodies()[solar::earthIndex];
+    v.eye=v.eye-earth.position;
+    if (norm(v.eye)>v.focal*R*.4) return;
+    const auto sample=a.flightMap?read(a):Sample{a.time.displayCraft(),@"Spacecraft",0,1,false,
+                                                 a.time.paused(),a.time.run().flight()->landed()};
+    auto track=[&](Sample s,Color color,bool active) {
+        const auto g=guide(s,earth.mu);
+        curve(v,g.path,color,size);
+        if (!active || !a.mapTracking().labels || norm(v.eye)>v.focal*R/85.) return;
+        auto mark=[&](const std::optional<Vec3>& p,NSString* title) {
+            if (!p) return;
+            const auto k=v.project(*p);
+            if (k.depth<=1. || k.x<55 || k.x>size.width-55 || k.y<111 || k.y>size.height-99) return;
+            // Stage names, body labels and the vehicle marker always have
+            // priority, especially when both vehicles are near apogee.
+            const auto used=[&](NSRect r) {
+                return std::any_of(occupied.begin(),occupied.end(),
+                    [&](NSRect other){return bool(NSIntersectsRect(r,other));});
+            };
+            if (used(NSMakeRect(k.x-5,k.y-5,10,10))) return;
+            const auto margin=a.mapPanel?278.:12.;
+            const auto field=a.flightMap?NSMakeRect(12,109,size.width-24,size.height-204):
+                                         NSMakeRect(margin,146,size.width-margin-12,size.height-226);
+            for (NSPoint delta:{NSPoint{0,18},NSPoint{0,-18},NSPoint{68,0},NSPoint{-68,0}}) {
+                const auto badge=NSMakeRect(k.x+delta.x-53,k.y+delta.y-10,106,20);
+                if (!NSContainsRect(field,badge) || used(badge)) continue;
+                occupied.push_back(NSInsetRect(badge,-4,-4));
+                dotAt(k.x,k.y,3.8,color,.95);
+                box(badge,9,panel,.86);
+                text([NSString stringWithFormat:@"%@  %@",title,distance(norm(*p)-R)],
+                     NSMidX(badge),NSMidY(badge),11,color,.5,true);
+                break;
+            }
+        };
+        mark(g.ap,@"Ap"); mark(g.pe,@"Pe");
+    };
+    if (a.flightMap && a.ascent && !a.followedPiece()) {
+        Points history;
+        for (auto p:a.ascent->path) history.push_back(solar::launchFrame(p,a.launchInclination));
+        history.push_back(sample.state.position);
+        curve(v,history,gold,size);
+    }
+    if (a.flightMap && a.recoveryStage()) {
+        auto other=sample;
+        other.state=booster(a);
+        other.done=false;
+        track(other,coral,a.pilotingBooster());
+    }
+    track(sample,mint,!a.pilotingBooster());
+}
+
 void draw(const Atlas& a,NSSize size,Action hovered) {
+    const auto view=a.projection(size);
+    a.drawMap(view,size);
     const auto s=read(a);
-    const auto g=guide(s,a.bodies()[solar::earthIndex].mu);
-    plot(a,s,g,size);
-    profile(s,g,size);
-    instruments(a,s,g,size,hovered);
+    const auto [r,v]=a.pilotingBooster()?booster(a):s.state;
+    const auto w=size.width,h=size.height;
+    const auto focus=a.flightTracking.target;
+    NSString* followed=focus<0?@"Earth":focus==10?@"Earth–Moon":focus==11?@"Vehicle":focus==12?@"Booster":
+        [NSString stringWithUTF8String:solar::initial[focus].name];
+    box(NSMakeRect(22,h-76,292,40),20,panel,.87,.17);
+    text(a.flightTracking.duration?@"Focusing":@"Following",39,h-56,12,dim);
+    text(followed,107,h-56,14,white,0,false,0,true);
+    const auto seconds=static_cast<long long>(s.seconds+1.e-7);
+    text([NSString stringWithFormat:@"T+%02lld:%02lld",seconds/60,seconds%60],297,h-56,12,dim,1,true);
+    const auto scale=a.flightCamera.distance/view.focal;
+    const auto decade=std::pow(10.,std::floor(std::log10(114*scale)));
+    const auto length=decade*(114*scale>=5*decade?5:114*scale>=2*decade?2:1);
+    line(30,85,30+length/scale,85,dim,.9,1.4);
+    for (auto x:{30.,30.+length/scale}) line(x,81,x,89,dim,.9,1.4);
+    text(distance(length),42+length/scale,85,11,white,0,true);
+    box(NSMakeRect(w*.5-127,70,254,31),15,panel,.85,.14);
+    text([NSString stringWithFormat:@"%@   ·   %.1f m/s",distance(norm(r)-R),norm(v)],w*.5,85,12,
+         a.pilotingBooster()?coral:mint,.5,true,0,true);
+    for (auto& b:buttons(a,s,size)) {
+        const auto& rect=b.rect;
+        const bool active=(b.action==Action::labels && a.flightTracking.labels) ||
+            (b.action==Action::trails && a.flightGuides) || b.action==Action::orbitalMap;
+        box(rect,17,b.action==hovered?0x385169:active?0x244651:panel,.94,.18);
+        text(b.label,NSMidX(rect),NSMidY(rect),12,active?cyan:white,.5,false,0,true);
+    }
 }
 
 Action pick(const Atlas& a,NSPoint location,NSSize size) {
     for (auto& b:buttons(a,read(a),size))
         if (NSPointInRect(location,b.rect)) return b.action;
-    return Action::none;
+    return tracking::pick(a,a.projection(size),size,location);
 }
 } // namespace viewer::flightMap

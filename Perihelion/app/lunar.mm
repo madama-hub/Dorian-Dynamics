@@ -91,11 +91,12 @@ bool visible(Pixel p, double radius, NSSize size) {
            p.y>=144-radius && p.y<=size.height-96+radius;
 }
 
-NSRect labelAt(Pixel p, double offset, bool above, NSSize size) {
-    if (!visible(p,0,size)) return NSZeroRect;
-    const double x=std::clamp(p.x,305.,size.width-31);
+NSRect labelAt(Pixel p, double offset, bool above, NSSize size,double left) {
+    if (p.depth<=1.e6 || p.x<left || p.x>size.width || p.y<112 || p.y>size.height-72)
+        return NSZeroRect;
+    const double x=std::clamp(p.x,left+31.,size.width-31);
     double y=p.y+(above?offset:-offset);
-    if (y<157 || y>size.height-109) y=p.y+(above?-offset:offset);
+    if (y<156 || y>size.height-88) y=p.y+(above?-offset:offset);
     return NSMakeRect(x-26,y-10,52,20);
 }
 
@@ -111,7 +112,7 @@ void label(NSRect rect, Pixel p, double radius, NSString* name, Color tint) {
 } // namespace
 
 Layout layout(const Atlas& atlas, const View& view, NSSize size) {
-    const auto& b=atlas.bodies();
+    const auto& b=atlas.mapBodies();
     Layout l;
     l.a=view.project(b[earth].position);
     l.m=view.project(b[moon].position);
@@ -129,8 +130,9 @@ Layout layout(const Atlas& atlas, const View& view, NSSize size) {
     // The Moon has priority. Keep its label at a fixed offset from its own
     // projection, even when both centers coincide. Only Earth's label yields.
     const double clearance=markerRadius(earth,view,view.project(center(b).position).depth)+17;
-    l.moonLabel=labelAt(l.m,std::max(l.moonRadius+23,clearance),false,size);
-    l.earthLabel=labelAt(l.a,l.earthRadius+23,true,size);
+    const double left=atlas.mapPanel && !atlas.flightMap?270.:0.;
+    l.moonLabel=labelAt(l.m,std::max(l.moonRadius+23,clearance),false,size,left);
+    l.earthLabel=labelAt(l.a,l.earthRadius+23,true,size,left);
     if (!NSIsEmptyRect(l.earthLabel) && !NSIsEmptyRect(l.moonLabel)) {
         const double r=l.moonRadius+5;
         auto collision=[&](NSRect rect) {
@@ -142,7 +144,7 @@ Layout layout(const Atlas& atlas, const View& view, NSSize size) {
             for (double sign:{-1.,1.}) {
                 const auto x=l.a.x+sign*(l.earthRadius+41);
                 const auto option=NSMakeRect(x-26,l.a.y-10,52,20);
-                if (NSMinX(option)>274 && NSMaxX(option)<size.width && !collision(option)) {
+                if (NSMinX(option)>left && NSMaxX(option)<size.width && !collision(option)) {
                     l.earthLabel=option;
                     break;
                 }

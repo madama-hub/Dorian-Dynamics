@@ -1,7 +1,7 @@
 #include "ground.hpp"
 #include "display.hpp"
 #include "landscape.hpp"
-#include "drawing.hpp"
+#include "hud.hpp"
 
 #include <cmath>
 #include <numbers>
@@ -11,78 +11,80 @@ using namespace drawing;
 namespace {
 using solar::Ground;
 using Phase=Ground::Phase;
-constexpr Color mint=0x75edc1, gold=0xffc882, danger=0xff856b, panel=0x081223;
+using hud::mint,hud::gold,hud::danger,hud::muted;
 
 NSString* phaseName(const Ground& f) {
-    if (f.done()) return f.phase==Phase::crashed?@"HARD LANDING":f.success()?@"ON TARGET":@"OFF TARGET";
-    if (f.phase==Phase::ready) return @"ON PAD";
-    if (f.paused) return @"PAUSED";
-    if (!f.fuel) return @"FUEL EMPTY";
-    if (!f.automatic) return @"MANUAL";
-    return f.approaching?@"DESCENT":f.y<18?@"LIFTOFF":@"TRANSFER";
+    if (f.done()) return f.phase==Phase::crashed?@"Hard landing":f.success()?@"On target":@"Off target";
+    if (f.phase==Phase::ready) return @"Sage Flats";
+    if (f.paused) return @"Paused";
+    if (!f.fuel) return @"Fuel empty";
+    if (!f.automatic) return @"Manual";
+    return f.approaching?@"Descent":f.y<18?@"Liftoff":@"Transfer";
 }
 
-void telemetry(NSSize size, const Ground& f) {
+void telemetry(NSSize size,const Ground& f,bool history,bool expanded) {
     const double w=size.width,h=size.height;
-    text(@"P E R I H E L I O N",27,h-34,11,cyan,0,false,.6,true);
-    text(@"Sage Flats",25,h-64,28,white,0,false,0,true);
-    const Color signal=f.phase==Phase::crashed ? danger : f.paused || (!f.success() && f.done()) ? gold : mint;
-    dotAt(197,h-34,4,signal,1);
-    text(phaseName(f),210,h-34,11,signal,0,true,1,true);
-    text([NSString stringWithFormat:@"T + %06.2f s",f.seconds()],194,h-61,16,white,0,true,0,true);
-
-    const double l=24, r=219;
-    box(NSMakeRect(l,h-328,r-l,233),15,panel,.9,.16);
-    text(@"ABOVE TERRAIN",l+15,h-117,10,dim,0,true,1,true);
-    text([NSString stringWithFormat:@"%.1f m",f.height()],l+15,h-144,21,white,0,true,0,true);
-    line(l+15,h-166,r-15,h-166,dim,.26);
-    auto row=[&](double y, NSString* name, NSString* value, Color c) {
-        text(name,l+15,h-y,12,dim);
-        text(value,r-15,h-y,12,c,1,true);
+    const bool ready=f.phase==Phase::ready;
+    const Color signal=f.phase==Phase::crashed?danger:f.paused || (!f.success() && f.done())?gold:mint;
+    hud::surface(NSMakeRect(24,h-69,208,44),22);
+    dotAt(43,h-47,4,signal,1);
+    text(phaseName(f),56,h-47,14,white,0,false,0,true);
+    text([NSString stringWithFormat:@"%.1f s",f.seconds()],214,h-47,12,muted,1,true);
+    // Keep an approach instrument beside the vehicle, with both components
+    // of lateral velocity and signed position relative to the landing pad.
+    const double l=24,r=230,top=h-(history?178:86);
+    const bool compact=top<413;
+    const double step=compact?std::min(19.,(top-216)/8.):24.;
+    const double bottom=top-95-step*(expanded?8:3);
+    hud::surface(NSMakeRect(l,bottom,r-l,top-bottom));
+    text(@"Clearance",l+15,top-21,12,muted);
+    text([NSString stringWithFormat:@"%.1f m",f.height()],l+15,top-47,23,white,0,false,0,true);
+    auto row=[&](int i,NSString* name,NSString* value,Color color=white) {
+        const double y=top-70-i*step;
+        text(name,l+15,y,12,muted);
+        text(value,r-15,y,12,color,1,true);
     };
-    row(188,@"Vertical",[NSString stringWithFormat:@"%+.1f m/s",f.vy],
-        std::abs(f.vy)<=Ground::maxVertical ? mint : gold);
-    row(214,@"Eastward",[NSString stringWithFormat:@"%+.1f m/s",f.vx],
-        f.horizontalSpeed()<=Ground::maxLateral ? mint : gold);
-    row(240,@"To pad 02",[NSString stringWithFormat:@"%.1f m",f.padDistance()],white);
-    row(266,@"Thrust",[NSString stringWithFormat:@"%.0f kN",f.thrust()*.001],white);
-    const double fuel=f.fuel/Ground::capacity;
-    const Color c=fuel>.16?cyan:danger;
-    row(292,@"Propellant",[NSString stringWithFormat:@"%.0f kg",f.fuel],c);
-    box(NSMakeRect(l+15,h-313,r-l-30,5),2,dim,.25);
-    if (fuel>0) box(NSMakeRect(l+15,h-313,(r-l-30)*fuel,5),2,c,1);
-
-    NSString* title=@"Fly to pad 02";
-    NSString* subtitle=@"Reach 120 m, then land 90 m east";
-    if (f.done()) {
-        title=f.success()?@"Soft landing on pad 02":f.phase==Phase::landed?@"Soft landing outside target":@"Touchdown limits exceeded";
-        subtitle=[NSString stringWithFormat:@"Peak %.1f m   ·   Touchdown %.2f m/s vertical, %.2f m/s lateral",
-                  f.peak,std::abs(f.vy),f.horizontalSpeed()];
-    } else if (f.phase==Phase::ready && !f.automatic &&
-               Ground::maxThrust*f.throttle*std::cos(f.attitude()*std::numbers::pi/180.)<=Ground::gravity*f.mass()) {
-        title=@"Increase throttle for liftoff";
-        subtitle=@"Vertical thrust must exceed weight";
-    } else if (f.phase==Phase::flying) {
-        title=f.automatic?f.approaching?@"Guided landing":@"Guided ascent":@"Manual flight";
-        subtitle=f.automatic?@"Use the arrows to take control":@"Press A for landing guidance";
+    const bool final=f.done() || (f.height()<25 && f.vy<0);
+    row(0,@"Vertical",[NSString stringWithFormat:@"%+.1f m/s",f.vy],
+        final?(std::abs(f.vy)<=Ground::maxVertical?mint:gold):white);
+    const Color drift=final && f.horizontalSpeed()>Ground::maxLateral?gold:white;
+    if (expanded) {
+        row(1,@"East",[NSString stringWithFormat:@"%+.1f m/s",f.vx],drift);
+        row(2,@"South",[NSString stringWithFormat:@"%+.1f m/s",f.vz],drift);
+        row(3,@"Bank",[NSString stringWithFormat:@"%+.0f°",f.bank],final && f.attitude()>Ground::maxTilt?gold:white);
+        row(4,@"To pad 02",[NSString stringWithFormat:@"%.1f m",f.padDistance()],f.padDistance()<=Ground::touchdownRadius?mint:white);
+        row(5,@"Offset E / S",[NSString stringWithFormat:@"%+.0f / %+.0f m",f.x-Ground::target,f.z]);
+        row(6,@"Thrust",[NSString stringWithFormat:@"%.0f kN",f.thrust()*.001]);
+        if (f.done()) row(7,@"Fuel used",[NSString stringWithFormat:@"%.0f kg",Ground::capacity-f.fuel]);
+        else row(7,@"Hover throttle",[NSString stringWithFormat:@"%.1f%%",100*f.mass()*Ground::gravity/Ground::maxThrust]);
+    } else {
+        row(1,@"Lateral",[NSString stringWithFormat:@"%.1f m/s",f.horizontalSpeed()],drift);
+        row(2,@"To pad 02",[NSString stringWithFormat:@"%.1f m",f.padDistance()]);
     }
-    const double x=(w+214)*.5;
-    box(NSMakeRect(x-201,h-164,402,83),14,panel,.86,.14);
-    text(title,x,h-103,17,white,.5,false,0,true);
-    text(subtitle,x,h-127,12,white,.5);
-    if (!f.done()) text(@"Touchdown   ≤ 3 m/s vertical    ·    ≤ 2 m/s lateral    ·    ≤ 7° tilt",
-                        x,h-148,11,white,.5);
-    box(NSMakeRect(l,h-438,r-l,99),12,panel,.90,.12);
-    row(358,@"Southward",[NSString stringWithFormat:@"%+.1f m/s",f.vz],white);
-    row(383,@"Bank    Q / E",[NSString stringWithFormat:@"%+.0f°",f.bank],cyan);
-    row(413,@"Offset E / S",[NSString stringWithFormat:@"%+.0f / %+.0f m",f.x-Ground::target,f.z],white);
-    if (h>653) {
-        box(NSMakeRect(l,h-507,r-l,57),12,panel,.84,.12);
-        text(f.done()?@"Fuel used":@"Hover throttle",l+15,h-467,11,dim);
-        NSString* value=f.done()?[NSString stringWithFormat:@"%.0f kg",Ground::capacity-f.fuel]:
-            [NSString stringWithFormat:@"%.1f%%",100*f.mass()*Ground::gravity/Ground::maxThrust];
-        text(value,r-15,h-467,12,mint,1,true);
-        text(f.done()?@"R  Reset flight":@"Drag · Zoom · C to center",l+15,h-489,11,dim);
+    const double fuel=f.fuel/Ground::capacity;
+    const Color color=fuel>.16?mint:danger;
+    row(expanded?8:3,@"Fuel",[NSString stringWithFormat:@"%.0f kg",f.fuel],color);
+    box(NSMakeRect(l+15,bottom+11,r-l-30,4),2,white,.16);
+    if (fuel>0) box(NSMakeRect(l+15,bottom+11,(r-l-30)*fuel,4),2,color,1);
+
+    if (history || (!expanded && !f.done())) return;
+    NSString* title=nil;
+    NSString* detail=nil;
+    if (ready) {
+        const bool heavy=!f.automatic &&
+            Ground::maxThrust*f.throttle*std::cos(f.attitude()*std::numbers::pi/180.)<=Ground::gravity*f.mass();
+        title=heavy?@"Increase throttle for liftoff":@"Pad 02  ·  90 m east  ·  Climb to 120 m";
+        detail=heavy?@"Vertical thrust must exceed weight":@"Touchdown   ≤ 3 m/s vertical   ·   ≤ 2 m/s lateral   ·   ≤ 7° tilt";
+    } else if (f.done()) {
+        title=f.success()?@"Landed on pad 02":f.phase==Phase::landed?@"Landed outside target":@"Touchdown limits exceeded";
+        detail=[NSString stringWithFormat:@"Peak %.1f m   ·   Vertical %.2f m/s   ·   Lateral %.2f m/s",
+                      f.peak,std::abs(f.vy),f.horizontalSpeed()];
+    }
+    if (title) {
+        const double center=w*.5+(w<900?88:0);
+        hud::surface(NSMakeRect(center-184,h-145,368,59));
+        text(title,center,h-105,14,signal,.5,false,0,true);
+        text(detail,center,h-127,11,white,.5);
     }
 }
 
@@ -102,29 +104,30 @@ std::vector<Button> buttons(NSSize size,const Ground& f) {
     const bool ready=f.phase==Phase::ready;
     const NSRect cut=c.rect(3);
     return {
-        {Action::buildRocket,NSMakeRect(w-447,h-65,119,36),@"Build rocket  W"},
-        {Action::orbitMission,NSMakeRect(w-318,h-65,150,36),@"Orbit mission    O"},
-        {Action::exitGround,NSMakeRect(w-157,h-65,133,36),@"Back    Esc"},
+        {Action::buildRocket,NSMakeRect(w-447,h-65,119,36),@"Rocket hangar"},
+        {Action::orbitMission,NSMakeRect(w-318,h-65,150,36),@"Orbit mission"},
+        {Action::exitGround,NSMakeRect(w-157,h-65,133,36),@"Back"},
         {Action::throttleDown,small(0,-1),@"−"},
         {Action::throttleUp,small(0,1),@"+"},
         {Action::steerLeft,small(1,-1),@"←"},
         {Action::steerRight,small(1,1),@"→"},
         {Action::slower,small(2,-1),@"−"},
         {Action::faster,small(2,1),@"+"},
-        {Action::groundCut,NSMakeRect(NSMinX(cut),68,NSWidth(cut),28),@"Cut engine   X"},
-        {Action::reset,NSMakeRect(NSMinX(cut),36,NSWidth(cut),27),@"Reset   R"},
-        {Action::groundAuto,c.rect(4),f.automatic?@"Auto  •  A":@"Manual   A"},
+        {Action::groundCut,NSMakeRect(NSMinX(cut),68,NSWidth(cut),28),@"Cut engine"},
+        {Action::reset,NSMakeRect(NSMinX(cut),36,NSWidth(cut),27),@"Reset"},
+        {Action::groundAuto,c.rect(4),f.automatic?@"Guided":@"Manual"},
         {f.done()?Action::reset:ready?Action::groundLaunch:Action::play,c.rect(5),
-            f.done()?@"Fly again":ready?@"Launch    ↵":f.paused?@"Resume":@"Pause"}
+            f.done()?@"Fly again":ready?@"Launch":f.paused?@"Resume":@"Pause"}
     };
 }
 
 void controls(NSSize size,const Ground& f, Action hovered) {
     Console c(size.width);
-    box(NSMakeRect(24,22,size.width-48,88),16,panel,.98,.18);
-    text(@"Throttle  ↑ ↓",c.center(0),85,12,dim,.5);
-    text(@"Tilt  ← →",c.center(1),85,12,dim,.5);
-    text(@"Speed  S F",c.center(2),85,12,dim,.5);
+    hud::surface(NSMakeRect(24,22,size.width-48,88),23);
+    hud::surface(NSMakeRect(size.width-451,size.height-69,431,44),22);
+    text(@"Throttle",c.center(0),85,12,dim,.5);
+    text(@"Tilt",c.center(1),85,12,dim,.5);
+    text(@"Time",c.center(2),85,12,dim,.5);
     text([NSString stringWithFormat:@"%.0f%%",100*f.throttle],c.center(0),51,13,white,.5,true,0,true);
     text([NSString stringWithFormat:@"%.0f°",f.tilt],c.center(1),51,13,white,.5,true,0,true);
     text([NSString stringWithFormat:@"%g×",Ground::rates[f.rate]],c.center(2),51,13,white,.5,true,0,true);
@@ -133,21 +136,24 @@ void controls(NSSize size,const Ground& f, Action hovered) {
         const bool selected=action==Action::groundAuto && f.automatic;
         const bool disabled=f.done() && (action==Action::groundCut || action==Action::groundAuto || action==Action::throttleUp ||
             action==Action::throttleDown || action==Action::steerLeft || action==Action::steerRight);
-        const auto bg=primary?mint:selected?0x124239:action==hovered?0x344c6b:0x172638;
-        box(rect,8,bg,disabled?.6:1,.16);
-        const auto color=disabled?dim:primary?sky:selected?mint:action==Action::groundCut?gold:white;
-        text(title,NSMidX(rect),NSMidY(rect),primary?15:NSWidth(rect)<30?16:12,color,.5,false,0,true);
+        const bool stepper=NSWidth(rect)<30;
+        const double inset=NSHeight(rect)>40?10:0;
+        const auto color=hud::control(NSInsetRect(rect,0,inset),
+            {.hot=action==hovered,.selected=selected,.primary=primary,.enabled=!disabled,.raised=stepper});
+        text(title,NSMidX(rect),NSMidY(rect),primary?14:stepper?16:13,
+             !disabled && action==Action::groundCut?gold:color,.5,false,0,!stepper);
     }
 }
 
 } // namespace
 
-void begin(Atlas& a) { a.chase={}; a.ground.emplace(); }
+void begin(Atlas& a) { a.resetInstruments(); a.chase={}; a.ground.emplace(); }
 
 void perform(Atlas& a, Action action) {
     auto& f=*a.ground;
     switch (action) {
-        case Action::exitGround: a.ground.reset(); break;
+        case Action::flightData: a.flightData=!a.flightData; break;
+        case Action::exitGround: a.flightData=false; a.ground.reset(); break;
         case Action::reset: f=Ground{}; break;
         case Action::groundLaunch: f.launch(); break;
         case Action::groundAuto: if (!f.done()) f.automatic=!f.automatic; break;
@@ -185,7 +191,7 @@ void draw(const Atlas& a, NSSize size, Action hovered) {
     CGContextSaveGState(g);
     CGContextSetLineCap(g,kCGLineCapRound);
     landscape::draw(a,size);
-    telemetry(size,f);
+    telemetry(size,f,a.tape.visible,a.flightData);
     controls(size,f,hovered);
     CGContextRestoreGState(g);
 }

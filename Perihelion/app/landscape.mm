@@ -27,6 +27,9 @@ struct Frame {
     solar::Deflection controls{};
     solar::Stress damage{};
     const solar::Fragment* follow=nullptr;
+    const solar::Booster* recovery=nullptr;
+    Transform lower{};
+    bool onBooster=false;
     V focusOffset{};
     BendChain bends{};
     int active=0;
@@ -97,8 +100,8 @@ Frame frame(const Atlas& a) {
         const auto& s=*a.ascent;
         f.controls=s.deflection;
         if (s.stress.failed()) f.damage=s.stress;
-        f.time=s.seconds()+s.debris.elapsed;
-        f.follow=a.followedPiece();
+        f.time=a.ascentElapsed();
+        f.follow=a.pilotingBooster()?nullptr:a.followedPiece();
         for (std::size_t k=0;k<f.bends.size();++k)
             f.bends[k]={s.joints[k].pitch,s.joints[k].yaw};
         f.rocket=&s.design;
@@ -107,7 +110,7 @@ Frame frame(const Atlas& a) {
         auto rotate=[&](V v) { return solar::launchFrame(v,a.launchInclination); };
         // Transport the local axes with the launch plane. A polar crossing
         // then has no discontinuous east/west swap.
-        const auto& focus=f.follow?f.follow->state:s.state;
+        const auto& focus=a.pilotingBooster()?a.recoveryStage()->state:f.follow?f.follow->state:s.state;
         const V up=normalized(focus.position);
         const V east=normalized(cross3({0,0,1},up));
         f.place.up=rotate(up);
@@ -155,6 +158,23 @@ Frame frame(const Atlas& a) {
         f.pose={{s.x,s.y,s.z},{y,-x*v,-x*u},{x,y*v,y*u},{0,-u,v}};
     }
     if (f.rocket) f.size=f.rocket->height(f.active);
+    if (f.rocket && a.recoveryStage()) {
+        f.recovery=a.recoveryStage();
+        const auto& b=*f.recovery;
+        f.onBooster=a.pilotingBooster();
+        if (f.onBooster && a.orbital) {
+            // Once the upper stage has crossed into orbit, keep the same
+            // tangent plane under the lower stage even at zero ground speed.
+            const auto up=normalized(b.state.position);
+            const auto east=normalized(cross3({0,0,1},up));
+            f.place.up=solar::launchFrame(up,a.launchInclination);
+            f.place.east=solar::launchFrame(east,a.launchInclination);
+            f.place.south=solar::launchFrame(cross3(east,up),a.launchInclination);
+            f.place.altitude=b.altitude();
+            f.pose=f.rigid(a.orbital->time.displayCraft().position,a.orbital->pilot.displayOrientation(),0);
+        }
+        f.lower=f.rigid(b.state.position,b.orientation(),a.launchInclination,b.origin);
+    }
     f.framing=f.size;
     if (f.follow) {
         f.framing=std::max(6.,f.follow->length+f.follow->radius);
@@ -201,7 +221,22 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
         f.pose.base+(aircraft?1.5:f.size-.51*f.framing)*f.pose.y+V{0,f.size*chase.lift,0};
     if (a.plane && !a.airframe) target=f.focusOffset+V{0,f.size*chase.lift,0};
     double framing=f.framing;
-    if (a.ascent && !a.blueprint && !a.ascent->debris.pieces.empty()) {
+    if (f.recovery && !f.follow) {
+        const double lowerLength=f.rocket->stages.front().height();
+        const V lower=f.lower.base+.5*lowerLength*f.lower.y;
+        const V upper=f.pose.base+.5*f.size*f.pose.y;
+        if (f.onBooster) {
+            framing=lowerLength+3.;
+            target=lower+V{0,framing*chase.lift,0};
+        }
+        // Both views briefly frame the full separating assembly.
+        const auto t=std::clamp((4.-f.recovery->seconds())/3.,0.,1.);
+        const auto blend=t*t*(3-2*t);
+        const auto mid=.5*(lower+upper)+.25*(f.size-lowerLength)*f.pose.y;
+        target=target+blend*(mid-target);
+        framing=std::lerp(framing,.5*(f.size+lowerLength)+norm(upper-lower),blend);
+    }
+    if (!f.onBooster && a.ascent && !a.blueprint && !a.ascent->debris.pieces.empty()) {
         // Show both sides of a separation briefly, then ease back to the
         // selected body. A manual selection of a small fin stays close.
         const auto& d=a.ascent->debris;
@@ -360,12 +395,83 @@ void fragments(Renderer& buffer,const solar::Ascent& s,const Frame& f) {
     }
 }
 
+// Mesh axes are +Y along the tank and +X east at launch. Each foot
+// terminates exactly on the contact circle used by the dynamics.
+void legs(Mesh& m,bool deployed) {
+    constexpr Color carbon=0x202c36, silver=0xabb7bd, gold=0xf39b41;
+    for (int i=0;i<4;++i) {
+        const double angle=(45+i*90)*rad;
+        const V out{std::cos(angle),0,std::sin(angle)},side{-out.z,0,out.x};
+        const V root=2.14*out+V{0,3.8,0};
+        const V piston=2.16*out+V{0,6.6,0};
+        const V foot=deployed?solar::Booster::legRadius*out+V{0,-solar::Booster::legHeight+.11,0}
+                             :2.56*out+V{0,9.24,0};
+        const V joint=.28*root+.72*foot;
+        for (const int s:{-1,1}) {
+            const V hinge=root+(.43*s)*side;
+            m.cylinder(hinge,foot,.155,.095,carbon,8);
+            m.beam(hinge-.09*side,hinge+.09*side,.22,silver,10);
+        }
+        m.cylinder(piston,.5*(piston+joint),.155,.145,carbon,10);
+        m.beam(.5*(piston+joint),joint,.084,silver,8);
+        m.beam(joint-.13*side,joint+.13*side,.12,gold,8);
+        const V normal=deployed?V{0,1,0}:out;
+        m.cylinder(foot-.11*normal,foot+.09*normal,.39,.31,carbon,10);
+    }
+}
+
+template<class Renderer>
+void lowerStage(Renderer& buffer,const Frame& f) {
+    if (!f.recovery) return;
+    const auto& b=*f.recovery;
+    const auto& s=f.rocket->stages.front();
+    const auto& pose=f.lower;
+    if (!f.onBooster && norm(pose.base-f.pose.base)>s.height()*1500) return;
+    Mesh body,flame;
+    spentStage(body,s);
+    attached::stage(body,*f.rocket,0);
+    legs(body,b.legs);
+    // Interstage rim, dark inner dome and four lattice fins.
+    const auto length=s.height();
+    body.cylinder({0,length-.21,0},{0,length+.035,0},2.18,2.18,0x293841,32);
+    body.cylinder({0,length+.04,0},{0,length+.13,0},1.95,1.67,0x87919b,32);
+    for (int i=0;i<4;++i) {
+        const V out{std::cos(i*90*rad),0,std::sin(i*90*rad)};
+        const V axis{-out.z,0,out.x};
+        const V root=V{0,length-1.6,0}+2.15*out;
+        for (int k=-3;k<=3;++k) {
+            const V near=root+(.19*k)*axis;
+            body.beam(near,near+1.12*out,.037,0x2d3f49);
+            const V bar=root+(.56+.18*k)*out;
+            body.beam(bar-.57*axis,bar+.57*axis,.033,0x3c505c);
+        }
+    }
+    if (b.clearance()<110) buffer.draw(body,pose,Paint::shadow);
+    buffer.draw(body,pose);
+    if (b.thrust>0) {
+        const double power=std::clamp(b.thrust/s.thrust(),0.,1.);
+        for (int i=0;i<s.engines;++i)
+            plume(flame,bell(s,i),bellRadius(s),b.seconds(),power,b.clearance());
+        if (!flame.faces.empty()) buffer.draw(flame,pose,Paint::exhaust);
+        if (b.clearance()<65) {
+            Mesh dust;
+            const auto foot=pose.base-V{0,b.terrainHeight,0};
+            padSmoke(dust,foot,b.seconds(),power);
+            Transform surface;
+            surface.base.y=b.terrainHeight;
+            if (!dust.faces.empty()) buffer.draw(dust,surface);
+        }
+    }
+}
+
 template<class Renderer>
 void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
     const auto& pose=f.pose;
     const Mesh* ship;
     Mesh exhaust,smoke,flash;
     if (f.rocket) {
+        lowerStage(buffer,f);
+        if (f.onBooster && norm(pose.base-f.lower.base)>f.size*1500) return;
         if (!a.blueprint && a.ascent && !a.ascent->debris.pieces.empty()) {
             fragments(buffer,*a.ascent,f);
             if (a.ascent->debris.broken() ||
@@ -378,6 +484,11 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
             ship=&cache.get(preview,f,a.layout->ghost->stage);
         } else ship=&cache.get(*f.rocket,f,a.blueprint && !a.testingControls?a.selectedStage:-1);
         const auto& stage=f.rocket->stages[f.active];
+        if (a.ascent && !a.blueprint && a.ascent->recovery && !f.active) {
+            Mesh folded;
+            legs(folded,false);
+            buffer.draw(folded,pose);
+        }
         for (int i=0;i<stage.engines;++i)
             plume(exhaust,bell(stage,i),bellRadius(stage),f.time,f.power,pose.base.y,f.controls);
         if (f.power>0) attached::boosterPlumes(exhaust,*f.rocket,f.active,f.time,f.power,pose.base.y);
@@ -497,6 +608,28 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
     buffer.draw(ground,{},Paint::terrain);
     if (!below) buffer.weather(air);
     if (f.place.body==3) {
+        const auto up=world::downrangeUp();
+        if (norm(f.place.up-up)*solar::earthRadius<45000.) {
+            const auto east=V{-up.y,up.x,0};
+            const auto base=f.local((solar::earthRadius+world::apronHeight)*up-solar::earthRadius*f.place.up);
+            Transform dock{base,f.local(east),f.local(up),f.local({0,0,-1})};
+            if (norm(base-lens.eye)<45*lens.focal) {
+                static const Mesh apron=[] {
+                    Mesh m;
+                    pad(m,0.,true);
+                    // Approach lights and a segmented boundary stand
+                    // outside the feet, so the center remains unobstructed.
+                    for (int i=0;i<32;++i) {
+                        const double angle=i*2*std::numbers::pi/32;
+                        const V p{17*std::cos(angle),.05,17*std::sin(angle)};
+                        m.cylinder(p,p+V{0,.23,0},.17,.145,0x28313c,8);
+                        m.cylinder(p+V{0,.23,0},p+V{0,.37,0},.14,.14,i%8?0xa9d0ce:0xff9f33,8);
+                    }
+                    return m;
+                }();
+                buffer.draw(apron,dock);
+            }
+        }
         const auto pose=f.site();
         const double diameter=24*lens.focal/std::max(1.,norm(lens.eye-pose.base));
         if (diameter>.45) {
@@ -530,7 +663,7 @@ V tankPoint(const Frame& f,int stage,V body) {
 }
 
 void fuelSight(const Atlas& a,const Frame& f,const Lens& lens,NSSize size,double scale) {
-    if (!a.showFuel || a.assembling() || f.follow || a.entry) return;
+    if (!a.showFuel || a.assembling() || f.follow || f.onBooster || a.entry) return;
     V reference,actual;
     if (a.plane) {
         const auto& p=*a.plane;

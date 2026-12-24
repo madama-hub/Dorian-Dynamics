@@ -1,6 +1,10 @@
-# Rewinding a simulation · Perihelion 0.3 through 0.33
+# Rewinding a simulation · Perihelion 0.3 through 0.34
 
 [Controls](README.md) · [Project structure](../../STRUCTURE.md) · [Original benchmark](../experiments/01-solar-system/BENCHMARK.md)
+
+## Joined flight records in 0.34
+
+Mission 15 stores the reserve setting, active booster state and which stage the pilot is following. Pre-insertion records carry the booster with the ascent. After insertion the orbital pilot carries it. Each replay frame identifies its schema so a loaded version 14 recording can be extended and saved in version 15. Switching focus keeps the recorded future intact. A new steering, throttle or guidance command from the past starts a branch.
 
 ## Flight history in 0.33
 

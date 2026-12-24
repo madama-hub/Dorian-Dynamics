@@ -1,6 +1,6 @@
 # 0.33 · Landing, moving fuel and flight history
 
-These are the design and controls for the local 0.33 source. The build, calibration and replay comparisons are pending. The existing app bundle is from 0.32.
+This guide covers the recorder introduced in 0.33. [Recovering the first stage](RECOVERY.md) extends it in 0.34.
 
 ## Fly it on macOS
 

@@ -1,6 +1,8 @@
-# Perihelion 0.33 · From orbital mechanics to a Mac window
+# Perihelion 0.34 · From orbital mechanics to a Mac window
 
-[Development build and flight guide](../experiments/01-solar-system/REWIND.md). Open the clock for flight history. **Comma** rewinds. **Space** pauses or replays. **Period** returns to the latest record. **Take control** starts a branch, as does steering in the past. In an aircraft use **V** for retractable gear, **A/D** to steer and hold **B** to brake. Inspect the selected tank with **U**. The build and flight comparisons for this source are pending.
+[Stage recovery, camera navigation and common controls](../experiments/01-solar-system/RECOVERY.md). Press **C** on the launchpad to change the reserve and **Tab** after separation to take the booster. **G** controls guidance and **V** toggles the legs. Double-click a planet on the live **M** map to follow it. **Bodies** and **Info** expose the station's secondary data.
+
+[Development build and flight guide](../experiments/01-solar-system/REWIND.md). Open the clock for flight history. **Comma** rewinds. **Space** pauses or replays. **Period** returns to the latest record. **Take control** starts a branch, as does steering in the past. In an aircraft use **V** for retractable gear, **A/D** to steer and hold **B** to brake. Inspect the selected tank with **U**.
 
 [Project structure](../../STRUCTURE.md) · [Physics walkthrough](../experiments/01-solar-system/WALKTHROUGH.md) · [Scientific benchmark](../experiments/01-solar-system/BENCHMARK.md)
 
@@ -10,7 +12,7 @@ Open **Documents → Dorian Dynamics → Perihelion → Perihelion.app**. Click 
 
 Press **D** in the Flight lab. Drag the time plot to compare the assisted and fixed-control responses. [Try the experiments and replay a joint failure](../experiments/01-solar-system/DYNAMICS.md).
 
-[Try the 0.32 flight exercises](../experiments/01-solar-system/PILOT.md). The chart or **/** opens flight data. The ellipsis opens settings. Click **Fuel** or press **U** to inspect tanks. **Tab** follows a released stage or fragment.
+[Try the 0.32 flight exercises](../experiments/01-solar-system/PILOT.md). The chart or **/** opens flight data. The ellipsis opens settings. Click **Fuel** or press **U** to inspect tanks. **Tab** switches between active stages. **Option–Tab** cycles passive fragments.
 
 | Aircraft and launched rockets | Control |
 | --- | --- |

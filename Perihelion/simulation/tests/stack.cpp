@@ -139,10 +139,12 @@ void legacy() {
     a.launch();
     a.adjust(0,1);
     a.advance(250ms);
-    // v12 ended after the debris record. Use a single-joint flight and
-    // remove only the v13 tail (3 x 5 joint fields, 3 scalars, 4 vectors).
+    // v12 ended after the debris record. Remove the disabled recovery
+    // flag, the variable-length liquid record, then the v13 stack tail.
     auto bytes=save(a);
-    bytes.resize(bytes.size()-(3*5+3+4*3)*8);
+    StateWriter fluid;
+    a.slosh.write(fluid);
+    bytes.resize(bytes.size()-fluid.bytes.size()-(1+3*5+3+4*3)*8);
     auto b=restore(a.design,bytes,false);
     check(a.joint.angle()>0 && b.joints[0]==a.joint && b.state==a.state &&
           b.jets.momentum==Vec3{} && b.rcsUsed()==0,"Legacy active joint migration");

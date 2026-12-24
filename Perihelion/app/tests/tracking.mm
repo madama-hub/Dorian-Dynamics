@@ -1,4 +1,6 @@
 #include "tracking.hpp"
+#include "flight_map.hpp"
+#include "orbital_flight.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -55,6 +57,87 @@ void doubleClick(Atlas& a,int id) {
     check(restored.tracking.target==id,"Centered target was not restored");
 }
 
+void flightNavigation(Display& d) {
+    auto& a=*d.atlas;
+    const auto parked=a.time.currentTicks();
+    const auto original=a.camera;
+    d.perform(Action::orbitalMap);
+    check(a.flightMap && a.ascent,"M must open the flight map in place");
+    auto centeredOn=[&](int id) {
+        const auto v=a.projection(size);
+        const auto p=v.project(a.mapBodies()[id].position);
+        check(p.depth>0 && std::hypot(p.x-v.cx,p.y-v.cy)<.001,"Flight map lost tracked object");
+    };
+    centeredOn(3);
+    check(a.projection(size).cx==size.width/2,"Flight map is still offset by a side panel");
+    auto focus=[&](Action action) {
+        check(tracking::focus(a,action),"Flight focus request rejected");
+        tracking::advance(a,2s);
+    };
+    for (int i=0;i<30;++i) tracking::zoom(a,-.35);
+    check(a.flightCamera.distance>solar::earthRadius && a.flightCamera.distance<solar::earthRadius+2000,
+          "Zoom passed through Earth or hit the old orbit-scale limit");
+    for (int i=0;i<40;++i) tracking::zoom(a,.35);
+    centeredOn(3);
+    check(tracking::control(a,Action::lunar),"Lunar preset");
+    tracking::advance(a,2s);
+    const auto moon=a.projection(size).project(a.mapBodies()[9].position);
+    check(a.pick({moon.x,moon.y},size)==Action::moon,"Moon has no flight-map hit target");
+    focus(Action::moon);
+    centeredOn(9);
+    capture(d,@"flight-moon.png");
+    for (int i=0;i<44;++i) tracking::zoom(a,.35);
+    centeredOn(9);
+    check(a.flightCamera.distance>40*solar::auMeters,"Flight zoom cannot reach the outer planets");
+    check(tracking::control(a,Action::full),"Full system preset");
+    tracking::advance(a,2s);
+    centeredOn(0);
+    capture(d,@"flight-solar.png");
+    const auto v=a.projection(size);
+    a.flightCamera.pan(23,-17,v);
+    const auto p=a.projection(size).project(a.mapBodies()[0].position);
+    check(std::hypot(p.x-v.cx-23,p.y-v.cy+17)<.001,"Map pan changed scale");
+    focus(Action::fourth);
+    centeredOn(3);
+    focus(Action::fourth);
+    centeredOn(3);
+    check(a.flightCamera.distance<5.e7,"Local Earth focus unexpectedly backed out");
+    focus(Action::mapCraft);
+    const auto projected=a.projection(size);
+    const auto ship=projected.project(a.mapBodies()[3].position+flightMap::vehicle(a).position);
+    check(std::hypot(projected.cx-ship.x,projected.cy-ship.y)<.01,"Vehicle focus");
+    check(a.time.currentTicks()==parked && !a.ascent->seconds() && a.camera.offset==original.offset &&
+          a.camera.distance==original.distance,"Map navigation changed physical time or parked view");
+    d.perform(Action::orbitalMap);
+    check(!a.flightMap && a.ascent,"Returning from M replaced the flight");
+
+    // At insertion the live map and the parked tracking station must both
+    // resolve the same physical Earth radius and a continuous camera dolly.
+    a.ascent->state=solar::Orbit{400,0}.insert();
+    a.ascent->phase=solar::Ascent::Phase::orbit;
+    check(orbitalFlight::insert(a),"Test insertion");
+    d.perform(Action::orbitalMap);
+    check(tracking::control(a,Action::fit),"Earth preset");
+    tracking::advance(a,2s);
+    orbitalFlight::advance(a,2s);
+    const auto saved=a.orbital->time.currentTicks();
+    centeredOn(3);
+    capture(d,@"flight-orbit.png");
+    const auto bodies=a.mapBodies();
+    d.perform(Action::keepOrbit);
+    check(a.craftView && !a.flightMap && a.time.currentTicks()==saved,"Orbit commit");
+    check(a.mapBodies()==bodies,"Accepting the orbit moved the solar system at a fractional tick");
+    const auto pose=a.projection(size);
+    for (int i=0;i<36;++i) {
+        tracking::zoom(a,.35);
+        tracking::advance(a,17ms);
+        centeredOn(3);
+        check(a.projection(size).focal==pose.focal && a.craftView,"Orbit switched projection mid-zoom");
+    }
+    for (int i=0;i<36;++i) tracking::zoom(a,-.35);
+    check(norm(a.projection(size).eye-pose.eye)<.01 && a.time.currentTicks()==saved,"Station zoom round trip");
+}
+
 void run() {
     Display d;
     d.perform(Action::atlas);
@@ -104,6 +187,7 @@ void run() {
     d.perform(Action::spaceCenter);
     d.perform(Action::orbitMission);
     check(a.ascent && !a.flightMap,"Launching after tracking failed");
+    flightNavigation(d);
     std::cout << "Continuous solar tracking, paused zoom, orbital motion, saved focus and drag passed\n";
 }
 } // namespace

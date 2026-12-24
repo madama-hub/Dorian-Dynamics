@@ -1,6 +1,7 @@
 #pragma once
 
 #include "actuators.hpp"
+#include "booster.hpp"
 #include "rocket.hpp"
 #include <cstdint>
 
@@ -12,6 +13,7 @@ struct OrbitControl {
     using Vec3=perihelion::Vec3;
     static constexpr std::int64_t tick=125'000'000; // physical ns, eight impulses/second
     Actuators jets;
+    Booster booster; // shares the pilot clock after insertion
     Slosh slosh;
     Attitude attitude;
     Vec3 stick{};

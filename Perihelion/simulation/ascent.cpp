@@ -204,6 +204,14 @@ RocketBody Ascent::body() const {
 }
 
 double Ascent::mach() const { return speed()/atmosphere::sample(altitude()).soundSpeed; }
+
+void Ascent::setRecovery(bool enabled) {
+    if (phase==Phase::ready) recovery=enabled && design.stages.size()>1;
+}
+
+double Ascent::recoveryReserve() const {
+    return recovery && active==0 && design.stages.size()>1?.05*design.stageCapacity(0):0.;
+}
 double Ascent::isp() const {
     return design.stageExhaustSpeed(active,atmosphere::sample(altitude()).pressure)/9.80665;
 }
@@ -212,7 +220,7 @@ double Ascent::commandedThrust(bool legacy) const {
     if (waiting || (phase!=Phase::booster && phase!=Phase::upper)) return 0;
     const double p=legacy?atmosphere::seaPressure:atmosphere::sample(altitude()).pressure;
     return std::min({throttle*design.stageThrust(active,p),(active==0?5.5:4.)*g0*mass(),
-                     stageFuel()*design.stageExhaustSpeed(active,p)/dt});
+                     std::max(0.,stageFuel()-recoveryReserve())*design.stageExhaustSpeed(active,p)/dt});
 }
 
 std::array<Vec3,3> Ascent::localBasis() const {
@@ -414,6 +422,12 @@ bool Ascent::separate() {
     if ((phase!=Phase::booster && phase!=Phase::upper) ||
         active+1>=int(design.stages.size())) return false;
     debris.detach(*this,active);
+    if (recovery && !active) {
+        // Use the ordinary separation recoil exactly once. Ownership of
+        // the departing mass passes from passive debris to the pilot.
+        booster.separate(debris.pieces.back(),design,seconds(),planeDegrees,terrain);
+        debris.pieces.pop_back();
+    }
     // Drop both the spent core tanks and any radial tanks attached there.
     // The surviving cells retain their original ordering within each bank.
     if (!slosh.cells.empty()) {
@@ -482,13 +496,17 @@ void Ascent::launch() {
 }
 
 void Ascent::advance(std::chrono::nanoseconds wallTime) {
-    if (paused || phase==Phase::ready || (done() && (success() || !debris.moving())) || wallTime.count()<=0) return;
+    const auto running=[&] { return !done() || (!success() && (booster.active() || debris.moving())); };
+    if (paused || phase==Phase::ready || !running() || wallTime.count()<=0) return;
     constexpr std::uint64_t nanos=1'000'000'000;
     const auto elapsed=std::min<std::uint64_t>(wallTime.count(),3600*nanos);
     fraction+=elapsed*hz*rates[std::clamp(rate,0,int(rates.size())-1)];
-    while (fraction>=nanos && (!done() || (!success() && debris.moving()))) {
+    while (fraction>=nanos && running()) {
         fraction-=nanos;
-        if (done()) debris.advance(dt,*this);
+        if (done()) {
+            if (booster.active()) booster.advance(dt,design,planeDegrees,terrain);
+            if (debris.moving()) debris.advance(dt,*this);
+        }
         else step();
     }
 }
@@ -531,6 +549,7 @@ void Ascent::step() {
     const auto force=specificForce(midR,midV,meanMass,thrust,midPose,body,midDeflection)
                     +(1/(dt*meanMass))*jetImpulse;
     if (debris.moving()) debris.advance(dt,*this);
+    if (booster.active()) booster.advance(dt,design,planeDegrees,terrain);
     r=r+dt*midV+(.5*dt/meanMass)*jetImpulse;
     v=v+dt*(gravity(midR)+force);
     fuel=std::max(reserve,fuel-used);
@@ -562,8 +581,8 @@ void Ascent::step() {
         fail(Failure::impact);
     }
     else if (seconds()>=3600) fail(Failure::timeout);
-    else if (!waiting && stageFuel()<1e-8) {
-        fuel=reserve;
+    else if (!waiting && stageFuel()-recoveryReserve()<1e-8) {
+        fuel=reserve+recoveryReserve();
         if (active+1==int(design.stages.size())) fail(Failure::empty);
         else if (design.automatic) separate();
         else waiting=true; // ballistic flight until manual separation

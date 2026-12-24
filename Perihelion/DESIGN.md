@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Development version 0.33 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.34 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -34,7 +34,9 @@
 
 **Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
 
-**0.33 source, pending evaluation.** [The flight recorder](experiments/01-solar-system/REWIND.md) restores the earlier rigid body, liquid modes, actuators, wheel contacts and solver clocks. It runs the equations forward to a selected time. The map retains its own gravitational trajectory and timed impulses. Each aircraft tire can spin, slip and transmit a load at its contact patch.
+**Implemented in 0.34.** [The stock recovery flight](experiments/01-solar-system/RECOVERY.md) shares one clock between the upper stage and an independently powered booster. The first stage reserves 5% of its tank capacity. Separation transfers the mass and velocity to the booster once. The controlled descent uses a point mass and finite attitude rates. The app samples solar bodies from the same world behind vehicles and orbit previews.
+
+**Implemented in 0.33.** [The flight recorder](experiments/01-solar-system/REWIND.md) restores the earlier rigid body, liquid modes, actuators, wheel contacts and solver clocks. It runs the equations forward to a selected time. The map retains its own gravitational trajectory and timed impulses. Each aircraft tire can spin, slip and transmit a load at its contact patch.
 
 **Implemented in 0.32.** [Six degrees of freedom](experiments/01-solar-system/PILOT.md) ties the camera, vehicle and navball to the same body frame. Tank loading moves the center of mass. Three flexible interfaces can respond together. Finite wheel momentum and propellant limit control. An upper stage takes its attitude, angular rate and hardware into the orbital timeline, which can record timed RCS pulses.
 

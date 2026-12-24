@@ -1,12 +1,13 @@
 #include "builder.hpp"
 #include "clearance.hpp"
-#include "drawing.hpp"
+#include "hud.hpp"
 #include "rocket.hpp"
 
 namespace viewer::builder {
 using namespace drawing;
 namespace {
-constexpr Color panel=0x101822, muted=0xb6c4d1, mint=0x89f2ca, amber=0xffd183, danger=0xff947f;
+using hud::muted, hud::mint, hud::danger;
+constexpr Color amber=hud::gold;
 constexpr double targetDv=10000; // design reference, not a launch constraint
 constexpr int maxStages=4, maxParts=5;
 
@@ -63,6 +64,9 @@ struct Layout {
         const double cell=std::min(94.,(right-left-p-22)/3.);
         return NSMakeRect(w*.5+(i-1.5)*cell+2,h-m-101,cell-4,38);
     }
+    double divider() const { return mode-22; }
+    bool compactStats() const { return divider()-bottom<286; }
+    NSRect stats() const { return NSMakeRect(right,bottom,p,divider()-bottom); }
     NSRect staging() const { return NSMakeRect(right+p-158,mode-14,147,28); }
     NSRect cancel() const { return NSMakeRect(w-m-265,m+7,93,36); }
     NSRect launch() const { return NSMakeRect(w-m-162,m+7,151,36); }
@@ -85,11 +89,8 @@ struct Buttons {
         }
         const bool hot=enabled && hovered==action;
         const bool stepper=NSWidth(rect)<40;
-        const double radius=NSHeight(rect)*.5;
-        if (primary && enabled) box(rect,radius,hot?0xadffdf:mint,1);
-        else if (hot || primary || stepper || action==Action::autoStage)
-            box(rect,radius,white,hot?.15:enabled?.07:.025);
-        const Color color=!enabled?0x637080:primary?sky:white;
+        const auto color=hud::control(rect,{.hot=hot,.primary=primary,.enabled=enabled,
+                                            .raised=stepper || action==Action::autoStage});
         text(title,NSMidX(rect),NSMidY(rect),stepper?16:primary?14:13,color,.5,false,0,!stepper);
 
     }
@@ -119,9 +120,7 @@ void buttons(const Atlas& a,const Layout& l,Buttons& b) {
 }
 
 void selection(NSRect r,bool selected,bool hot,Color accent) {
-    if (selected) box(r,12,accent,hot?.24:.16);
-    else box(r,12,white,hot?.12:.035);
-
+    hud::control(r,{.hot=hot,.selected=selected,.accent=accent,.radius=12});
 }
 
 // Small sectional illustrations in catalogue tiles. The vehicle rendering
@@ -168,7 +167,7 @@ void partIcon(bool engine,int k,double x,double y,double scale,Color color) {
 
 void catalog(const Atlas& a,const Layout& l,Action hovered) {
     const auto& s=a.blueprint->stages[l.selected];
-    box(NSMakeRect(l.left,l.bottom,l.p,l.height),19,panel,.89,.16);
+    hud::surface(NSMakeRect(l.left,l.bottom,l.p,l.height),19);
     text([NSString stringWithFormat:@"Stage %d",l.selected+1],l.left+15,l.top-21,15,mint,0,false,0,true);
     for (bool engine:{true,false}) {
         const double top=l.partTop(engine);
@@ -192,11 +191,14 @@ void catalog(const Atlas& a,const Layout& l,Action hovered) {
             text(spec,label,y+(tall?-31:-9),11.5,muted,tall?.5:0);
         }
         if (l.details) {
-            const auto& e=solar::engines[s.engine];
-            const auto& t=solar::tanks[s.tank];
+            // Compare another part on hover without changing the stack.
+            const int preview=int(hovered)-int(engine?Action::engine1:Action::tank1);
+            const int k=preview>=0 && preview<4?preview:chosen;
+            const auto& e=solar::engines[k];
+            const auto& t=solar::tanks[k];
             NSString* summary=engine?[NSString stringWithFormat:@"%.0f m/s   ·   %@ each",e.exhaustSpeed,tonnes(e.mass)]:
                                       [NSString stringWithFormat:@"%.1f m   ·   %@ dry",t.height,tonnes(t.dryMass)];
-            text(summary,l.left+l.p*.5,top-l.section+17,11,dim,.5);
+            text(summary,l.left+l.p*.5,top-l.section+17,11,k==chosen?muted:mint,.5);
         }
     }
 }
@@ -204,7 +206,13 @@ void catalog(const Atlas& a,const Layout& l,Action hovered) {
 void vehicle(const Atlas& a,const Layout& l,Action hovered) {
     const auto& r=*a.blueprint;
     const auto x=l.right, end=x+l.p;
-    box(NSMakeRect(x,l.bottom,l.p,l.height),19,panel,.89,.16);
+    const double divider=l.divider(),space=divider-l.bottom;
+    const bool compact=l.compactStats(),expanded=!compact || hovered==Action::panel;
+    const bool bar=space>=217;
+    const double metricY=divider-(space>=146?23:16);
+    const double high=metricY-(bar?69:48);
+    const double bottom=expanded?l.bottom:high-21;
+    hud::surface(NSMakeRect(x,bottom,l.p,l.top-bottom),19);
     text(@"Stages",x+15,l.top-21,15,white,0,false,0,true);
     for (int k=0;k<l.count;++k) {
         const auto& part=r.stages[k];
@@ -224,12 +232,9 @@ void vehicle(const Atlas& a,const Layout& l,Action hovered) {
     text(number(r.payload,@"%.0f kg"),end-85,l.payload,12,white,.5,true,0,true);
     text(@"Staging",x+15,l.mode,12,white,0,false,0,true);
 
-    const double divider=l.mode-22, space=divider-l.bottom;
     line(x+15,divider,end-15,divider,dim,.2);
-    const bool bar=space>=217, selectedInfo=space>=286;
-    const double metricY=divider-(space>=146?23:16);
     const double large=l.p>266?21:17;
-    text(@"Sea level Δv",x+15,metricY,12,muted);
+    text(@"Sea-level Δv",x+15,metricY,12,muted);
     text(@"Liftoff TWR",x+l.p*.54,metricY,12,muted);
     text(number(r.deltaV(),@"%.0f m/s"),x+15,metricY-23,large,r.deltaV()<targetDv?amber:white,0,false,0,true);
     text(number(r.twr(),@"%.2f"),x+l.p*.54,metricY-23,large,r.twr()>1?white:danger,0,false,0,true);
@@ -243,19 +248,22 @@ void vehicle(const Atlas& a,const Layout& l,Action hovered) {
             start+=length;
         }
     }
-    const double summaryH=selectedInfo?std::min(space*.36,134.):0;
-    const double high=metricY-(bar?69:46), low=l.bottom+16+summaryH;
-    const int rowCount=space>=185?4:space>=154?3:2;
+    // Keep the summary short on small windows. Hovering the performance
+    // readout reveals mass breakdown and size without covering the stage list.
+    const double summaryH=compact?0:std::min(space*.36,134.);
+    const double low=l.bottom+16+summaryH;
     auto stat=[&](int i,NSString* key,NSString* value) {
-        const double y=high-(high-low)*i/(rowCount-1);
+        const double y=high-(high-low)*i/3;
         text(key,x+15,y,12,muted);
         text(value,end-15,y,12,white,1);
     };
     stat(0,@"Wet mass",tonnes(r.mass()));
+    if (compact) symbol(@"info.circle",x+82,high,13,expanded?mint:muted);
+    if (!expanded) return;
     stat(1,@"Dry + payload",tonnes(r.mass()-r.fuel()));
-    if (rowCount>=3) stat(2,@"Propellant",tonnes(r.fuel()));
-    if (rowCount>=4) stat(3,@"Height",number(r.height(),@"%.1f m"));
-    if (selectedInfo) {
+    stat(2,@"Propellant",tonnes(r.fuel()));
+    stat(3,@"Height",number(r.height(),@"%.1f m"));
+    if (!compact) {
         const double y=l.bottom+summaryH;
         line(x+15,y,end-15,y,white,.12);
         text(l.selected==0?@"Booster":l.selected==l.count-1?@"Upper stage":@"Core stage",x+15,y-18,13,white,0,false,0,true);
@@ -283,9 +291,9 @@ bool replacesFlight(const Atlas& a) {
 void bars(const Atlas& a,const Layout& l) {
     const auto& r=*a.blueprint;
     const auto x=l.left, w=l.w, y=l.h-l.m-23;
-    box(NSMakeRect(x,y-22,176,44),22,panel,.86,.16);
+    hud::surface(NSMakeRect(x,y-22,176,44),22);
     text(@"Rocket hangar",x+19,y,17,white,0,false,0,true);
-    box(NSMakeRect(w-x-471,y-22,471,44),22,panel,.86,.16);
+    hud::surface(NSMakeRect(w-x-471,y-22,471,44),22);
 
     const bool ok=ready(r), low=r.deltaV()<targetDv;
     const auto color=!ok?danger:low?amber:mint;
@@ -293,10 +301,10 @@ void bars(const Atlas& a,const Layout& l) {
     const bool replacing=ok && replacesFlight(a);
     NSString* message=replacing?@"Launchpad replaces current flight":status(r);
     const double length=[message sizeWithAttributes:@{NSFontAttributeName:[NSFont boldSystemFontOfSize:13]}].width;
-    box(NSMakeRect(x,footer-22,length+60,44),22,panel,.87,.16);
+    hud::surface(NSMakeRect(x,footer-22,length+60,44),22);
     dotAt(x+21,footer,4,replacing?amber:color,1);
     text(message,x+36,footer,13,white,0,false,0,true);
-    box(NSMakeRect(w-x-271,footer-23,267,46),23,panel,.87,.16);
+    hud::surface(NSMakeRect(w-x-271,footer-23,267,46),23);
 }
 } // namespace
 
@@ -391,6 +399,7 @@ Action pick(const Atlas& a,NSPoint p,NSSize size) {
     Buttons controls{Action::none,p,false};
     buttons(a,l,controls);
     if (controls.hit!=Action::none) return controls.hit;
+    if (l.compactStats() && NSPointInRect(p,l.stats())) return Action::panel;
     for(int k=0;k<3;++k) if (NSPointInRect(p,l.module(k))) return item(Action::crewModule,k);
     for (int k=0;k<l.count;++k)
         if (NSPointInRect(p,l.stage(k))) return item(Action::stage1,k);
@@ -407,14 +416,14 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
     catalog(a,l,hovered);
     vehicle(a,l,hovered);
     const auto modules=NSUnionRect(l.module(0),l.module(2));
-    box(NSInsetRect(modules,-4,-3),22,panel,.86,.16);
+    hud::surface(NSInsetRect(modules,-4,-3),22);
     for(int i=0;i<3;i++) {
         const auto rect=l.module(i);
         const auto& module=solar::modules[i];
         const bool selected=i==a.blueprint->module;
         const double x=NSMidX(rect),y=NSMidY(rect);
         const bool hot=hovered==item(Action::crewModule,i);
-        if (selected || hot) box(rect,19,selected?mint:white,selected?.18:.12);
+        hud::control(rect,{.hot=hot,.selected=selected});
         const bool detail=hot && module.addedMass>0;
         text([NSString stringWithUTF8String:module.name],x,y+(detail?7:0),12,selected?mint:white,.5,false,0,true);
         if (detail) text(number(module.addedMass,@"+%.0f kg"),x,y-8,10,muted,.5);

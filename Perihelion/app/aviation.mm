@@ -3,14 +3,14 @@
 #include "clearance.hpp"
 #include "lab.hpp"
 #include "display.hpp"
-#include "drawing.hpp"
+#include "hud.hpp"
 
 namespace viewer::aviation {
 namespace {
 using namespace drawing;
 using Flight=solar::PlaneFlight;
 using Aircraft=solar::Aircraft;
-constexpr Color panel=0x101822, muted=0xb6c4d1, mint=0x89f2ca;
+using hud::muted;
 constexpr std::array fields{&Aircraft::airframe,&Aircraft::wing,&Aircraft::engine,
                             &Aircraft::gear,&Aircraft::tank,&Aircraft::tail};
 
@@ -31,11 +31,9 @@ struct UI {
             if (NSPointInRect(location,rect)) hit=action;
             return;
         }
-        const bool hot=hovered==action;
-        if (primary) box(rect,h*.5,hot?0xadffdf:mint,1);
-        else if (chosen || hot) box(rect,std::min(13.,h*.5),chosen?mint:white,chosen?.18:.12);
-        text(title,NSMidX(rect),NSMidY(rect),primary?14:w<64?11:13,
-             primary?sky:chosen?mint:white,.5,false,0,true);
+        const auto color=hud::control(rect,{.hot=hovered==action,.selected=chosen,.primary=primary,
+                                            .radius=primary?h*.5:std::min(13.,h*.5)});
+        text(title,NSMidX(rect),NSMidY(rect),primary?14:w<64?11:13,color,.5,false,0,true);
     }
     void metric(double x,double y,NSString* title,NSString* value,Color c=white) {
         text(title,x,y+10,11,muted);
@@ -47,14 +45,19 @@ void editor(const Aircraft& d,UI& ui) {
     const auto [w,h]=ui.size;
     const auto side=std::clamp(w*.233,198.,248.);
     const double height=std::min(h-180,450.), top=h*.5+height*.5;
-    const auto& frame=solar::airframes[d.airframe];
-    const auto& wing=solar::wings[d.wing];
+    // Only the hovered catalogue specification previews a different choice.
+    // Summary metrics and the vehicle always describe the committed selection.
+    const int preview=int(ui.hovered)-int(Action::aircraftPart1);
+    auto compared=d;
+    if (preview>=0 && preview<int(fields.size())*3) compared.*fields[preview/3]=preview%3;
+    const auto& frame=solar::airframes[compared.airframe];
+    const auto& wing=solar::wings[compared.wing];
     if (ui.painting) {
-        box(NSMakeRect(14,h-62,176,44),22,panel,.86,.16);
+        hud::surface(NSMakeRect(14,h-62,176,44),22);
         text(@"Aircraft hangar",33,h-40,17,white,0,false,0,true);
-        box(NSMakeRect(w-452,h-62,438,44),22,panel,.86,.16);
-        box(NSMakeRect(14,16,w>=900?585:423,57),21,panel,.87,.16);
-        box(NSMakeRect(w-279,21,265,47),23,panel,.87,.16);
+        hud::surface(NSMakeRect(w-452,h-62,438,44),22);
+        hud::surface(NSMakeRect(14,16,w>=900?585:423,57),21);
+        hud::surface(NSMakeRect(w-279,21,265,47),23);
         ui.metric(31,45,@"Takeoff mass",number(@"%.0f kg",d.mass()));
         ui.metric(168,45,@"Wing loading",number(@"%.0f kg/m²",d.mass()/d.area()));
         ui.metric(304,45,@"Stall speed",number(@"%.1f m/s",d.stallSpeed()));
@@ -69,7 +72,7 @@ void editor(const Aircraft& d,UI& ui) {
     else ui.button(Action::buildLaunch,w-169,26,140,37,@"Runway",true);
     for (int rail=0;rail<2;++rail) {
         const double x=rail?w-side-14:14;
-        if (ui.painting) box(NSMakeRect(x,top-height,side,height),19,panel,.89,.16);
+        if (ui.painting) hud::surface(NSMakeRect(x,top-height,side,height),19);
         for (int i=0;i<3;++i) {
             const int j=i+rail*3;
             const double y=top-i*height/3, row=height/3, width=(side-30)/3;
@@ -79,13 +82,13 @@ void editor(const Aircraft& d,UI& ui) {
                 NSString* specs[]={
                     [NSString stringWithFormat:@"%.1f m   ·   %.0f kg",frame.length,frame.mass],
                     [NSString stringWithFormat:@"%.0f m span   ·   %.0f m²",wing.span,wing.area],
-                    number(@"%.1f kN thrust",d.thrust()/1000),
-                    number(@"%.1f m/s sink limit",solar::landingGears[d.gear].maxSink),
-                    number(@"%.0f kg fuel",d.capacity()),number(@"%.0f°/s pitch trim",solar::tails[d.tail].pitchRate)};
+                    number(@"%.1f kN thrust",compared.thrust()/1000),
+                    number(@"%.1f m/s sink limit",solar::landingGears[compared.gear].maxSink),
+                    number(@"%.0f kg fuel",compared.capacity()),number(@"%.0f°/s pitch trim",solar::tails[compared.tail].pitchRate)};
                 if (i) line(x+15,y,x+side-15,y,white,.1);
                 text(titles[j],x+15,y-.19*row,14,white,0,false,0,true);
-                box(NSMakeRect(x+8,y-row*.66-2,side-16,row*.32+4),15,white,.055);
-                text(specs[j],x+15,y-.81*row,12,muted);
+                box(NSMakeRect(x+8,y-row*.66-2,side-16,row*.32+4),15,white,.036);
+                text(specs[j],x+15,y-.81*row,12,compared.*fields[j]==k?muted:hud::mint);
             }
             for (int n=0;n<3;++n) {
                 const char* names[]={solar::airframes[n].name,solar::wings[n].name,solar::jets[n].name,

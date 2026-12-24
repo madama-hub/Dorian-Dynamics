@@ -1,6 +1,6 @@
 #include "spaceport.hpp"
 #include "snapshot_file.hpp"
-#include "drawing.hpp"
+#include "hud.hpp"
 #include "models.hpp"
 #include "aviation.hpp"
 #include <numbers>
@@ -66,29 +66,41 @@ void draw(NSSize s,Action hover) {
     using namespace drawing;
     const bool wide=s.width>=1000;
     const double m=NSMinX(card(s,0));
-    NSGradient* shade=[[NSGradient alloc] initWithStartingColor:ink(0x020a15,.94) endingColor:ink(0x020a15,0)];
-    [shade drawInRect:NSMakeRect(0,0,s.width,NSMaxY(card(s,0))+75) angle:90];
-    [shade drawInRect:NSMakeRect(0,s.height-144,s.width,144) angle:270];
-    text(@"Sage Flats",m,s.height-61,wide?29:23,white,0,false,0,true);
+    const auto toolbar=NSUnionRect(topButton(s,0),topButton(s,resume()?1:0));
+    hud::surface(NSInsetRect(toolbar,-4,-4),22);
+    const auto title=NSMakeRect(m,s.height-83,wide?171:154,44);
+    hud::surface(title,22);
+    symbol(@"location.fill",m+24,NSMidY(title),16,hud::mint);
+    text(@"Sage Flats",m+46,NSMidY(title),wide?19:17,white,0,false,0,true);
     for(int i=0;i<(resume()?2:1);++i) {
-        auto r=topButton(s,i);
-        box(r,18,hover==(i?Action::resumeLast:Action::open)?0x355570:0x101822,.86,.20);
-        text(i?@"Resume":@"Open",NSMidX(r),NSMidY(r),12,i?0x75edc1:white,.5,false,0,true);
+        const auto r=topButton(s,i);
+        const auto color=hud::control(r,{.hot=hover==(i?Action::resumeLast:Action::open),.selected=i!=0});
+        symbol(i?@"play.fill":@"folder",NSMidX(r)-(i?36:31),NSMidY(r),14,color);
+        text(i?@"Resume":@"Open",NSMidX(r)+11,NSMidY(r),13,color,.5,false,0,true);
     }
+    const auto tray=NSUnionRect(card(s,0),card(s,2));
+    hud::surface(tray,23);
     for(int i=0;i<3;i++) {
         const auto& o=options[i]; const auto r=card(s,i);
         const auto left=NSMinX(r)+18,y=NSMidY(r);
         const bool hot=o.action==hover;
         if (hot) {
+            // Link the highlighted destination to the physical building.
             const auto building=bounds(s,i);
-            const double x=NSMidX(building),y=NSMidY(building);
-            box(NSMakeRect(x-76,y-15,152,30),8,0x0b192a,.94,.33);
-            text(o.name,x,y,13,o.accent,.5,false,0,true);
+            const double x=NSMidX(building),pin=NSMaxY(building)+18;
+            line(x,pin-14,x,pin-34,o.accent,.94,2);
+            dotAt(x,pin-34,3,o.accent,1.);
+            dotAt(x,pin,18,hud::panel,.94);
+            symbol(o.icon,x,pin,19,o.accent);
+            box(NSInsetRect(r,5,5),18,o.accent,.13);
+            text(o.key,NSMaxX(r)-27,y,12,o.accent,.5,true,0,true);
+        } else symbol(@"chevron.right",NSMaxX(r)-27,y,12,hud::muted);
+        if (i) {
+            const double x=(NSMinX(r)+NSMaxX(card(s,i-1)))*.5;
+            line(x,y-14,x,y+14,white,.14);
         }
-        box(r,18,hot?0x25445c:0x101822,.87,hot?.5:.2);
-        symbol(o.icon,left+10,y,21,o.accent);
-        text(o.name,left+34,y,wide?18:15,white,0,false,0,true);
-        text(o.key,NSMaxX(r)-24,y,12,dim,.5,true,0,true);
+        symbol(o.icon,left+11,y,wide?23:20,o.accent);
+        text(o.name,left+35,y,wide?17:14,hot?o.accent:white,0,false,0,true);
     }
 }
 

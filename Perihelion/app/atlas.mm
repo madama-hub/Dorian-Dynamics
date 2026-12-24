@@ -1,6 +1,7 @@
 #include "display.hpp"
 #include "snapshot_file.hpp"
 #include "drawing.hpp"
+#include "hud.hpp"
 #include "catalogue.hpp"
 #include "lunar.hpp"
 #include "tracking.hpp"
@@ -39,28 +40,14 @@ struct Button { Action action; NSRect rect; NSString* title; };
 std::vector<Button> flightFiles(const Atlas& a, NSSize size) {
     const double w=size.width, y=size.height-65;
     if (a.mission()) return {};
-    const double left=333, right=w-447;
-    std::vector<Button> result;
-    if (left+90<=right) result.push_back({Action::save,NSMakeRect(left,y,82,36),@"Save   ⌘S"});
-    if (left+180<=right) result.push_back({Action::open,NSMakeRect(left+90,y,82,36),@"Open   ⌘O"});
-    if (left+278<=right && (!a.orbital || a.entry))
-        result.push_back({Action::orbitalMap,NSMakeRect(left+180,y,90,36),@"Map   M"});
+    std::vector<Button> result{{Action::orbitalMap,NSMakeRect(240,y,56,36),@"Map"}};
+    if (w>=948) result.push_back({Action::flightData,NSMakeRect(304,y,65,36),@"Data"});
     return result;
 }
 
 std::vector<Button> buttons(const Atlas& atlas, NSSize size) {
     const double h=size.height;
-    const bool narrow=size.width<920;
-    const double w=narrow?52:76, x=289+(w+5)*3;
-    std::vector<Button> result{
-        {Action::spaceCenter,NSMakeRect(28,24,235,38),@"Space center"},
-        {Action::vectors,NSMakeRect(28,71,235,38),atlas.details?@"All systems":@"Position & velocity"},
-        {Action::lunar,NSMakeRect(289,h-78,w,31),narrow?@"Moon":@"Earth–Moon"},
-        {Action::inner,NSMakeRect(294+w,h-78,w,31),@"Inner"},
-        {Action::full,NSMakeRect(299+2*w,h-78,w,31),@"Full"},
-        {Action::fit,NSMakeRect(x,h-78,36,31),@"R"},
-        {Action::trails,NSMakeRect(x+42,h-78,36,31),@"T"}
-    };
+    const double width=size.width;
     if (atlas.plan) {
         return {{Action::fit,NSMakeRect(289,h-78,48,31),@"Fit  R"},
                 {Action::roundApogee,NSMakeRect(344,h-78,95,31),@"Apogee  A"},
@@ -69,38 +56,36 @@ std::vector<Button> buttons(const Atlas& atlas, NSSize size) {
     if (atlas.draft) {
         return {{Action::fit,NSMakeRect(289,h-78,100,31),@"Fit orbit   R"}};
     }
-    const bool compact=h<705 && !atlas.craftView;
-    result[0].rect.size.width=112;
-    if (compact) {
-        result[1].rect.size.width=112;
-        result[1].title=atlas.details?@"Overview":@"Vectors   G";
-    }
-    result.push_back({Action::groundSite,NSMakeRect(148,compact?71:24,115,38),@"Hop range   V"});
+    const int id=atlas.tracking.target;
+    NSString* following=id<0?(atlas.craftView?@"Earth":atlas.lunar?@"Earth–Moon":@"Sun"):
+        id==10?@"Earth–Moon":id==11?@"Spacecraft":name(id);
+    std::vector<Button> result{
+        {Action::fit,NSMakeRect(20,h-64,129,38),following},
+        {Action::panel,NSMakeRect(155,h-64,95,38),atlas.craftView?@"Info":@"Bodies"},
+        {Action::lunar,NSMakeRect(width-422,h-64,81,38),@"Moon"},
+        {Action::inner,NSMakeRect(width-335,h-64,69,38),@"Inner"},
+        {Action::full,NSMakeRect(width-260,h-64,71,38),@"Solar"},
+        {Action::trails,NSMakeRect(width-183,h-64,74,38),@"Orbits"},
+        {Action::labels,NSMakeRect(width-103,h-64,83,38),@"Labels"},
+        {Action::spaceCenter,NSMakeRect(20,24,120,38),@"Space center"}
+    };
     if (atlas.craftView) {
-        result.erase(result.begin()+1); // Flight has its own telemetry.
-    } else {
-        result.push_back({Action::labels,NSMakeRect(289,h-126,75,25),@"Labels"});
-        result.push_back({Action::buildRocket,NSMakeRect(289,151,121,31),@"Rocket bay  W"});
-        if (size.width>895 || !atlas.lunar)
-            result.push_back({Action::orbitMission,NSMakeRect(525,151,108,31),@"Launch    O"});
-        if (atlas.selected>0)
-            result.push_back({Action::surfaceView,NSMakeRect(417,151,101,31),@"Surface   U"});
-        if ([NSUserDefaults.standardUserDefaults stringForKey:lastFlightKey].length) {
-            const bool wide=size.width>=(atlas.lunar?1030:800);
-            result.push_back({Action::resumeLast,NSMakeRect(wide?640:289,wide?151:189,134,31),@"Resume last flight"});
-        }
-        result.push_back({Action::spacecraft,compact?NSMakeRect(148,24,115,38):NSMakeRect(28,118,235,38),
-                          atlas.time.run().flight()?@"Track probe":@"Spacecraft"});
+        result.push_back({Action::groundSite,NSMakeRect(148,24,115,38),@"Hop range"});
+        return result;
     }
+    result.push_back({Action::spacecraft,NSMakeRect(148,24,115,38),
+                      atlas.time.run().flight()?@"Track craft":@"Spacecraft"});
+    if (!atlas.mapPanel) return result;
+    result.push_back({Action::buildRocket,NSMakeRect(277,h-105,113,30),@"Rocket hangar"});
+    result.push_back({Action::orbitMission,NSMakeRect(396,h-105,87,30),@"Launch"});
+    result.push_back({Action::groundSite,NSMakeRect(489,h-105,98,30),@"Hop range"});
+    result.push_back({Action::vectors,NSMakeRect(28,h-105,112,30),atlas.details?@"List":@"Vectors"});
+    if (atlas.selected>0) result.push_back({Action::surfaceView,NSMakeRect(148,h-105,115,30),@"Surface"});
     if (atlas.lunar) {
-        result.push_back({Action::edgeOn,NSMakeRect(size.width-245,151,100,31),@"Edge-on    K"});
-        result.push_back({Action::lookSun,NSMakeRect(size.width-137,151,109,31),@"Face Sun    L"});
+        result.push_back({Action::edgeOn,NSMakeRect(width-195,h-105,83,30),@"Edge on"});
+        result.push_back({Action::lookSun,NSMakeRect(width-106,h-105,86,30),@"Face Sun"});
     }
-    if (size.width>=1090) {
-        result.push_back({Action::save,NSMakeRect(x+94,h-78,76,31),@"Save   ⌘S"});
-        result.push_back({Action::open,NSMakeRect(x+176,h-78,76,31),@"Open   ⌘O"});
-    }
-    if (atlas.details && !atlas.craftView) {
+    if (atlas.details) {
         result.push_back({Action::ssb,NSMakeRect(44,h-191,atlas.lunar?62:94,27),@"SSB"});
         result.push_back({Action::sun,NSMakeRect(atlas.lunar?114:148,h-191,atlas.lunar?62:98,27),@"Sun"});
         if (atlas.lunar) result.push_back({Action::earthOrigin,NSMakeRect(184,h-191,62,27),@"Earth"});
@@ -129,7 +114,7 @@ struct Controls {
 
 void transport(const solar::Timeline& time, NSSize size, Action hovered) {
     const Controls c(size.width);
-    box(NSMakeRect(c.left,24,c.right-c.left,110),16,0x0d1724,.98,.17);
+    hud::surface(NSMakeRect(c.left,24,c.right-c.left,110));
     const double head=c.railMin+(c.railMax-c.railMin)*time.fraction();
     line(c.railMin,106,c.railMax,106,dim,.31,3);
     line(c.railMin,106,head,106,cyan,.88,3);
@@ -174,7 +159,8 @@ void orbitGuides(const Atlas& atlas, const View& view) {
         }
         return unitCircle;
     }();
-    const auto& bodies=atlas.bodies();
+    const auto& bodies=atlas.mapBodies();
+    const auto& clock=atlas.flightMap?flightMap::clock(atlas):atlas.time;
     const auto& sun=bodies[0];
     const auto g=context();
     for (int i=1;i<9;++i) {
@@ -182,7 +168,7 @@ void orbitGuides(const Atlas& atlas, const View& view) {
         const double mu=sun.mu+system.mu;
         const lunarView::Ellipse ellipse(system.position-sun.position,system.velocity-sun.velocity,mu);
         if (!ellipse.bound()) continue;
-        const bool active=i==atlas.selected;
+        const bool active=i==(atlas.flightMap?atlas.flightSelection:atlas.selected);
         bool connected=false;
         CGContextBeginPath(g);
         for (const auto& [c,s] : circle) {
@@ -200,11 +186,11 @@ void orbitGuides(const Atlas& atlas, const View& view) {
         // Use the instantaneous period only to size the lookback window.
         const double a=ellipse.p/(1-dot(ellipse.e,ellipse.e));
         const double window=0.075*2*std::numbers::pi*std::sqrt(a*a*a/mu)/solar::day;
-        const double now=atlas.time.days();
+        const double now=clock.days();
         const int stride=std::max(1,int(window/28));
         auto b=view.project(system.position);
         for (int d=int(std::ceil(now))-1; d>=0 && now-d<=window; d-=stride) {
-            const auto& past=atlas.time.run().checkpoint(d);
+            const auto& past=clock.run().checkpoint(d);
             const auto prior=i==lunarView::earth ? lunarView::center(past) : past[i];
             const auto prev=view.project(sun.position+(prior.position-past[0].position));
             if (prev.depth>1e8 && b.depth>1e8)
@@ -279,10 +265,14 @@ void Atlas::fit() {
     camera.distance=(inner?6.05:113.)*au;
 }
 
+const Bodies& Atlas::mapBodies() const {
+    return flightMap || !surface()?viewer::flightMap::bodies(*this):bodies();
+}
+
 View Atlas::projection(NSSize size) const {
-    const auto origin=local()?Vec3{}:viewer::tracking::origin(*this);
-    auto pose=camera;
-    if (!local() && lunar && sunFacing) {
+    const auto origin=plan || draft?Vec3{}:viewer::tracking::origin(*this);
+    auto pose=mapCamera();
+    if (!flightMap && !plan && !draft && !local() && lunar && sunFacing) {
         // Keep the Sun in the field of view as the pair travels around it.
         // Store user offsets in the camera so the map still rotates freely.
         const auto sun=bodies()[0].position-origin;
@@ -290,6 +280,11 @@ View Atlas::projection(NSSize size) const {
         pose.elevation+=std::atan2(-sun.z,std::hypot(sun.x,sun.y));
     }
     auto view=pose.view(size.width,size.height,{},origin);
+    if (!plan && !draft) {
+        view.cy=size.height*.5;
+        view.focal=1.55*std::min(size.height,size.width/1.35);
+        return view;
+    }
     view.cx=(size.width+270)*.5;
     view.cy=(size.height+48)*.5;
     view.focal=1.86*std::min((size.width-320)/1.39,size.height-262);
@@ -396,7 +391,7 @@ void Atlas::dispatch(Action action) {
     }
     if (flightMap) {
         if (action==Action::exitGround) { flightMap=false; return; }
-        if (action==Action::fit || action==Action::resetView) { flightCamera={}; return; }
+        if (viewer::tracking::control(*this,action)) return;
         if (action==Action::hide) return;
         const bool finishing=action==Action::groundLaunch &&
             (entry?entry->done():orbital.has_value() || (ascent && ascent->success()));
@@ -562,10 +557,11 @@ void Atlas::dispatch(Action action) {
             break;
         case Action::fit: fit(); break;
         case Action::earthOrigin:
-            if (lunar) { relativeToEarth=true; relativeToSun=false; details=true; }
+            if (lunar) { relativeToEarth=true; relativeToSun=false; details=mapPanel=true; }
             break;
-        case Action::ssb: relativeToEarth=false; relativeToSun=false; details=true; break;
-        case Action::vectors: details=!details; break;
+        case Action::ssb: relativeToEarth=false; relativeToSun=false; details=mapPanel=true; break;
+        case Action::panel: mapPanel=!mapPanel; break;
+        case Action::vectors: details=!mapPanel || !details; mapPanel=true; break;
         case Action::labels: tracking.labels=!tracking.labels; break;
         case Action::trails: guides=!guides; break;
         case Action::play: time.toggle(); break;
@@ -582,14 +578,15 @@ void Atlas::dispatch(Action action) {
         case Action::latest: time.seek(1); break;
         case Action::reset:
             time.restart();
+            kept={};
             mapVehicle.reset();
             mapPilot.reset();
             mapStage=0;
             if (lunar) time.changeSpeed(-2); // 2 d/s on the local scale
             break;
-        case Action::sun: relativeToEarth=false; relativeToSun=true; details=true; break;
-        case Action::zoomIn: camera.zoom(-.17); break;
-        case Action::zoomOut: camera.zoom(.17); break;
+        case Action::sun: relativeToEarth=false; relativeToSun=true; details=mapPanel=true; break;
+        case Action::zoomIn: viewer::tracking::zoom(*this,-.17); break;
+        case Action::zoomOut: viewer::tracking::zoom(*this,.17); break;
         default: break;
     }
 }
@@ -630,8 +627,7 @@ Action Atlas::pick(NSPoint point, NSSize size) const {
     for (auto b : c.items()) if (NSPointInRect(point,b.rect))
         return b.action==Action::play && time.reversing() ? Action::forward : b.action;
     if (NSPointInRect(point,NSMakeRect(c.railMin-6,92,c.railMax-c.railMin+12,28))) return Action::scrub;
-    if (craftView) return Action::none;
-    if (!details)
+    if (mapPanel && !details && !craftView)
         for (int i=0;i<10;++i) if (NSPointInRect(point,rowRect(i,size)))
             return i==lunarView::moon?Action::moon:follow(i+1);
     return viewer::tracking::pick(*this,projection(size),size,point);
@@ -660,6 +656,18 @@ void Atlas::draw(NSSize size, Action hovered) const {
     if (flyingView() && !cinematic) history::draw(*this,size.width,size.height);
 }
 
+void Atlas::drawMap(const View& view,NSSize size) const {
+    skyDome(view,size);
+    const auto distance=mapCamera().distance;
+    if ((flightMap?flightGuides:guides) && distance>.02*au) {
+        CGContextSaveGState(context());
+        CGContextSetAlpha(context(),std::clamp((distance/au-.02)/.05,0.,1.));
+        orbitGuides(*this,view);
+        CGContextRestoreGState(context());
+    }
+    viewer::tracking::draw(*this,view,size);
+}
+
 void Atlas::drawScene(NSSize size, Action hovered) const {
     if (atCenter()) {
         landscape::draw(*this,size);
@@ -680,38 +688,39 @@ void Atlas::drawScene(NSSize size, Action hovered) const {
         if (mission()) missionView::draw(*this,size,hovered);
         else groundView::draw(*this,size,hovered);
         for (auto b: flightFiles(*this,size)) {
-            box(b.rect,9,hovered==b.action?0x28445d:0x101e2c,.94,.18);
+            hud::surface(b.rect,18);
+            hud::control(b.rect,{.hot=hovered==b.action,.selected=b.action==Action::flightData && flightData});
             text(b.title,NSMidX(b.rect),NSMidY(b.rect),12,white,.5,false,0,true);
         }
         return;
     }
     const auto view=projection(size);
-    if (!local()) skyDome(view,size);
+    if (!plan && !draft) drawMap(view,size);
     if (plan) maneuver::draw(*this,view,size,hovered);
     else if (local()) spacecraft::draw(*this,view,size,hovered);
-    else {
-        if (guides && camera.distance>.02*au) {
-            CGContextSaveGState(context());
-            CGContextSetAlpha(context(),std::clamp((camera.distance/au-.02)/.05,0.,1.));
-            CGContextClipToRect(context(),CGRectMake(274,144,size.width-274,size.height-240));
-            orbitGuides(*this,view);
-            CGContextRestoreGState(context());
-        }
-        viewer::tracking::draw(*this,view,size);
-    }
     const double w=size.width,h=size.height;
-    text(plan?@"Maneuver":local()?@"Earth orbit":@"Tracking station",29,h-82,25,white,0,false,0,true);
-    NSString* status=plan?@"BURN PREVIEW":draft?@"ORBIT PREVIEW":time.finished()?@"LIMIT · RETURN TO RESTART":time.paused()?@"PAUSED":
-                     time.reversing()?@"REWINDING":@"RUNNING";
-    text(status,w-30,h-40,10,time.paused()?colors[0]:time.reversing()?cyan:0x67e3ba,1,true,1,true);
-    const double seconds=craftView && !editing() ? time.flightSeconds() : time.run().state().time_seconds();
-    const auto days=seconds/solar::day;
-    text(calendar(seconds),w-30,h-62,w<850?13:16,white,1,true,0,true);
-    if (details) text([NSString stringWithFormat:@"JD %.5f   ·   +%.2f d",solar::jdTDB+days,days],
-         w-30,h-84,10,dim,1,true);
-    if (!local()) {
+    if (editing()) {
+        text(plan?@"Maneuver":@"Earth orbit",29,h-82,25,white,0,false,0,true);
+        text(calendar(time.flightSeconds()),w-30,h-62,w<850?13:16,white,1,true,0,true);
+    } else if (!craftView) {
+        const double seconds=time.flightSeconds();
+        hud::surface(NSMakeRect(20,72,243,62));
+        text(calendar(seconds),34,114,12,white,0,true,0,true);
+        text(time.paused()?@"Paused":time.reversing()?@"Rewinding":@"Running",34,92,12,hud::mint,0,false,0,true);
+        if (details && mapPanel) text([NSString stringWithFormat:@"JD %.5f",solar::jdTDB+seconds/solar::day],250,92,11,dim,1,true);
+        else {
+            const auto metres=28.*camera.distance/view.focal;
+            NSString* label=metres>1.e10?[NSString stringWithFormat:@"%.2g AU",metres/au]:
+                metres>1000?[NSString stringWithFormat:@"%.3g km",metres/1000]:
+                [NSString stringWithFormat:@"%.1f m",metres];
+            line(123,92,151,92,dim,.92,1.3);
+            for (double x:{123.,151.}) line(x,88,x,96,dim,.92);
+            text(label,250,92,11,dim,1,true);
+        }
+    }
+    if (!local() && mapPanel) {
         const auto bottom=details?std::max(145.,h-427.):NSMinY(rowRect(9,size))-7;
-        box(NSMakeRect(28,bottom,235,h-112-bottom),16,0x0d1724,.97,.15);
+        hud::surface(NSMakeRect(28,bottom,235,h-112-bottom));
         if (details) readout(*this,size);
         else {
             text(@"SYSTEM",47,h-131,10,dim,0,true,1,true);
@@ -729,46 +738,19 @@ void Atlas::drawScene(NSSize size, Action hovered) const {
                 text([NSString stringWithFormat:satellite?@"%.0f km":@"%.3f AU",distance/(satellite?1000.:au)],241,y,11.5,active?white:dim,1,true);
             }
         }
-        const auto target=tracking.target;
-        NSString* focus=target<0?(lunar?@"Earth–Moon":@"Sun"):target==10?@"Earth–Moon":target==11?@"Spacecraft":name(target);
-        text([NSString stringWithFormat:@"%@   /   %@",tracking.duration?@"Focusing":@"Following",focus],378,h-113,12,cyan,0,false,0,true);
-        // The scale refers to the plane through the camera's focus, not
-        // the apparent sizes of the enlarged and selectable body glyphs.
-        const auto kmPerPoint=camera.distance/(1000*view.focal);
-        const auto decade=std::pow(10.,std::floor(std::log10(118*kmPerPoint)));
-        const auto range=decade*(118*kmPerPoint>=5*decade?5:118*kmPerPoint>=2*decade?2:1);
-        const double end=w-30,start=end-range/kmPerPoint;
-        line(start,h-113,end,h-113,dim,.95,1.3);
-        for (auto x:{start,end}) line(x,h-117,x,h-109,dim,.95,1.25);
-        text(range>=1e7?[NSString stringWithFormat:@"%.2g AU",range*1000/au]:
-                        [NSString stringWithFormat:@"%.0f km",range],start-10,h-113,11,dim,1,true);
     }
     if (!editing()) transport(time,size,hovered);
     for (auto b : buttons(*this,size)) {
         const bool active=(b.action==Action::lookSun && sunFacing) || (b.action==Action::labels && tracking.labels) ||
-                          b.action==(relativeToEarth?Action::earthOrigin:relativeToSun?Action::sun:Action::ssb) || (b.action==Action::trails && guides);
-        box(b.rect,8,active?cyan:hovered==b.action?0x28445d:b.action==Action::spacecraft?0x12362f:0x142232,1,.15);
-        const double x=NSMidX(b.rect),y=NSMidY(b.rect);
-        if (b.action==Action::fit && editing()) text(b.title,x,y,12,white,.5,false,0,true);
-        else if (b.action==Action::fit) symbol(@"scope",x,y,17,white);
-        else if (b.action==Action::trails) symbol(@"circle.dotted",x,y,17,active?sky:white);
-        else if (b.action==Action::groundSite) text(b.title,x,y,12,0xffc778,.5,false,0,true);
-        else if (b.action==Action::resumeLast) text(b.title,x,y,12,0x71edc0,.5,false,0,true);
-        else if (b.action==Action::vectors && b.rect.size.width<150) text(b.title,x,y,12,cyan,.5,false,0,true);
-        else if (b.action==Action::vectors) {
-            symbol(details?@"list.bullet":@"waveform.path.ecg",49,y,16,cyan);
-            text(b.title,67,y,13,white,0,false,0,true);
-            text(@"G",245,y,11,dim,1,true);
-        } else if (b.action==Action::spacecraft) {
-            if (h<705) text(b.title,x,y,12,0x71edc0,.5,false,0,true);
-            else {
-                symbol(time.run().flight()?@"scope":@"plus.circle",49,y,16,0x71edc0);
-                text(time.run().flight()?@"Track spacecraft":@"Place spacecraft",67,y,13,0x71edc0,0,false,0,true);
-                text(@"C",245,y,11,0x71edc0,1,true);
-            }
-        } else if (b.action==Action::spaceCenter) {
-            text(@"Space center",x,y,12,white,.5,false,0,true);
-        } else text(b.title,x,y,12,active?sky:white,.5,false,0,true);
+                          (b.action==Action::panel && mapPanel) || (b.action==Action::trails && guides) ||
+                          b.action==(relativeToEarth?Action::earthOrigin:relativeToSun?Action::sun:Action::ssb);
+        const auto x=NSMidX(b.rect),y=NSMidY(b.rect);
+        hud::surface(b.rect,NSHeight(b.rect)*.5);
+        const auto ink=hud::control(b.rect,{.hot=hovered==b.action,.selected=active,.primary=b.action==Action::spacecraft});
+        if (b.action==Action::fit && !editing()) {
+            symbol(@"scope",NSMinX(b.rect)+19,y,14,hud::mint);
+            text(b.title,x+10,y,12,white,.5,false,0,true);
+        } else text(b.title,x,y,12,ink,.5,false,0,true);
     }
 }
 } // namespace viewer

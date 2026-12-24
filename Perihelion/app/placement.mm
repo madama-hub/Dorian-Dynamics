@@ -2,7 +2,7 @@
 #include "attached.hpp"
 #include "centers.hpp"
 #include "clearance.hpp"
-#include "drawing.hpp"
+#include "hud.hpp"
 #include "landscape.hpp"
 #include <numbers>
 
@@ -15,7 +15,8 @@ using solar::PartKind;
 using Edit=Atlas::LayoutEdit;
 namespace {
 constexpr double pi=std::numbers::pi;
-constexpr Color mint=0x89f2ca,amber=0xffd183,panel=0x101822,muted=0xb6c4d1;
+using hud::mint, hud::panel, hud::muted;
+constexpr Color amber=hud::gold;
 constexpr std::array counts{1,2,3,4,6,8};
 constexpr std::array stations{&Aircraft::wingStation,&Aircraft::jetStation,&Aircraft::gearStation,
                                &Aircraft::tankStation,&Aircraft::tailStation};
@@ -446,13 +447,12 @@ struct UI {
         const double radius=std::min(NSHeight(r)*.5,NSWidth(r)*.5);
         const bool floating=act==Action::partTopView || act==Action::partSideView ||
                             act==Action::partStage || act==Action::partFuel;
-        if (floating) box(r,radius,panel,.86,.16);
-        if (done) box(r,radius,hot?0xadffdf:mint,1);
-        else if (chosen || hot) box(r,title.length?radius:12,chosen?accent:white,chosen?.19:.13);
-        else if (!floating && act!=Action::partUndo && act!=Action::partRedo && act!=Action::save &&
-                 act!=Action::fit && act!=Action::testControls && act!=Action::placeParts)
-            box(r,title.length?radius:12,white,enabled?.065:.025);
-        const auto color=!enabled?0x687686:done?sky:chosen?accent:white;
+        if (floating) hud::surface(r,radius);
+        const bool raised=!floating && (act==Action::partSnap || act==Action::partBalance ||
+             act==Action::partReset || act==Action::partDuplicate || act==Action::partDelete ||
+             NSWidth(r)<40);
+        const auto color=hud::control(r,{.hot=hot,.selected=chosen,.primary=done,.enabled=enabled,
+                                         .raised=raised,.accent=accent,.radius=title.length?radius:12.});
         text(title,NSMidX(r),NSMidY(r),NSHeight(r)>=30 && NSWidth(r)>88?13:12,
              color,.5,false,0,true);
     }
@@ -463,7 +463,7 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
     if (!a.layout) {
         const double y=a.airframe?92:80;
         const double cell=std::min(119.,.108*w);
-        if (ui.painting) box(NSMakeRect(w*.5-1.5*cell-2,y-4,3*cell+4,44),22,panel,.90,.16);
+        if (ui.painting) hud::surface(NSMakeRect(w*.5-1.5*cell-2,y-4,3*cell+4,44),22);
         ui.button(Action::testControls,NSMakeRect(w*.5-1.5*cell+2,y,cell-4,36),@"Flight lab");
         ui.button(Action::placeParts,NSMakeRect(w*.5-.5*cell+2,y,cell-4,36),@"Place parts");
         ui.button(Action::partBalance,NSMakeRect(w*.5+.5*cell+2,y,cell-4,36),@"Centers",a.showCenters);
@@ -479,18 +479,18 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
     const auto row=(t-b-182)/3;
     const auto count=plane?2:6;
     if (ui.painting) {
-        box(NSMakeRect(14,h-62,191,44),22,panel,.86,.16);
+        hud::surface(NSMakeRect(14,h-62,191,44),22);
         text(plane?@"Aircraft parts":@"Rocket parts",33,h-40,17,white,0,false,0,true);
-        box(NSMakeRect(279,h-62,std::min(w-718,132.),44),22,panel,.86,.16);
-        box(NSMakeRect(w-432,h-62,418,44),22,panel,.86,.16);
-        box(NSMakeRect(left,b,p,t-b),19,panel,.89,.16);
-        if (selected || e.ghost) box(NSMakeRect(right,b,p,t-b),19,panel,.89,.16);
+        hud::surface(NSMakeRect(279,h-62,std::min(w-718,132.),44),22);
+        hud::surface(NSMakeRect(w-432,h-62,418,44),22);
+        hud::surface(NSMakeRect(left,b,p,t-b),19);
+        if (selected || e.ghost) hud::surface(NSMakeRect(right,b,p,t-b),19);
         else {
-            if (stock) box(NSMakeRect(right,t-142,p,142),19,panel,.89,.16);
-            else if (e.tool>=0) box(NSMakeRect(right,t-74,p,74),19,panel,.89,.16);
-            box(NSMakeRect(right,b,p,plane || n?126.:53.),19,panel,.89,.16);
+            if (stock) hud::surface(NSMakeRect(right,t-142,p,142),19);
+            else if (e.tool>=0) hud::surface(NSMakeRect(right,t-74,p,74),19);
+            hud::surface(NSMakeRect(right,b,p,plane || n?126.:53.),19);
         }
-        text(@"Attachments",x+3,t-22,14,white,0,false,0,true);
+        text(@"Parts",x+3,t-22,14,white,0,false,0,true);
         if (n>=28) text([NSString stringWithFormat:@"%d / 32",n],x+span-3,t-22,11,amber,1);
         text(@"Symmetry",x+3,b+119,13,white,0,false,0,true);
     }
@@ -546,7 +546,7 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
     for(int i=0;i<count;++i) ui.button(Action(int(Action::partSym1)+i),
         NSMakeRect(x+i*pitch,b+72,pitch-3,32),plane?(i?@"Mirror":@"Single"):[NSString stringWithFormat:@"%d",counts[i]],
         counts[i]==e.copies);
-    ui.button(Action::partSnap,NSMakeRect(x,b+31,span,31),e.snap?@"Snap 15° · 25 cm":@"Free placement",e.snap);
+    ui.button(Action::partSnap,NSMakeRect(x,b+31,span,31),e.snap?@"Snap 15° · 0.25 m":@"Free placement",e.snap);
     const auto* part=e.ghost?&*e.ghost:selected?&all[e.selected]:nullptr;
     const bool movable=selected || stock;
     const double lineStep=std::min(57.,(t-b-210)/3);
@@ -602,7 +602,7 @@ void controls(const Atlas& a,UI& ui,const Inspection* data=nullptr) {
     }
     const auto& d=*data;
     const double footer=!d.hits.empty()?w-28:a.showCenters?(w>=1090?746:536):274;
-    box(NSMakeRect(14,14,footer,53),21,panel,.89,.16);
+    hud::surface(NSMakeRect(14,14,footer,53),21);
     text([NSString stringWithFormat:@"%.0f kg",d.mass],33,41,14,white,0,false,0,true);
     if (!d.hits.empty()) {
         const int focus=e.ghost?n:e.stock?-e.stock:selected?e.selected:-99;

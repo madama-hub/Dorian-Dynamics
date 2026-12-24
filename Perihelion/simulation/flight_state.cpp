@@ -113,7 +113,7 @@ struct Private {
         const bool burning=a.phase==Phase::booster || a.phase==Phase::upper;
         require(a.fuel>=a.reserve && a.fuel<=a.design.fuel(a.active));
         if (a.waiting)
-            require(burning && !a.design.automatic && a.stageFuel()==0 &&
+            require(burning && !a.design.automatic && std::abs(a.stageFuel()-a.recoveryReserve())<1.e-8 &&
                     a.active+1<int(a.design.stages.size()));
         else if (burning || a.phase==Phase::coast) require(a.stageFuel()>0);
         require(std::abs(a.thrust-a.commandedThrust(!flexible))<1e-6);
@@ -170,7 +170,7 @@ struct Private {
 };
 
 void write(StateWriter& w,const Ascent& a) {
-    writePhase(w,a,a.done() && !a.success() && a.debris.moving());
+    writePhase(w,a,a.done() && !a.success() && (a.debris.moving() || a.booster.active()));
     Private::writeAscent(w,a);
     w.word(a.planeDegrees);
     w.vector(a.state.position); w.vector(a.state.velocity);
@@ -205,9 +205,12 @@ void write(StateWriter& w,const Ascent& a) {
     w.vector(jets.momentum); w.vector(jets.force); w.vector(jets.torque); w.vector(jets.wheelTorque);
     // v14 stores the lateral mode independently of the fuel ledger.
     a.slosh.write(w);
+    w.flag(a.recovery);
+    if (a.recovery) a.booster.write(w);
 }
 
-Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible,bool stack,bool sloshing) {
+Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible,bool stack,bool sloshing,
+                  bool recoverable) {
     require(design.valid());
     flexible=flexible && modern;
     stack=stack && flexible;
@@ -309,6 +312,16 @@ Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible,
                     norm(jets.torque-jets.wheelTorque)<=norm(Actuators::jetMoment)+1e-8);
             if (!a.seconds()) require(a.rcsUsed()==0 && jets.momentum==Vec3{});
             if (sloshing) a.slosh.read(r,a.body().propellant.size());
+            if (sloshing && recoverable && (a.recovery=r.flag())) {
+                require(design.stages.size()>1);
+                a.booster.read(r,design);
+                require(a.booster.launched()==(a.stage()>1) && a.booster.separatedAt<=a.seconds());
+                if (!a.done() && a.booster.active())
+                    require(std::abs(a.booster.separatedAt+a.booster.seconds()-a.seconds())<1e-7);
+                for (const auto& p:a.debris.pieces)
+                    require(p.kind!=Fragment::Kind::spent || p.stage!=0);
+                if (a.done() && !a.success() && a.booster.active()) require(a.paused);
+            }
         } else if (a.stage()<int(design.stages.size())) {
             // v12 tracked only the first remaining joint.
             a.joints[a.stage()-1]=a.joint;

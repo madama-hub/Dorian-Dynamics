@@ -2,9 +2,13 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.34 · Recover the first stage
+
+[Launch, switch stages, land and rewind](RECOVERY.md). The default 0° ascent put its upper stage in a 242.48 km orbit and landed the first stage 1.79 m from the center of the fixed downrange pad. The map shows both stages on the same solar system.
+
 ## Perihelion 0.33 · Landing and replay
 
-[Fly a landing and rewind the approach](REWIND.md). The new source models liquid motion, moving mass properties and three independent wheel contacts. Recorded flight states include attitude, fuel and the changing landing gear. A build and numerical comparisons are pending.
+[Fly a landing and rewind the approach](REWIND.md). The new source models liquid motion, moving mass properties and three independent wheel contacts. Recorded flight states include attitude, fuel and the changing landing gear. The 0.34 recovery and aircraft tests exercise the recorder and wheel contact.
 
 ## Perihelion 0.32 · Six degrees of freedom
 

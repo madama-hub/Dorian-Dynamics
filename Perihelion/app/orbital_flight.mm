@@ -21,6 +21,10 @@ void coast(Atlas::OrbitalView& view,Ns duration,bool replaying=false) {
         auto& p=view.pilot;
         const auto start=p.remainder;
         p.remainder=(start+ns)%Pilot::tick;
+        const auto plane=time.run().flight()->orbit.inclinationTenths/10;
+        auto terrain=[](perihelion::Vec3 up) { return world::height(solar::earthIndex,up); };
+        for (auto next=Pilot::tick-start;p.booster.active() && next<=ns;next+=Pilot::tick)
+            p.booster.advance(Pilot::tick*1.e-9,*view.vehicle,plane,terrain);
         solar::RocketBody body;
         double propellant=-1.;
         for (auto next=Pilot::tick-start;next<=ns;next+=Pilot::tick) {
@@ -107,6 +111,7 @@ bool insert(Atlas& a) {
     o.active=s.stage()-1;
     auto& p=o.pilot;
     p.jets=s.jets;
+    p.booster=s.booster;
     p.attitude=s.attitude;
     p.slosh=s.slosh;
     p.fuel=s.fuel;
@@ -131,6 +136,8 @@ void resume(Atlas& a) {
         o.vehicle=a.mapVehicle;
         o.active=a.mapStage;
         if (o.vehicle) {
+            a.launchInclination=o.time.run().flight()->orbit.inclinationTenths/10;
+            a.boosterFocus=false;
             o.pilot=a.mapPilot?*a.mapPilot:legacyPilot(o.time,*o.vehicle,o.active);
             // Flight time has 8 units/ns and 225 units/world tick. Each
             // pilot sample is exactly 10^9 units. Reconcile both remainders

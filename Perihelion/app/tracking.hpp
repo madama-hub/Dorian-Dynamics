@@ -5,6 +5,7 @@
 namespace viewer::tracking {
 bool focus(Atlas&,Action body);
 bool control(Atlas&,Action);
+void zoom(Atlas&,double logarithmicChange);
 void interrupt(Atlas&);
 bool advance(Atlas&,std::chrono::nanoseconds);
 Vec3 origin(const Atlas&);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Perihelion VERSION 0.33.0 LANGUAGES CXX)
+project(Perihelion VERSION 0.34.0 LANGUAGES CXX)
 include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -38,7 +38,7 @@ target_link_libraries(solar_catalogue PUBLIC perihelion)
 add_executable(epoch01 "${study}/epoch.cpp")
 target_link_libraries(epoch01 PRIVATE solar_catalogue)
 add_library(solar_session simulation/solar.cpp simulation/flight.cpp simulation/ground.cpp
-            simulation/stability.cpp simulation/debris.cpp
+            simulation/stability.cpp simulation/debris.cpp simulation/booster.cpp
             simulation/ascent.cpp simulation/entry.cpp simulation/rocket.cpp simulation/flight_state.cpp simulation/aircraft.cpp)
 target_include_directories(solar_session PUBLIC simulation)
 target_link_libraries(solar_session PUBLIC solar_catalogue)
@@ -48,7 +48,7 @@ add_executable(solar01 "${study}/solar_run.cpp")
 target_link_libraries(solar01 PRIVATE solar_session)
 
 if(BUILD_TESTING)
-  foreach(check IN ITEMS atmosphere stability debris flex actuators aircraft_motion stack)
+  foreach(check IN ITEMS atmosphere stability debris flex actuators aircraft_motion stack booster)
     add_executable(${check}_tests simulation/tests/${check}.cpp)
     target_link_libraries(${check}_tests PRIVATE solar_session)
     add_test(NAME ${check} COMMAND ${check}_tests)
@@ -163,7 +163,7 @@ if(APPLE)
     add_executable(clearance_tests app/tests/clearance.cpp)
     target_link_libraries(clearance_tests PRIVATE mac_map)
     add_test(NAME part_clearance COMMAND clearance_tests)
-    foreach(check IN ITEMS articulation lab orbit_control)
+    foreach(check IN ITEMS articulation lab orbit_control recovery)
       add_executable(${check}_tests app/tests/${check}.mm)
       target_link_libraries(${check}_tests PRIVATE mac_map)
       add_test(NAME ${check} COMMAND ${check}_tests)

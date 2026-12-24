@@ -1,5 +1,6 @@
 #include "maneuver.hpp"
-#include "drawing.hpp"
+#include "tracking.hpp"
+#include "hud.hpp"
 #include "lunar.hpp"
 #include "spacecraft.hpp"
 
@@ -8,7 +9,8 @@
 namespace viewer::maneuver {
 using namespace drawing;
 namespace {
-constexpr Color mint=0x70edbe, amber=0xffbf69, red=0xff947f, panel=0x0d1724;
+using hud::mint,hud::muted;
+constexpr Color amber=hud::gold, red=hud::danger;
 constexpr double left=79, right=212, limit=3000;
 constexpr int daySteps=solar::Timeline::perDay;
 constexpr double tau=2*std::numbers::pi;
@@ -61,7 +63,7 @@ void update(Atlas& a, solar::Maneuver m) {
     a.plan=m;
     a.prediction=a.time.predict(m);
     a.camera.distance*=extent(a)/previous;
-    a.camera.zoom(0);
+    a.camera.distance=std::clamp(a.camera.distance,solar::earthRadius+10.,Camera::maxDistance);
 }
 
 struct Field {
@@ -82,7 +84,7 @@ struct Controls {
         h(size.height), w(size.width), pitch(std::clamp((h-268)/4,54.,80.)),
         bottom(h-302-3*pitch),
         fields{{
-            {Action::burnDelay,Action::burnEarlier,Action::burnLater,@"Burn delay",double(m.delaySteps),amber},
+            {Action::burnDelay,Action::burnEarlier,Action::burnLater,@"Delay",double(m.delaySteps),amber},
             {Action::burnPrograde,Action::lessPrograde,Action::morePrograde,@"Prograde",m.prograde,mint},
             {Action::burnRadial,Action::lessRadial,Action::moreRadial,@"Radial",m.radial,cyan},
             {Action::burnNormal,Action::lessNormal,Action::moreNormal,@"Normal",m.normal,0xc3acff}
@@ -92,7 +94,7 @@ struct Controls {
             {Action::burnLower,NSMakeRect(112,h-184,66,30),@"Lower"},
             {Action::burnPlane,NSMakeRect(185,h-184,66,30),@"Tilt"},
             {Action::cancelBurn,NSMakeRect(w-266,31,76,34),@"Cancel"},
-            {Action::executeBurn,NSMakeRect(w-182,31,142,34),@"Execute burn   ↵"}
+            {Action::executeBurn,NSMakeRect(w-182,31,142,34),@"Execute burn"}
         }} {}
     double y(int k) const { return h-232-k*pitch; }
     NSRect less(int k) const { return NSMakeRect(39,y(k)-13,27,26); }
@@ -100,18 +102,14 @@ struct Controls {
 };
 
 void panelControls(const Atlas& a, const Controls& c, Action hovered) {
-    box(NSMakeRect(28,c.bottom,235,c.h-112-c.bottom),16,panel,.98,.15);
-    text(@"PLAN MANEUVER",43,c.h-136,11,amber,0,true,1,true);
+    hud::surface(NSMakeRect(28,c.bottom,235,c.h-112-c.bottom));
+    text(@"Burn settings",43,c.h-136,15,white,0,false,0,true);
     auto button=[&](Button b) {
         const bool execute=b.action==Action::executeBurn;
         const bool disabled=execute && !a.prediction.valid;
         const bool hot=hovered==b.action && !disabled;
-        Color bg=hot?0x28445d:0x142232, fg=disabled?dim:white;
-        if (execute && !disabled) {
-            bg=a.prediction.impact?red:hot?0xffdba9:amber;
-            fg=sky;
-        }
-        box(b.rect,8,bg,1,.15);
+        const auto fg=hud::control(b.rect,{.hot=hot,.primary=execute,.enabled=!disabled,
+            .raised=b.action!=Action::cancelBurn,.accent=a.prediction.impact?red:mint});
         text(b.label,NSMidX(b.rect),NSMidY(b.rect),execute?13:12,fg,.5,false,0,true);
     };
     for (auto b:c.buttons) button(b);
@@ -136,12 +134,7 @@ void panelControls(const Atlas& a, const Controls& c, Action hovered) {
     line(42,c.bottom+44,248,c.bottom+44,dim,.22);
     text(@"Total Δv",42,c.bottom+22,13,white,0,false,0,true);
     text([NSString stringWithFormat:@"%.1f m/s",magnitude(*a.plan)],248,c.bottom+22,15,amber,1,true,0,true);
-    if (c.bottom>62) text(@"1  Raise      2  Lower      3  Tilt",31,c.bottom-24,11,dim);
-    if (c.bottom>87) text(@"← →  Delay      ↑ ↓  Prograde",31,c.bottom-46,11,dim);
-    if (c.bottom>140) {
-        text(@"A / P  Circularize at the next",31,c.bottom-83,11,dim);
-        text(@"apogee or perigee.",31,c.bottom-103,11,dim);
-    }
+
 }
 
 NSString* metric(double number, NSString* units) {
@@ -151,16 +144,16 @@ NSString* metric(double number, NSString* units) {
 void results(const Atlas& a, NSSize size) {
     const auto& p=a.prediction;
     const double w=size.width, col=(w-346)/4;
-    box(NSMakeRect(286,24,w-314,110),16,panel,.98,.17);
+    hud::surface(NSMakeRect(286,24,w-314,110));
     auto label=[&](int i, NSString* name, NSString* value, Color color) {
         const double x=302+i*col;
-        text(name,x,112,10,dim,0,true,.8,true);
+        text(name,x,112,12,muted);
         text(p.valid?value:@"—",x,89,w<940?13:16,color,0,true,0,true);
     };
-    label(0,@"PERIGEE",metric(p.perigeeKm,@"km"),p.impact?red:amber);
-    label(1,@"APOGEE",p.escape?@"Unbound":metric(p.apogeeKm,@"km"),amber);
-    label(2,@"PERIOD",p.escape?@"—":metric(p.periodSeconds/60,@"min"),white);
-    label(3,@"INCLINATION",[NSString stringWithFormat:@"%.2f°",inclination(p)],white);
+    label(0,@"Perigee",metric(p.perigeeKm,@"km"),p.impact?red:amber);
+    label(1,@"Apogee",p.escape?@"Unbound":metric(p.apogeeKm,@"km"),amber);
+    label(2,@"Period",p.escape?@"—":metric(p.periodSeconds/60,@"min"),white);
+    label(3,@"Inclination",[NSString stringWithFormat:@"%.2f°",inclination(p)],white);
     line(302,71,w-43,71,dim,.2);
     const bool branch=a.time.currentTicks()<a.time.latestTicks();
     const auto color=!p.valid || p.impact?red:p.escape?amber:mint;
@@ -222,7 +215,6 @@ void paths(const Atlas& a, const View& view, NSSize size) {
     };
     auto g=context();
     CGContextSaveGState(g);
-    CGContextClipToRect(g,bounds);
     const lunarView::Ellipse orbit(craft.position,craft.velocity,a.bodies()[solar::earthIndex].mu);
     if (orbit.bound()) {
         Points reference;
@@ -276,12 +268,12 @@ void paths(const Atlas& a, const View& view, NSSize size) {
     CGContextRestoreGState(g);
 
     const double y=h-114;
-    box(NSMakeRect(286,y-14,367,28),9,panel,.90,.12);
+    hud::surface(NSMakeRect(286,y-14,367,28),14);
     line(299,y,305,y,cyan,1,1.7);
     line(310,y,316,y,cyan,1,1.7);
     text(@"Current",323,y,11,white);
     dotAt(387,y,4,mint,1);
-    text(@"Probe",397,y,11,white);
+    text(@"Craft",397,y,11,white);
     CGContextSaveGState(g);
     CGContextTranslateCTM(g,451,y);
     CGContextRotateCTM(g,tau/8);
@@ -355,8 +347,8 @@ void edit(Atlas& a, Action action) {
             return;
         }
         case Action::fit: return fit(a);
-        case Action::zoomIn: return a.camera.zoom(-.17);
-        case Action::zoomOut: return a.camera.zoom(.17);
+        case Action::zoomIn: return tracking::zoom(a,-.17);
+        case Action::zoomOut: return tracking::zoom(a,.17);
         case Action::burnRaise: m={m.delaySteps,100,0,0}; break;
         case Action::burnLower: m={m.delaySteps,-50,0,0}; break;
         case Action::burnPlane: m={m.delaySteps,0,0,300}; break;

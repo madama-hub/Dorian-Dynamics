@@ -9,6 +9,16 @@
 #include <vector>
 
 namespace viewer::world {
+V downrangeUp() {
+    const double theta=downrangeMetres/radius(3);
+    return {std::cos(theta),std::sin(theta),0};
+}
+
+double padDistance(V earthRelative) {
+    const auto up=(1./norm(earthRelative))*earthRelative;
+    return radius(3)*norm(up-downrangeUp());
+}
+
 namespace {
 // Approximate display radii in metres. Earth uses the orbital solver's datum.
 // The giants are illustrative cloud decks, not physical landing surfaces.
@@ -148,6 +158,14 @@ Surface earth(V n) {
                 (z<=-12 || x<=12 || x>=78)) site=mix(0x87909b,0xa5abb2,.5+rough*.25);
             land=mix(site,land,w);
         }
+    }
+    // Graded apron with a smooth shoulder. Contact and mesh queries
+    // both use this fixed patch of the terrain, including on a replay.
+    if (std::abs(n.z)<.0001 && n.x>.99) {
+        const double metres=6378137.*norm(n-downrangeUp());
+        const double shoulder=range(22.,64.,metres);
+        level=std::lerp(apronHeight,level,shoulder);
+        land=mix(0x78838b,land,shoulder);
     }
     return {level,land};
 }
@@ -358,6 +376,7 @@ class Globe {
             if (d2>300*300) continue;
             const auto field=sample(observer.body,n);
             if (observer.body==3 && (field.elevation<=.15 || field.elevation>2600)) continue;
+            if (observer.body==3 && squared(n-downrangeUp())*R*R<52*52) continue;
             if (observer.body==3 && n.x>.99 && n.y*R>=-125 && n.y*R<=170 &&
                 -n.z*R>=-90 && -n.z*R<=12) continue;
             const bool tree=observer.body==3 && random01(id+2)>.28 &&
