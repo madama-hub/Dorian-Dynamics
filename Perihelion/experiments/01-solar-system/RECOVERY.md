@@ -1,5 +1,7 @@
 # 0.34 · Fly a reusable first stage
 
+**For 0.36** see [the current flight times and controls](PHYSICS36.md) and [rigid booster dynamics](BOOSTER36.md). The controls below still work. The planar model, two-body forecast and original measurements describe 0.34.
+
 ## Try a landing on macOS
 
 From the repository root, open a practice approach.
@@ -8,7 +10,7 @@ From the repository root, open a practice approach.
 open -n Perihelion/Perihelion.app --args --recovery
 ```
 
-The shortcut flies a fresh stock mission up to T+490 s and pauses with the first stage selected. **Space** starts the last 24 seconds of guided descent at 1×. The timer at the upper left starts at separation. The history strip measures time from launch. **Tab** switches vehicles. **M** follows the same mission on the solar map.
+The shortcut flies a fresh stock mission up to T+490 s and pauses with the first stage selected. **Space** starts the last 34 seconds of guided descent in 0.36 at 1×. The timer at the upper left starts at separation. The history strip measures time from launch. **Tab** switches vehicles. **M** follows the same mission on the solar map.
 
 For the whole flight, use `--flight` instead. **Return** launches. The pad's **Recovery** control or **C** reserves 5% of the first-stage tank capacity on a multistage vehicle. It is enabled for new multistage launches. Disable it for an expendable launch. With automatic staging off, press **B** to separate the spent stage when the reserve is reached. Separating early carries extra propellant down and leaves more work for the upper stage.
 

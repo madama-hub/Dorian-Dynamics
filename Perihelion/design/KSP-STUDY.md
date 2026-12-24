@@ -12,6 +12,21 @@ I read the English Steam distribution of Kerbal Space Program 1.12.5, build 0319
 - **Documented** means a setting, a comment or a historical change mentioned in the shipped text. A release note can document an engineering problem without proving how the final executable handles it.
 - **Proposed** means a choice for our own engine. No game code, assets or data enter the simulator. The study involved no binary analysis, game execution or timing measurements. The exact runtime equations, scheduling, defaults after patches and stability of any solver cannot be established from this evidence.
 
+## After 0.36
+
+The [0.36 flight study](../experiments/01-solar-system/PHYSICS36.md) addresses five gaps from the earlier comparison. We now have a rotating Earth with J₂, a rigid recoverable stage, one measured sailplane polar, heat and stress on attached rocket parts, and an integrated orbit forecast. These changes do not establish which simulator better predicts the flight of a real vehicle.
+
+The following order is **proposed**. Each step should leave a reproducible vehicle, initial conditions, input sequence and measured errors in the study folder. For comparisons between simulators use the same dimensionless conditions where possible. Record differences in planetary radius, gravity, atmosphere and vehicle geometry before interpreting results.
+
+| Proposed study | Player-visible result | Evidence to collect |
+| --- | --- | --- |
+| 0.37 · Contact and collisions | A tilted booster loads one leg, compresses, rebounds, settles or tips. Detached parts can strike each other. | Begin with a single mass on a spring and damper, then replay four-foot drops, deck slopes, skids and glancing impacts. Measure penetration, rebound, dissipated energy and change with a halved step. |
+| 0.38 · Resource networks | Engines share reachable tanks. Closing a valve or staging cuts a feed. Batteries and generators limit control authority. | Run a two-feed stage through starvation halfway through a time-warp interval. Balance initial, consumed, detached and remaining mass and charge. Repeat after restoring a save. |
+| 0.39 · Damage and aerodynamics | A hot separated stage can lose a fin. Asymmetric damage changes drag, inertia and controllability. Aircraft stall and recovery depend on geometry. | Carry the thermal graph across separation and entry. Check heat balance and joint loads against measured material and bending cases. Test independent lift and drag data at held-out angles and Mach numbers. Treat stall and transonic flow separately from the sailplane fit. |
+| 0.40 · Docking and assembly | Two independently piloted vehicles rendezvous, capture, share resources and separate again. | Exercise head-on, offset and spinning approaches. Check linear and angular momentum about a common origin, energy dissipated at capture, resource connectivity and replay before and after release. |
+
+Start with contact because it gives recovery, debris strikes and eventual docking a common way to exchange impulse. A useful first comparison is a vertical drop with the engines off, identical initial height and known gravity. Record each foot’s contact time, sink speed, maximum compression and rebound. Match the isolated analytical case before adding uneven terrain or active guidance.
+
 ## Comparing the flight models in 0.35.1
 
 **For a real Earth–Moon coast I would choose Perihelion. For a sandbox flight assembled from interacting parts I would choose stock KSP 1.12.5.** The two judgments use different criteria.

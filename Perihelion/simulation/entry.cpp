@@ -29,7 +29,7 @@ double beta(double t,double deployedAt) {
 } // namespace
 
 EntryFlight::EntryFlight(Tracer initialState) : state(initialState) {
-    const double r=norm(state.position), v=speed();
+    const double r=norm(state.position), v=norm(state.velocity);
     if (!(r>=earthRadius+180000 && r<=earthRadius+2000000 && v*v<2*mu()/r)) return;
     const double radial=radialSpeed();
     const double transverse=norm(state.velocity-(radial/r)*state.position);
@@ -61,9 +61,9 @@ void EntryFlight::launch(Tracer postBurn) {
     telemetry();
 }
 
-double EntryFlight::surface(Vec3 position) const {
+double EntryFlight::surface(Vec3 position,double ahead) const {
     if (!terrain) return 0.;
-    const auto elevation=terrain((1/norm(position))*position);
+    const auto elevation=terrain(earth::rotate((1/norm(position))*position,-(epoch+t+ahead)));
     return std::isfinite(elevation) ? elevation : 0.;
 }
 
@@ -82,7 +82,7 @@ void EntryFlight::step() {
     // Classical RK4 with drag opposite the full 3D air-relative velocity.
     auto acceleration=[&](Vec3 x, Vec3 v, double time) {
         const double r=norm(x);
-        return (-mu()/(r*r*r))*x+atmosphere::drag(r-earthRadius,v,beta(time,deployedAt));
+        return earth::gravity(x)+atmosphere::drag(r-earthRadius,v-earth::spin(x),beta(time,deployedAt));
     };
     const double oldTime=t, h=height();
     const auto x=state.position, v=state.velocity;
@@ -93,7 +93,7 @@ void EntryFlight::step() {
     const auto dx=(dt/6)*(v+2*v2+2*v3+v4);
     const auto dv=(dt/6)*(a1+2*a2+2*a3+a4);
     const double radialAltitude=norm(x+dx)-earthRadius;
-    const double nextHeight=radialAltitude-surface(x+dx);
+    const double nextHeight=radialAltitude-surface(x+dx,dt);
     if (nextHeight<=0) {
         // Bisect the crossing along this short RK4 segment. Resample terrain
         // at each candidate direction rather than assuming a flat landing site.
@@ -101,12 +101,12 @@ void EntryFlight::step() {
         for (int i=0;i<24;++i) {
             const double mid=.5*(lo+hi);
             const auto candidate=x+mid*dx;
-            if (norm(candidate)>earthRadius+surface(candidate)) lo=mid;
+            if (norm(candidate)>earthRadius+surface(candidate,mid*dt)) lo=mid;
             else hi=mid;
         }
         const double u=.5*(lo+hi);
         const auto contact=x+u*dx;
-        state={((earthRadius+surface(contact))/norm(contact))*contact,v+u*dv};
+        state={((earthRadius+surface(contact,u*dt))/norm(contact))*contact,v+u*dv};
         t+=u*dt;
         phase=phase==Phase::chute && speed()<=landingSpeed?Phase::landed:Phase::crashed;
         paused=true;

@@ -307,7 +307,7 @@ Vec3 RocketBody::acceleration(Vec3 torque,Vec3 omega) const {
 }
 
 RocketLoads RocketBody::loads(double thrust,double density,Vec3 airVelocity,Vec3 omega,
-                              Deflection deflection,double dragFactor) const {
+                              Deflection deflection,double dragFactor,Reactions* details) const {
     RocketLoads result;
     if (!(power>0 && mass>0)) return result;
     const double throttle=thrust/power;
@@ -326,7 +326,9 @@ RocketLoads RocketBody::loads(double thrust,double density,Vec3 airVelocity,Vec3
     };
     // Fictional allowable loads. Gimbal frame carries lateral force and
     // stage skin carries profile drag. Evaluate the mounts separately.
-    consider(Member::engine,std::hypot(correction.y,correction.z)/(.14*corePower));
+    const double gimbal=std::hypot(correction.y,correction.z)/(.14*corePower);
+    if (details) details->gimbal=gimbal;
+    consider(Member::engine,gimbal);
     auto aerodynamic=[&](const Surface& s) {
         if (!(density>0)) return Vec3{};
         const auto arm=s.point-center;
@@ -340,21 +342,28 @@ RocketLoads RocketBody::loads(double thrust,double density,Vec3 airVelocity,Vec3
         }
         return force;
     };
-    for (const auto& s:surfaces) {
+    for (size_t i=0;i<surfaces.size();++i) {
+        const auto& s=surfaces[i];
         const auto force=aerodynamic(s);
+        const double ratio=s.group<0?norm(force)/1.8e6:0.;
+        if (details) details->surfaces.at(i)={force,ratio};
         result.aeroForce=result.aeroForce+force;
         result.aeroMoment=result.aeroMoment+cross(s.point-center,force);
-        if (s.group<0) consider(Member::stage,norm(force)/1.8e6);
+        if (s.group<0) consider(Member::stage,ratio);
     }
     // Quasi-static joint reactions. Gravity acts equally on the vehicle and
     // each component, so use only the vehicle's specific acceleration here.
     const Vec3 acceleration=(1/mass)*(result.thrustForce+result.aeroForce);
-    for (const auto& s:surfaces) if (s.group>=0) {
+    for (size_t i=0;i<surfaces.size();++i) {
+        const auto& s=surfaces[i];
+        if (s.group<0) continue;
         const Vec3 ownThrust{throttle*s.rated,0,0};
-        const auto moment=cross(s.point-s.joint,aerodynamic(s))+
+        const auto moment=cross(s.point-s.joint,details?details->surfaces[i].aero:aerodynamic(s))+
                           cross(s.centroid-s.joint,ownThrust-s.kg*acceleration);
         const bool fin=s.normal!=Vec3{};
-        consider(fin?Member::fin:Member::mount,norm(moment)/(fin?420000.:5.5e6),s.group,s.copy);
+        const auto ratio=norm(moment)/(fin?420000.:5.5e6);
+        if (details) details->surfaces[i].ratio=ratio;
+        consider(fin?Member::fin:Member::mount,ratio,s.group,s.copy);
     }
     return result;
 }

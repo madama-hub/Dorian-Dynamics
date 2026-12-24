@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.35.1 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.36 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -33,6 +33,8 @@
 **Implemented in 0.16 through 0.25.** [Continuous flight](experiments/01-solar-system/CONTINUOUS-FLIGHT.md) adds configurable rockets, an adaptive globe, native Metal rendering, shared atmospheric equations, torque-controlled 3D ascent, automatic orbital handoff and terrain-aware return. The solar timeline used in the chase view is provisional. Opening the map or planner accepts the result. Format 7 stores the achieved state and impulses.
 
 **Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
+
+**Implemented in 0.36.** [The flight physics study](experiments/01-solar-system/PHYSICS36.md) defines the launch, Earth-fixed and inertial transforms. The spacecraft propagator accepts an optional second zonal harmonic. Orbital forecasts use the timeline’s exact step anchor and resolve executed impulses before advancing the same trajectory as flight. A rotating rigid first stage, attached-part heat and load states and a glide-calibrated wing model join the simulation. See [the next proposed vehicle experiments](design/KSP-STUDY.md#after-036).
 
 **Implemented in 0.35.1.** Each opaque part selects its own finish. Only the vegetation pass can discard leaf pixels. The atmospheric pass integrates extinction between two spherical boundaries. These calculations are for display. See the [model comparison](design/KSP-STUDY.md#comparing-the-flight-models-in-0351) for the separate physics limits.
 

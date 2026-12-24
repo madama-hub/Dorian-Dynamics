@@ -43,10 +43,11 @@ public:
     static constexpr std::array rates{1./1024,1./512,1./256,1./128,1./64,1./32,1./16,.125,.25,.5,1.,2.,4.,8.,16.,32.,64.,128.,256.,512.};
 
     void place(Orbit orbit);
-    bool insertLaunch(perihelion::Tracer state, Ticks steps, int inclination=0);
+    bool insertLaunch(perihelion::Tracer state, Ticks steps, int inclination=0, bool rotating=false);
     bool finishReturn(double elapsedSeconds);
     void removeFlight();
     void seekInsertion();
+    CoastArc forecast() const;
     Prediction predict(Maneuver maneuver) const;
     std::optional<Maneuver> circularizeAtApsis(bool apogee) const;
     bool execute(Maneuver maneuver);

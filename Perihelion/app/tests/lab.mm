@@ -222,7 +222,7 @@ void cockpit() {
     d.perform(A::orbitMission);
     check(a.ascent.has_value(),"Cockpit pad");
     d.perform(A::groundLaunch);
-    missionView::advance(a,269s);
+    missionView::advance(a,285s);
     check(a.orbitalPilot(),"No orbital control");
     a.orbital->rateIndex=0;
     click({122,92},A::toggleRcs);

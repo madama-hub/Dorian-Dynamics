@@ -20,7 +20,7 @@ struct Frame {
     int scale=4;
     Kind kind=Kind::none;
     std::string bytes;
-    bool recoveryFields=true;
+    bool recoveryFields=true,physics36=true;
 };
 struct Data {
     Tick launchTicks=0;

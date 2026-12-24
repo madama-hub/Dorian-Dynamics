@@ -64,6 +64,13 @@ struct TankState {
 
 struct RocketBody {
     using Vec3=perihelion::Vec3;
+    // Optional output from the common force pass. Entry zero is the
+    // core, with one entry per attached physical copy thereafter.
+    struct Reaction { Vec3 aero; double ratio; };
+    struct Reactions {
+        std::array<Reaction,1+8*maxAttachments> surfaces;
+        double gimbal;
+    };
     static constexpr double gimbalLimit=6, gimbalRate=24, pivot=1.5; // deg, deg/s, m
     struct Surface {
         Vec3 point;
@@ -82,7 +89,7 @@ struct RocketBody {
     Vec3 acceleration(Vec3 torque,Vec3 omega) const;
     bool advanceSlosh(Slosh& slosh,double dt,Vec3 specific,Vec3 omega,Vec3 alpha);
     RocketLoads loads(double thrust,double density,Vec3 airVelocity,Vec3 omega={},
-                      Deflection deflection={},double dragFactor=1.) const;
+                      Deflection deflection={},double dragFactor=1.,Reactions* details=nullptr) const;
 };
 
 struct Rocket {

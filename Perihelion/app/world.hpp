@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mesh.hpp"
+#include "booster.hpp"
 
 namespace viewer::world {
 using three::Color;
@@ -26,7 +27,7 @@ struct Location {
 double radius(int body);
 // Surveyed on the +Y equatorial departure from Sage Flats. This site is
 // fixed in world coordinates irrespective of the selected rocket or pilot.
-inline constexpr double downrangeMetres=621700., apronHeight=337., apronRadius=12.;
+inline constexpr double downrangeMetres=solar::Booster::padRange, apronHeight=337., apronRadius=12.;
 V downrangeUp();
 double padDistance(V earthRelative);
 Color surfaceColor(int body,V unitNormal);

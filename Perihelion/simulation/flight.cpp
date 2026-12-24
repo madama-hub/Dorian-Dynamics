@@ -1,4 +1,5 @@
 #include "solar.hpp"
+#include "earth.hpp"
 
 #include <algorithm>
 #include <numbers>
@@ -42,14 +43,14 @@ using Ticks=Timeline::Ticks;
 // impulse splits a step, start the next segment at the same offset in that
 // drift. Use relative coordinates to avoid adding metres to SSB distances.
 perihelion::Tracer segment(perihelion::Tracer probe,const perihelion::Simulation& world,
-                            double offset,double seconds) {
+                            double offset,double seconds,bool zonal) {
     if (seconds==0 || norm(probe.position)<=earthRadius) return probe;
-    if (!offset) return coast(probe,world.bodies(),earthIndex,seconds,flightSubsteps,earthRadius);
+    if (!offset) return coast(probe,world.bodies(),earthIndex,seconds,flightSubsteps,earthRadius,zonal?earth::figure:perihelion::ZonalGravity{});
     auto sources=world.bodies();
     const auto earth=sources[earthIndex];
     for (auto& b:sources)
         b.position=(b.position-earth.position)+offset*(b.velocity-earth.velocity);
-    return coast(probe,sources,earthIndex,seconds,flightSubsteps,earthRadius);
+    return coast(probe,sources,earthIndex,seconds,flightSubsteps,earthRadius,zonal?earth::figure:perihelion::ZonalGravity{});
 }
 
 auto after(const std::vector<Burn>& burns,Ticks time) {
@@ -103,13 +104,60 @@ perihelion::Tracer Flight::sample(const perihelion::Simulation& world,Ticks thro
         auto it=after(burns,world.steps()*full);
         for (;it!=burns.end() && it->step==world.steps() &&
              it->fraction<=through && it->fraction<=cutoff;++it) {
-            probe=segment(probe,world,seconds(cursor),seconds(it->fraction-cursor));
+            probe=segment(probe,world,seconds(cursor),seconds(it->fraction-cursor),zonal);
             if (norm(probe.position)<=earthRadius) return probe;
             probe.velocity=probe.velocity+it->deltaV;
             cursor=it->fraction;
         }
     }
-    return segment(probe,world,seconds(cursor),seconds(through-cursor));
+    return segment(probe,world,seconds(cursor),seconds(through-cursor),zonal);
+}
+
+namespace {
+CoastArc trace(perihelion::Simulation world,perihelion::Tracer probe,
+               const Flight* history,Timeline::Ticks fraction) {
+    CoastArc result;
+    const auto dt=world.step_seconds(),mu=world.bodies()[earthIndex].mu;
+    const auto r=norm(probe.position),v=norm(probe.velocity);
+    if (r<=earthRadius) return result;
+    // Use the osculating period only to bound work. Never close the line
+    // artificially or force either apsis to lie on a fitted ellipse.
+    const double invA=2/r-v*v/mu;
+    const double duration=invA>0?std::min(double(day),2*std::numbers::pi/
+        std::sqrt(mu*invA*invA*invA)):double(day);
+    const auto n=std::min<unsigned>(Timeline::perDay,
+        unsigned(std::ceil(duration/dt+double(fraction)/Timeline::ticksPerStep)));
+    result.path.reserve(n+1);
+    result.path.push_back(probe.position);
+    double previous=r;
+    for (unsigned i=0;i<n;++i) {
+        // Resume from the authoritative pre-fraction anchor. Restarting RK4
+        // at the displayed state would introduce an extra step subdivision.
+        if (i==0 && history && fraction)
+            probe=history->sample(world,Timeline::ticksPerStep,fraction);
+        else probe=segment(probe,world,0,dt,!history || history->zonal);
+        world.step();
+        const auto radius=norm(probe.position);
+        if (i>0) {
+            const double last=norm(result.path[i-1]);
+            if (previous>last && previous>=radius && !result.ap) result.ap=result.path.back();
+            if (previous<last && previous<=radius && !result.pe) result.pe=result.path.back();
+        }
+        result.path.push_back(probe.position);
+        previous=radius;
+        if (radius<=earthRadius) { result.impact=true; break; }
+    }
+    return result;
+}
+}
+
+CoastArc coastArc(perihelion::Tracer state,const perihelion::Bodies& bodies) {
+    return trace(perihelion::Simulation(bodies,double(day)/Timeline::perDay),state,nullptr,0);
+}
+
+CoastArc Timeline::forecast() const {
+    if (!run_.inFlight() || run_.flight_->landed()) return {};
+    return trace(run_.current_,displayCraft(),&*run_.flight_,now_%ticksPerStep);
 }
 
 void Timeline::branchFlight() {
@@ -174,7 +222,7 @@ Prediction Timeline::predict(Maneuver m) const {
     result.approach.reserve(1+m.delaySteps);
     result.approach.push_back(probe.position);
     for (int i=0;i<m.delaySteps;++i) {
-        probe=i==0 && part?run_.flight_->sample(world,ticksPerStep,part):segment(probe,world,0,dt);
+        probe=i==0 && part?run_.flight_->sample(world,ticksPerStep,part):segment(probe,world,0,dt,run_.flight_->zonal);
         world.step();
         result.approach.push_back(probe.position);
         if (norm(probe.position)<=earthRadius) {
@@ -195,7 +243,7 @@ Prediction Timeline::predict(Maneuver m) const {
         const double offset=dt*double(cursor)/ticksPerStep;
         const double remaining=cursor?dt*double(ticksPerStep-cursor)/ticksPerStep:dt;
         const double seconds=std::min(remaining,horizon-t);
-        probe=segment(probe,world,offset,seconds);
+        probe=segment(probe,world,offset,seconds,run_.flight_->zonal);
         if (seconds==remaining) world.step();
         t+=seconds;
         cursor=0;
@@ -226,7 +274,7 @@ std::optional<Maneuver> Timeline::circularizeAtApsis(bool apogee) const {
     for (int k=1;k<=int(limitSteps);++k) {
         const auto previous=state;
         state=k==1 && part?run_.flight_->sample(world,ticksPerStep,part):
-                            segment(state,world,0,world.step_seconds());
+                            segment(state,world,0,world.step_seconds(),run_.flight_->zonal);
         if (norm(state.position)<=earthRadius) break;
         const double a=radial(previous), b=radial(state);
         if (apogee ? a>=0 && b<0 : a<=0 && b>0) {

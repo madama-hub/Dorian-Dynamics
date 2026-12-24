@@ -1,6 +1,8 @@
 # Perihelion
 
-**0.35.1 · Rendering a flight from the pad to orbit**
+**0.36 · Launch, recover and predict the orbit**
+
+[Follow a reference flight](experiments/01-solar-system/PHYSICS36.md) from a rotating launchpad. **/** shows the hottest attached part and highest load fraction during ascent. The booster steers with moving grid fins, engine gimbal and propellant-limited jets. [See how the aircraft drag model compares with measured glides](experiments/01-solar-system/AERO36.md).
 
 [Fly the stock rocket and measure frame times](experiments/01-solar-system/GRAPHICS.md). In the chase view the Earth, clouds, vehicle and plume share a camera. On a Mac with Metal, the camera can pass through volumetric clouds. Trees and rocks cast local shadows. Vehicle finishes distinguish paint, metal, glazing and rubber. The CPU path uses a simpler lighting model.
 
@@ -15,7 +17,7 @@ Double-click **Perihelion.app** or run `open -n Perihelion/Perihelion.app` from 
 - **W** opens the rocket hangar. Pick a Crew, Survey or Cargo module and build the stages below it.
 - **A** opens the aircraft hangar. Select a fuselage, wing, jet, landing gear, tank and tail. Press **Return** twice to roll out and take off. Press **⌘S** inside the hangar to save a `.periplane`.
 - **M** opens the tracking station. Double-click a planet to follow it. The planetary epoch is noon TDB on 1 January 2000. **Esc** returns to the center.
-- During a flight **M** switches between the 3D vehicle and its live Earth map. The gold curve predicts unpowered motion under Earth's gravity alone. Flight continues until you pause.
+- During a flight **M** switches between the 3D vehicle and its live Earth map. The mint path projects a gravity-only coast including Earth’s J₂ and the differential pull of the other bodies. Coral follows the booster. Gold records the ascent. Flight continues until you pause.
 
 [Compare a 3° pitch disturbance with and without SAS](experiments/01-solar-system/DYNAMICS.md). From the repository root run `open -n Perihelion/Perihelion.app --args --dynamics` or press **T** then **D** in either hangar. In flight **T** changes stabilization mode. On a rocket **/** shows local air and engine readings and **Option–Tab** follows passive debris when a recoverable stage is present.
 

@@ -1,6 +1,7 @@
 #include "ascent.hpp"
 #include "atmosphere.hpp"
 #include "solar.hpp"
+#include "earth.hpp"
 
 #include <algorithm>
 #include <numbers>
@@ -17,12 +18,18 @@ constexpr double g0=9.81, turnAngle=71.; // m/s², degrees
 constexpr double rad=std::numbers::pi/180.;
 
 double dot(Vec3 a, Vec3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
-double pitch(double t) {
+double pitch(double t,double plane) {
     if (t<=turnTime) return turnAngle*std::clamp((t-12)/(turnTime-12),0.,1.);
-    return turnAngle+(90.-turnAngle)*std::min(1.,(t-turnTime)/180.);
+    // Earth's eastward spin subtracts from westbound inertial speed.
+    // Loft slightly during the upper-stage turn to retain climb while
+    // building transverse speed. The trim and its slope vanish at both ends.
+    const double u=std::min(1.,(t-turnTime)/180.);
+    const double west=std::max(0.,-std::cos(plane*rad));
+    const double trim=std::sin(std::numbers::pi*u);
+    return turnAngle+(90.-turnAngle)*u-2.*west*trim*trim;
 }
 
-// Up, east, north in the inertial axes, including flights out of the xy plane.
+// Up, east, north in the rotating launch axes, including flights out of the xy plane.
 Quaternion horizon(Vec3 p) {
     const double lon=std::atan2(p.y,p.x), lat=std::atan2(p.z,std::hypot(p.x,p.y));
     return Quaternion::fromRotation({0,0,lon})*Quaternion::fromRotation({0,-lat,0});
@@ -30,8 +37,9 @@ Quaternion horizon(Vec3 p) {
 // Specific force is what an onboard accelerometer measures. Gravity
 // contributes to the trajectory, but drops out of the measured g load.
 RocketLoads bodyLoads(const RocketBody& body,const Attitude& pose,double thrust,double density,
-                      Vec3 v,Deflection angles,double dragFactor,Vec3 centerShift={}) {
-    auto f=body.loads(thrust,density,pose.orientation.conjugate().rotate(v),pose.omega,angles,dragFactor);
+                      Vec3 v,Deflection angles,double dragFactor,Vec3 centerShift={},
+                      RocketBody::Reactions* details=nullptr) {
+    auto f=body.loads(thrust,density,pose.orientation.conjugate().rotate(v),pose.omega,angles,dragFactor,details);
     // First-order shift of the mass center changes the external force arms.
     f.thrustMoment=f.thrustMoment-rotation::cross(centerShift,f.thrustForce);
     f.aeroMoment=f.aeroMoment-rotation::cross(centerShift,f.aeroForce);
@@ -151,10 +159,6 @@ void slew(Deflection& d,Vec3 desired,double authority,double seconds) {
     d.gimbalY+=step*dy;
     d.gimbalZ+=step*dz;
 }
-Vec3 gravity(Vec3 position) {
-    const auto r=norm(position);
-    return (-initial[earthIndex].state.mu/(r*r*r))*position;
-}
 } // namespace
 
 void FlexJoint::advance(double h,double pitchMoment,double yawMoment,double pitchInertia,double yawInertia) {
@@ -180,6 +184,8 @@ Ascent::Ascent(Rocket rocket) : design(std::move(rocket)) {
 
 void Ascent::attach(int index) {
     active=index;
+    if (active) parts.retain(design,active);
+    else parts.reset(design,0);
     deflection={}; // The next stage has its own centered engine cluster.
     for (int k=0;k<active;++k) joints[k]={};
     const auto k=criticalJoint();
@@ -237,7 +243,7 @@ void Ascent::readAngles() {
     tilt=std::atan2(nose.x,nose.y)/rad;
     yaw=std::asin(std::clamp(-nose.z,-1.,1.))/rad;
     roll=std::atan2(-east.z,south.z)/rad;
-    if (autopilot) pitchTarget=pitch(seconds());
+    if (autopilot) pitchTarget=pitch(seconds(),planeDegrees);
 }
 
 double Ascent::angularRate() const { return norm(attitude.omega)/rad; }
@@ -248,7 +254,7 @@ void Ascent::setAutopilot(bool enabled) {
     sas=SAS::hold;
     stick={};
     pitchRate=yawRate=rollRate=0;
-    pitchTarget=enabled?pitch(seconds()):tilt;
+    pitchTarget=enabled?pitch(seconds(),planeDegrees):tilt;
     yawTarget=enabled?0:yaw;
     rollTarget=enabled?0:roll;
     if (enabled) throttle=1;
@@ -312,19 +318,24 @@ void Ascent::setGimbal(bool enabled) {
 
 RocketLoads Ascent::loads() const {
     if (!design.valid()) return {};
-    const auto b=body();
+    return loadDetails(body(),nullptr);
+}
+
+RocketLoads Ascent::loadDetails(const RocketBody& b,RocketBody::Reactions* details) const {
     Vec3 shift{};
     for (int i=active;i+1<int(design.stages.size());++i)
         if (joints[i].angle()>0) shift=shift+flexShift(joints[i],design.body(i+1,1,rcsUsed()),b.mass);
     return bodyLoads(b,attitude,thrust,atmosphere::density(altitude()),state.velocity,deflection,
-                     atmosphere::dragFactor(mach()),shift);
+                     atmosphere::dragFactor(mach()),shift,details);
 }
 
 void Ascent::refreshLoads() {
-    const auto f=loads();
+    const auto b=body();
+    RocketBody::Reactions details;
+    const auto f=loadDetails(b,&details);
     load=norm(f.thrustForce+f.aeroForce+jets.force)/(mass()*g0);
     if (done()) return;
-    stress=f.stress;
+    stress=parts.evaluate(*this,b,f,details);
     if (joint.ratio()>stress.ratio) stress={Member::stage,joint.ratio()};
     if (stress.failed()) {
         fail(Failure::structure);
@@ -348,7 +359,7 @@ Attitude Ascent::turn(RocketBody body,Vec3 midV,double density,double dragFactor
             const auto v=state.velocity+(2*future/dt)*(midV-state.velocity);
             return horizon(speed()>2?v:state.position)*Quaternion::fromRotation({rad*rollTarget,0,0});
         }
-        const double degrees=autopilot?pitch(seconds()+future):pitchTarget;
+        const double degrees=autopilot?pitch(seconds()+future,planeDegrees):pitchTarget;
         return horizon(state.position+future*state.velocity)
               *Quaternion::fromRotation({0,0,rad*degrees})
               *Quaternion::fromRotation({0,-rad*yawTarget,0})
@@ -476,6 +487,13 @@ void Ascent::fail(Failure code) {
         if (stress.member==Member::mount) reason="Side mount bending limit exceeded";
         if (stress.member==Member::stage) reason=joint.failed()?"Interstage joint failed":"Stage drag limit exceeded";
         if (stress.member==Member::engine) reason="Gimbal frame overload";
+        const auto* part=parts.critical();
+        if (!joint.failed() && part && part->usage()>=1.) {
+            if (part->temperature>=part->limit) reason="Part temperature limit exceeded";
+            else if (part->kind==PartReading::Kind::joint) reason="Interstage joint failed";
+            else if (part->kind==PartReading::Kind::tank) reason="Tank wall overloaded";
+            else if (part->kind==PartReading::Kind::module) reason="Payload structure overloaded";
+        }
     }
 }
 
@@ -521,7 +539,7 @@ void Ascent::step() {
     // change and any separation are reflected on the next step.
     const auto body=design.body(active,(stageFuel()-.5*used)/design.stageCapacity(active),rcsUsed(),slosh);
     // Explicit midpoint for position, velocity and the decreasing burn mass.
-    const auto acceleration=gravity(r)+specificForce(r,v,m,thrust,attitude,body,deflection);
+    const auto acceleration=earth::rotatingAcceleration(r,v,planeDegrees)+specificForce(r,v,m,thrust,attitude,body,deflection);
     const auto midR=r+(.5*dt)*v, midV=v+(.5*dt)*acceleration;
     const auto before=attitude;
     const auto oldDeflection=deflection;
@@ -551,7 +569,7 @@ void Ascent::step() {
     if (debris.moving()) debris.advance(dt,*this);
     if (booster.active()) booster.advance(dt,design,planeDegrees,terrain);
     r=r+dt*midV+(.5*dt/meanMass)*jetImpulse;
-    v=v+dt*(gravity(midR)+force);
+    v=v+dt*(earth::rotatingAcceleration(midR,midV,planeDegrees)+force);
     fuel=std::max(reserve,fuel-used);
     ++steps;
     readAngles();
@@ -559,12 +577,15 @@ void Ascent::step() {
     dynamicPressure=atmosphere::pressure(altitude(),speed());
     peakQ=std::max(peakQ,dynamicPressure);
     const auto flux=atmosphere::heating(altitude(),speed(),1.);
-    heatLoad+=.5*(heatRate+flux)*dt;
+    const double meanFlux=.5*(heatRate+flux);
+    heatLoad+=meanFlux*dt;
+    const bool overheated=parts.heat(dt,meanFlux,air.temperature,air.density,
+                                     midPose.orientation.conjugate().rotate(midV),thrust/body.power);
     heatRate=flux;
     peakHeatRate=std::max(peakHeatRate,heatRate);
 
     const auto radius=norm(r);
-    const auto transverse=norm(v-(radialSpeed()/radius)*r);
+    const auto transverse=norm(earth::inertialVelocity(state,planeDegrees)-(radialSpeed()/radius)*r);
     const auto mu=initial[earthIndex].state.mu;
     const double elevation=terrain && altitude()<15000 ?
         terrain(launchFrame((1/radius)*r,planeDegrees)):0;
@@ -572,9 +593,17 @@ void Ascent::step() {
     // Preserve that event even if the same tick reaches burnout or impact.
     if (joint.failed()) {
         stress={Member::stage,joint.ratio()};
+        const int broken=criticalJoint();
+        for (auto& p:parts.nodes)
+            if (p.kind==PartReading::Kind::joint && p.stage==broken)
+                p.ratio=joint.ratio()/p.strength();
         fail(Failure::structure);
         debris.fracture(*this);
         if (steps%hz) path.push_back(r);
+    }
+    else if (overheated) {
+        // Check the outgoing hardware before automatic staging can discard it.
+        refreshLoads();
     }
     else if (altitude()<=elevation) {
         r=((earthRadius+elevation)/radius)*r;
@@ -601,10 +630,13 @@ void Ascent::step() {
 
 void Ascent::circularize() {
     const auto radius=norm(state.position);
-    const auto tangent=state.velocity-(radialSpeed()/radius)*state.position;
+    // Burn in the inertial frame. The velocity increment can be applied
+    // directly to the rotating state since position does not change.
+    const auto inertial=earth::inertialVelocity(state,planeDegrees);
+    const auto tangent=inertial-(radialSpeed()/radius)*state.position;
     if (norm(tangent)<1) return fail(Failure::transverse);
     const auto target=(std::sqrt(initial[earthIndex].state.mu/radius)/norm(tangent))*tangent;
-    const auto impulse=target-state.velocity;
+    const auto impulse=target-inertial;
     const auto dv=norm(impulse);
     const auto exhaust=design.stageExhaustSpeed(active,atmosphere::sample(altitude()).pressure);
     const auto needed=-mass()*std::expm1(-dv/exhaust);

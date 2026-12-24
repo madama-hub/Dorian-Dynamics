@@ -50,7 +50,7 @@ void pilotFrame(Display& d,int frame) {
         d.perform(Action::exitGround);
         d.perform(Action::orbitMission);
         d.perform(Action::groundLaunch);
-        missionView::advance(a,825s);
+        missionView::advance(a,1110s);
         if (!a.orbitalPilot()) throw std::runtime_error("Orbital controls unavailable");
         a.orbital->rateIndex=1;
         d.perform(Action::toggleRcs);

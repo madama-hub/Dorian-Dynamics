@@ -1,4 +1,6 @@
 #include "landscape.hpp"
+#include "flight_map.hpp"
+#include "earth.hpp"
 #include "models.hpp"
 #include "gpu.hpp"
 #include "effects.hpp"
@@ -122,7 +124,7 @@ Frame frame(const Atlas& a) {
         f.pose=f.rigid(s.state.position,s.attitude.orientation,s.planeDegrees);
     } else if (a.entry && !(a.orbital && a.entry->phase==solar::EntryFlight::Phase::ready)) {
         const auto& e=*a.entry;
-        f.locate(e.state);
+        f.locate(solar::earth::fixed(e.state,e.epoch+e.seconds()));
         f.time=e.seconds();
         f.canopyOpen=e.phase==solar::EntryFlight::Phase::chute?e.canopyFraction():0;
         f.size=6+15*std::min(1.,f.canopyOpen*3.);
@@ -135,14 +137,15 @@ Frame frame(const Atlas& a) {
         f.pose.y={std::sin(angle), std::cos(angle),0};
     } else if (a.orbital) {
         const auto& o=*a.orbital;
-        const auto state=o.time.displayCraft();
+        const auto state=solar::earth::fixed(o.time.displayCraft(),o.time.flightSeconds());
         f.locate(state);
         f.time=o.seconds();
         if (o.vehicle) {
             f.rocket=&*o.vehicle;
             f.active=o.active;
             // The inclination rotation is already in the pilot quaternion.
-            f.pose=f.rigid(state.position,o.pilot.displayOrientation(),0);
+            const auto rotation=solar::Quaternion::fromRotation({0,0,-solar::earth::omega*o.time.flightSeconds()});
+            f.pose=f.rigid(state.position,rotation*o.pilot.displayOrientation(),0);
         } else {
             // A directly placed tracer has no physical attitude state.
             f.size=6;
@@ -444,8 +447,8 @@ void lowerStage(Renderer& buffer,const Frame& f) {
     const auto& s=f.rocket->stages.front();
     const auto& pose=f.lower;
     if (!f.onBooster && norm(pose.base-f.pose.base)>s.height()*1500) return;
-    // Only the plume is dynamic. No leg animation is sampled between
-    // the two contact states, even on rewind through deployment.
+    // Cache the barrel and legs. The fins and plume follow the actuators
+    // sampled at the simulation playhead, including during rewind.
     struct Geometry { std::optional<solar::Rocket> design; Mesh body; };
     static thread_local Geometry variants[2];
     auto& [design,body]=variants[b.legs?1:0];
@@ -455,29 +458,39 @@ void lowerStage(Renderer& buffer,const Frame& f) {
         spentStage(body,s);
         attached::stage(body,*f.rocket,0);
         legs(body,b.legs);
-        // Interstage rim, dark inner dome and four lattice fins.
+        // Interstage rim and dark inner dome.
         const auto length=s.height();
         body.cylinder({0,length-.21,0},{0,length+.035,0},2.18,2.18,0x293841,32);
         body.cylinder({0,length+.04,0},{0,length+.13,0},1.95,1.67,0x87919b,32);
-        for (int i=0;i<4;++i) {
+    }
+    Mesh panels;
+    const auto length=s.height();
+    for (int i=0;i<4;++i) {
             const V out{std::cos(i*90*rad),0,std::sin(i*90*rad)};
             const V axis{-out.z,0,out.x};
             const V root=V{0,length-1.6,0}+2.15*out;
+            const double angle=b.fins.x+axis.x*b.fins.z+axis.z*b.fins.y;
+            const auto chord=Hinge(root,out,angle/rad).rotate(axis);
             for (int k=-3;k<=3;++k) {
-                const V near=root+(.19*k)*axis;
-                body.beam(near,near+1.12*out,.037,0x2d3f49);
+                const V near=root+(.19*k)*chord;
+                panels.beam(near,near+1.12*out,.037,0x2d3f49);
                 const V bar=root+(.56+.18*k)*out;
-                body.beam(bar-.57*axis,bar+.57*axis,.033,0x3c505c);
+                panels.beam(bar-.57*chord,bar+.57*chord,.033,0x3c505c);
             }
-        }
     }
+    buffer.draw(panels,pose);
     if (b.clearance()<110) buffer.draw(body,pose,Paint::shadow);
     buffer.draw(body,pose);
     if (b.thrust>0) {
         Mesh flame;
         const double power=std::clamp(b.thrust/s.thrust(),0.,1.);
+        solar::Deflection def;
+        const double slope=norm(b.gimbal);
+        const double scale=slope>0?std::asin(std::min(1.,slope))/(rad*slope):0.;
+        def.gimbalY=b.gimbal.y*scale;
+        def.gimbalZ=b.gimbal.z*scale;
         for (int i=0;i<s.engines;++i)
-            plume(flame,bell(s,i),bellRadius(s),b.seconds(),power,b.clearance());
+            plume(flame,bell(s,i),bellRadius(s),b.seconds(),power,b.clearance(),def);
         if (!flame.faces.empty()) buffer.draw(flame,pose,Paint::exhaust);
         if (b.clearance()<65) {
             Mesh dust;
@@ -757,7 +770,8 @@ void draw(const Atlas& a,NSSize size) {
     const int w=std::max(1,int(size.width*scale)),h=std::max(1,int(size.height*scale));
     const auto lens=camera(a,f,w,h,scale);
     const auto& bodies=a.orbital?a.orbital->time.run().state().bodies():a.bodies();
-    const V solarDirection=normalized(bodies[0].position-bodies[f.place.body].position);
+    V solarDirection=normalized(bodies[0].position-bodies[f.place.body].position);
+    if (f.place.body==3) solarDirection=solar::earth::rotate(solarDirection,-flightMap::earthTime(a));
     const bool studio=a.assembling() || a.atCenter() || a.plane;
     auto sky=atmosphere(f.place,studio?normalized({-.5,.81,.38}):f.local(solarDirection));
     if (a.assembling()) { sky.air=0; sky.stars=0; }

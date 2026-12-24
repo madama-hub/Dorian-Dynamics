@@ -94,13 +94,18 @@ Sample sample(const Atlas& a) {
         s.status=part?(part->landed?@"At rest":@"Debris"):s.ready?@"Launchpad":f.done()?@"Flight ended":
                 f.waiting?@"Stage empty":f.phase==Rocket::Phase::coast?@"Coasting":
                 [NSString stringWithFormat:@"Stage %d",f.stage()];
-        if (f.done() && !f.success()) s.alert=[NSString stringWithUTF8String:f.reason];
+        if (f.done() && !f.success()) {
+            s.alert=[NSString stringWithUTF8String:f.reason];
+            if (const auto* p=f.parts.critical(); p && p->usage()>=1.)
+                s.alert=[NSString stringWithFormat:@"%s · %@",p->name().c_str(),
+                         p->temperature>=p->limit?@"Overheated":@"Overloaded"];
+        }
         else if (f.stress.ratio>.85) s.alert=[lab::member(f.stress) stringByAppendingString:@" load"];
         else if (f.jets.rcs && !f.jets.propellant) s.alert=@"RCS empty";
         else if (f.jets.saturation()>.999) s.alert=@"Wheel saturated";
     } else if (a.entry) {
         const auto& f=*a.entry;
-        s.planet(f.state.position,f.state.velocity); s.level(); s.altitude=f.height();
+        s.planet(f.state.position,f.airVelocity()); s.level(); s.altitude=f.height();
         s.ready=f.phase==solar::EntryFlight::Phase::ready; s.done=f.done(); s.paused=f.paused;
         s.time=f.seconds(); s.rate=f.rate;
         s.status=@[@"Return",@"Deorbit",@"Entry",@"Canopy",@"Landed",@"Impact"][int(f.phase)];
@@ -289,7 +294,7 @@ struct HUD {
                 else if (s.ready) {
                     button(A::bankLeft,NSMakeRect(x+8,top-15,37,30),@"−");
                     button(A::bankRight,NSMakeRect(x+179,top-15,37,30),@"+");
-                    if (paint) text(value(@"Inclination   %.0f°",a.launchInclination),x+112,top,12,white,.5);
+                    if (paint) text(value(@"Launch plane   %.0f°",a.launchInclination),x+112,top,12,white,.5);
                     top-=35;
                 } else item(A::toggleRcs,@"RCS",@"R",jets.rcs);
                 item(A::reset,@"Restart",@"");
@@ -306,14 +311,14 @@ struct HUD {
         }
         if (!a.flightData || !paint) return;
         // The entire instrument panel is optional, including its hit area.
-        const double ht=std::min(h-192.,booster?243.:a.plane?390.:craft?342.:a.orbitalPilot() || a.entry?200.:110.);
+        const double ht=std::min(h-192.,booster?303.:a.plane?390.:craft?389.:a.orbitalPilot() || a.entry?200.:110.);
         card(NSMakeRect(x,y-ht,224,ht));
         double rowY=y-22;
         auto row=[&](NSString* key,NSString* val, Color c=white) {
             if (rowY<y-ht+12) return;
             text(key,x+15,rowY,12,muted);
             text(val,x+209,rowY,12,c,1,true,0,true);
-            rowY-=a.plane?std::min(22.,(ht-54)/15.):22.;
+            rowY-=booster?std::min(22.,(ht-32)/12.):craft?std::min(22.,(ht-54)/15.):22.;
         };
         auto number=[&](NSString* name,NSString* fmt,double n) { row(name,value(fmt,n)); };
         if (booster) {
@@ -324,6 +329,9 @@ struct HUD {
             number(@"Vertical",@"%+.1f m/s",b.done()?b.contactVertical:s.climb);
             number(@"Lateral",@"%.1f m/s",b.done()?b.contactHorizontal:b.horizontalSpeed());
             number(@"Tilt",@"%+.1f°",b.tilt); number(@"Yaw",@"%+.1f°",b.yaw);
+            number(@"Body rate",@"%.1f°/s",norm(b.attitude.omega)/rad);
+            number(@"Gimbal",@"%.1f°",std::asin(std::min(1.,norm(b.gimbal)))/rad);
+            number(@"Fin angle",@"%.1f°",norm(b.fins)/rad);
             number(@"Thrust",@"%.1f kN",b.thrust*.001);
             number(@"Mass",@"%.0f kg",b.mass());
             number(@"Fuel",@"%.0f kg",b.fuel);
@@ -376,6 +384,12 @@ struct HUD {
             auto& f=*a.ascent;
             number(@"Load",@"%.1f g",f.load);
             number(@"Heating",@"%.1f kW/m²",f.heatRate*.001);
+            if (const auto* p=f.parts.hottest())
+                row([NSString stringWithUTF8String:p->name().c_str()],value(@"%.0f K",p->temperature),
+                    p->temperature>.85*p->limit?gold:white);
+            if (const auto* p=f.parts.critical())
+                row([NSString stringWithUTF8String:p->name().c_str()],value(@"%.0f%% load",100*p->ratio),
+                    p->ratio>.85?gold:white);
             number(@"Thrust",@"%.1f kN",f.thrust*.001);
             number(@"Isp",@"%.0f s",f.isp()); number(@"Structure",@"%.0f%%",100*f.stress.ratio);
             NSMutableString* angles=[NSMutableString string];

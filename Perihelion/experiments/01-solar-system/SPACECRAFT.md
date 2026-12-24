@@ -2,6 +2,8 @@
 
 [Map controls](../../app/README.md) · [Solar System model](LUNAR.md) · [Snapshots](../../app/TIMELINE.md) · [Source tour](../../../STRUCTURE.md)
 
+**Historical model.** The measurements below use spherical Earth gravity through 0.35.1. The [0.36 experiment](PHYSICS36.md) adds J₂ and ground rotation. The current one-day test still computes the former point-mass control in DOP853. Its production and step-refinement columns now include J₂. The live map draws the integrated coast.
+
 ## Two experiments to try
 
 Press **C** on the Solar System map. Time holds while you choose a circular starting orbit. The mint curve is the orbit. The thin blue curve shows a circle in the reference plane when the two planes differ. Drag the camera to see the tilt. Earth and the orbit share a physical scale in this view. The spacecraft icon is enlarged and aligned with projected velocity. A dashed arc and a ring marked **far** let you track it behind Earth.

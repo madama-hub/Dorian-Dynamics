@@ -1,5 +1,6 @@
 #include "aircraft.hpp"
 #include "atmosphere.hpp"
+#include "polar.hpp"
 #include "stability.hpp"
 
 #include <algorithm>
@@ -694,25 +695,26 @@ struct Loads {
         lift+=dot(tailForce,normal);
         resistance(g.tail,tails[d.tail].dragArea+k*(.014*horizontal*horizontal+.028*lateral*lateral));
         load(Member::tail,norm(cross(g.tail-g.body,tailForce))/(110000*k));
-        auto panel=[&](V at,V span,double area,double flap) {
+        auto panel=[&](V at,V span,double area,double aspect,double flap) {
             const auto n=cross(span,wind);
             const auto alpha=std::atan2(n.x,wind.x);
             const auto linear=zeroLiftBias*span.z+wing.slope*alpha+.014*flap;
             const double maxLift=wing.maxLift+.011*flap;
             const double excess=std::max(0.,std::abs(linear)-maxLift);
             const double cl=limit(linear,maxLift)/(1.+.8*excess);
-            const double induced=wing.area/(std::numbers::pi*.8*wing.span*wing.span);
-            const double cd=.018+induced*cl*cl+.16*std::min(excess,5.)+.00008*flap*flap;
+            const aero::Polar polar{.018,aspect};
+            const double flow=dot(n,n);
+            const double cd=polar.drag(cl,flow,.16*std::min(excess,5.)+.00008*flap*flap);
             // |span × wind|² accounts for the velocity component across
             // the span. The lift vector stays perpendicular to the flow.
-            const auto f=(q*area*cl*norm(n))*n;
+            const auto f=(q*area*cl*std::sqrt(flow))*n;
             apply(at,f);
             lift+=dot(f,normal);
             resistance(at,area*cd);
-            stalled|=excess>0;
+            stalled|=excess>0 && q*flow>0;
             return f;
         };
-        const V main=panel(g.wing,{0,0,1},wing.area,u.flap);
+        const V main=panel(g.wing,{0,0,1},wing.area,wing.span*wing.span/wing.area,u.flap);
         // The extra flap loading acts aft of the clean quarter chord.
         const double chord=wing.area/wing.span;
         const double flapLoad=.014*u.flap*q*wing.area*norm(normal);
@@ -734,7 +736,12 @@ struct Loads {
         for (int i=0;i<g.count;++i) {
             const auto& p=g.mounts[i];
             const V before=force;
-            if (p.kind==PartKind::wing) panel(p.at,p.span,6.,0.);
+            if (p.kind==PartKind::wing) {
+                // Treat the fuselage as a reflection plane for one tapered
+                // half-wing. Its span is 12/(2.6+1.1) m and area is 6 m².
+                constexpr double b=12./3.7;
+                panel(p.at,p.span,6.,2*b*b/6.,0.);
+            }
             resistance(p.at,p.kind==PartKind::wing?.03:p.kind==PartKind::jet?.095:.055);
             // Jet thrust is already in the aggregate thrust above.
             local[i]=force-before+V{partThrust(p.kind)*thrust/g.c.power,0,0};

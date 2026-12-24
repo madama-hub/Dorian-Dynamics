@@ -3,6 +3,7 @@
 #include "lunar.hpp"
 #include "world.hpp"
 #include "flight_map.hpp"
+#include "earth.hpp"
 
 #include <numbers>
 
@@ -371,7 +372,7 @@ std::vector<Marker> layout(const Atlas& a,const View& v,NSSize size) {
 
 // Intersect the actual sphere in eye space. Only sample the visible frame,
 // even when the horizon extends many screen widths beyond the window.
-void planet(const View& v,const Marker& m,Vec3 center,Vec3 sun,NSRect viewport) {
+void planet(const View& v,const Marker& m,Vec3 center,Vec3 sun,NSRect viewport,double time) {
     const double r=world::radius(m.id);
     // Exact tangent extents along the camera axes let the halo fit even
     // off-center. Intersect with the viewport before sizing the pixel buffer.
@@ -412,7 +413,19 @@ void planet(const View& v,const Marker& m,Vec3 center,Vec3 sun,NSRect viewport) 
     }
     static thread_local std::vector<unsigned char> data;
     data.assign(4*w*h,0);
-    shadeMap(v,m.id,center,sun,r,{NSMinX(rect),NSMaxY(rect),NSWidth(rect),NSHeight(rect),data.data(),w,h});
+    // Rotate the sampling axes once per frame instead of rotating every
+    // texture lookup. Project the markers in inertial coordinates as usual.
+    auto rotatedView=v;
+    if (m.id==earth) {
+        auto body=[&](Vec3 p){return solar::earth::rotate(p,-time);};
+        rotatedView.eye=body(v.eye-center);
+        rotatedView.right=body(v.right);
+        rotatedView.up=body(v.up);
+        rotatedView.forward=body(v.forward);
+        center={};
+        sun=body(sun);
+    }
+    shadeMap(rotatedView,m.id,center,sun,r,{NSMinX(rect),NSMaxY(rect),NSWidth(rect),NSHeight(rect),data.data(),w,h});
     auto rgb=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     auto bitmap=CGBitmapContextCreate(data.data(),w,h,8,4*w,rgb,kCGImageAlphaPremultipliedLast);
     auto image=CGBitmapContextCreateImage(bitmap);
@@ -487,7 +500,7 @@ void draw(const Atlas& a,const View& v,NSSize size) {
         const double radius=world::radius(m.id);
         const auto real=v.focal*radius/std::sqrt(std::max(1.,z*z-radius*radius));
         if (m.near || (r>16 && real>=r-.01))
-            planet(v,m,b[m.id].position,m.id?unit(b[0].position-b[m.id].position):Vec3{},boxRect);
+            planet(v,m,b[m.id].position,m.id?unit(b[0].position-b[m.id].position):Vec3{},boxRect,flightMap::earthTime(a));
         else if (m.id==earth || m.id==moon) {
             drawBody(v,{m.p,r*z/v.focal,r,0,m.id==earth?Surface::earth:Surface::moon,
                         unit(b[0].position-b[m.id].position)},b[m.id].position,size);

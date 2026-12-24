@@ -1,5 +1,6 @@
 #include "debris.hpp"
 #include "ascent.hpp"
+#include "earth.hpp"
 #include "atmosphere.hpp"
 
 #include <algorithm>
@@ -16,11 +17,6 @@ double dot(V a,V b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
 
 void require(bool ok) {
     if (!ok) throw std::invalid_argument("Invalid rocket debris state.");
-}
-
-V gravity(V p) {
-    const double r=norm(p);
-    return (-initial[earthIndex].state.mu/(r*r*r))*p;
 }
 
 // A finite cylinder, including both end rims. Sample the terrain below each
@@ -43,9 +39,10 @@ double clearance(const Fragment& p,const Ascent& a) {
 // Gravity kick, dissipative drift, gravity kick. Freeze the air sample and
 // projected area at the midpoint. For dv/dt = -k |v| v, the exact damping
 // factor is 1/(1+k |v0| dt), so a light fin cannot reverse in dense air.
-Fragment drift(const Fragment& p,double dt) {
+Fragment drift(const Fragment& p,double dt,double plane) {
     Fragment out=p;
-    const auto v=p.state.velocity+(.5*dt)*gravity(p.state.position);
+    const auto halfKick=(.5*dt)*earth::rotatingAcceleration(p.state.position,p.state.velocity,plane);
+    const auto v=p.state.velocity+halfKick;
     const double speed=norm(v);
     const auto air=atmosphere::sample(norm(p.state.position+(.5*dt)*v)-earthRadius);
     const auto half=p.orientation*Quaternion::fromRotation((.5*dt)*p.omega);
@@ -56,7 +53,10 @@ Fragment drift(const Fragment& p,double dt) {
     const double u=dt*k*speed;
     const double scale=u>1e-9?std::log1p(u)/u:1.-.5*u;
     out.state.position=p.state.position+(dt*scale)*v;
-    out.state.velocity=(1./(1.+u))*v+(.5*dt)*gravity(out.state.position);
+    // Coriolis depends on velocity. Predict the end velocity to first
+    // order for the second half-kick to retain second-order accuracy.
+    const auto damped=(1./(1.+u))*v;
+    out.state.velocity=damped+(.5*dt)*earth::rotatingAcceleration(out.state.position,damped+halfKick,plane);
     // Reduced-order tumble. Spin is inherited at release and decays with
     // aerodynamic damping. No random torques or frame-time dependence.
     out.omega=(1./(1.+.45*u))*p.omega;
@@ -66,12 +66,12 @@ Fragment drift(const Fragment& p,double dt) {
 }
 
 void tick(Fragment& p,double dt,const Ascent& a) {
-    auto next=drift(p,dt);
+    auto next=drift(p,dt,a.planeDegrees);
     if (next.altitude()<=15000 && clearance(next,a)<=0) {
         double lo=0,hi=dt;
         for (int i=0;i<28;++i) {
             const double mid=.5*(lo+hi);
-            const auto trial=drift(p,mid);
+            const auto trial=drift(p,mid,a.planeDegrees);
             if (clearance(trial,a)>0) lo=mid;
             else { hi=mid; next=trial; }
         }
@@ -165,7 +165,8 @@ void DebrisField::fracture(Ascent& a) {
         loose=basePiece(a,k,Kind::engines,stage.engines*engines[stage.engine].mass,2.,2.,partCenter);
         release={-3.,0,0};
     } else {
-        const int split=a.joint.failed()?a.criticalJoint():k;
+        const auto* part=a.parts.critical();
+        const int split=a.joint.failed()?a.criticalJoint():(part && part->usage()>=1.?part->stage:k);
         const V local=upperCenter(a,split+1);
         loose=basePiece(a,split+1,Kind::upper,d.mass(split+1)-a.rcsUsed(),d.height(split+1),2.2,local);
         V tip=a.state.position;

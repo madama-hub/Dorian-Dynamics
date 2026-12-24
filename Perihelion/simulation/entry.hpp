@@ -1,6 +1,6 @@
 #pragma once
 
-#include "flight.hpp"
+#include "earth.hpp"
 #include <algorithm>
 #include <chrono>
 
@@ -20,6 +20,7 @@ struct EntryFlight {
     Phase phase=Phase::ready;
     Maneuver burn{0,0,0,0};
     perihelion::Tracer state;
+    double epoch=0; // inertial seconds at the deorbit burn
     double load=0, peakLoad=0, dynamicPressure=0, peakQ=0;
     double heatRate=0, peakHeatRate=0, heatLoad=0; // W/m², W/m², J/m²
     double (*terrain)(perihelion::Vec3 unitUp)=nullptr; // signed elevation in m
@@ -30,7 +31,8 @@ struct EntryFlight {
     bool success() const { return phase==Phase::landed; }
     double altitude() const { return norm(state.position)-earthRadius; }
     double height() const { return done()?0.:std::max(0.,altitude()-surface(state.position)); }
-    double speed() const { return norm(state.velocity); }
+    perihelion::Vec3 airVelocity() const { return state.velocity-earth::spin(state.position); }
+    double speed() const { return norm(airVelocity()); }
     double radialSpeed() const; // outward positive
     double seconds() const { return t; }
     std::int64_t elapsedNs() const { return std::int64_t(t*1.e9+.5)+fraction; }
@@ -43,7 +45,7 @@ private:
     std::int64_t fraction=0;
     double t=0, deployedAt=-1;
     void step();
-    double surface(perihelion::Vec3 position) const;
+    double surface(perihelion::Vec3 position,double ahead=0) const;
     void telemetry(double elapsed=0);
 };
 } // namespace solar

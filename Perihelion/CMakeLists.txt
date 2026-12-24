@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Perihelion VERSION 0.35.1 LANGUAGES CXX)
+project(Perihelion VERSION 0.36.0 LANGUAGES CXX)
 include(CTest)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -38,7 +38,7 @@ target_link_libraries(solar_catalogue PUBLIC perihelion)
 add_executable(epoch01 "${study}/epoch.cpp")
 target_link_libraries(epoch01 PRIVATE solar_catalogue)
 add_library(solar_session simulation/solar.cpp simulation/flight.cpp simulation/ground.cpp
-            simulation/stability.cpp simulation/debris.cpp simulation/booster.cpp
+            simulation/stability.cpp simulation/part_health.cpp simulation/debris.cpp simulation/booster.cpp
             simulation/ascent.cpp simulation/entry.cpp simulation/rocket.cpp simulation/flight_state.cpp simulation/aircraft.cpp)
 target_include_directories(solar_session PUBLIC simulation)
 target_link_libraries(solar_session PUBLIC solar_catalogue)
@@ -48,12 +48,19 @@ add_executable(solar01 "${study}/solar_run.cpp")
 target_link_libraries(solar01 PRIVATE solar_session)
 
 if(BUILD_TESTING)
-  foreach(check IN ITEMS atmosphere stability debris flex actuators aircraft_motion stack booster)
+  foreach(check IN ITEMS atmosphere stability debris flex actuators aircraft_motion stack booster part_health)
     add_executable(${check}_tests simulation/tests/${check}.cpp)
     target_link_libraries(${check}_tests PRIVATE solar_session)
     add_test(NAME ${check} COMMAND ${check}_tests)
   endforeach()
+  add_executable(aero_polar_tests simulation/tests/aero_polar.cpp)
+  target_link_libraries(aero_polar_tests PRIVATE solar_session)
+  add_test(NAME aero_flight_data COMMAND "${Python3_EXECUTABLE}" "${study}/analysis/aero_polar.py"
+           $<TARGET_FILE:aero_polar_tests>)
   add_executable(aircraft_tests simulation/tests/aircraft.cpp)
+  add_executable(earth_tests simulation/tests/earth.cpp)
+  target_link_libraries(earth_tests PRIVATE solar_snapshot)
+  add_test(NAME earth COMMAND earth_tests)
   add_executable(orbit_impulse_tests simulation/tests/orbit_impulse.cpp)
   target_link_libraries(orbit_impulse_tests PRIVATE solar_snapshot)
   add_test(NAME orbit_impulse COMMAND orbit_impulse_tests)

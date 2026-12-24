@@ -1,4 +1,6 @@
-# Perihelion 0.35.1 · From orbital mechanics to a Mac window
+# Perihelion 0.36 · From orbital mechanics to a Mac window
+
+[Follow a launch from the rotating ground to orbit](../experiments/01-solar-system/PHYSICS36.md). On the pad the selected angle controls the launch plane. Earth’s spin changes the resulting inclination. During ascent **/** shows the hottest attached part in kelvin and the critical part’s fraction of its allowable load. **M** previews a gravity-only coast using the same orbital solver as playback.
 
 [How Metal draws the flight](../experiments/01-solar-system/GRAPHICS.md). The graphics guide explains the local camera, sun shadows, volumetric clouds, material finishes, terrain reuse, frame profiling and offscreen movie export.
 

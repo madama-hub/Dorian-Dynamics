@@ -1,4 +1,5 @@
 #include "solar.hpp"
+#include "earth.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -112,15 +113,16 @@ void Timeline::removeFlight() {
     speed_=std::max(speed_,solarMinimum);
 }
 
-bool Timeline::insertLaunch(perihelion::Tracer state, Ticks steps, int inclination) {
+bool Timeline::insertLaunch(perihelion::Tracer state, Ticks steps, int inclination, bool rotating) {
     const auto at=run_.current_.steps();
     const auto altitude=(norm(state.position)-earthRadius)/1000;
     if (!(altitude>=100 && altitude<=36000 && norm(state.velocity)<12000) ||
         steps>limit/ticksPerStep-at) return false;
-    // Central gravity and still-air drag are rotation invariant. Rotate both
-    // vectors of the planar ascent about the pad radius into the chosen plane.
+    // A real launch begins on the parked whole solar tick. A synthetic
+    // inertial injection already includes any desired velocity offset.
     if (inclination<0 || inclination>180) return false;
-    state={launchFrame(state.position,inclination),launchFrame(state.velocity,inclination)};
+    if (rotating) state=earth::inertial(state,(at+steps)*run_.current_.step_seconds(),inclination);
+    else state={launchFrame(state.position,inclination),launchFrame(state.velocity,inclination)};
     const Orbit settings{std::max(200,int(std::lround(altitude))),inclination*10};
     run_.flight_.reset();
     run_.daily_.resize(1+at/perDay);

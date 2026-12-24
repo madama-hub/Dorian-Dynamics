@@ -1,4 +1,5 @@
 #include "orbital_flight.hpp"
+#include "earth.hpp"
 #include "spacecraft.hpp"
 #include "world.hpp"
 
@@ -103,7 +104,7 @@ bool insert(Atlas& a) {
     if (!s.success()) return false;
     auto& o=a.orbital.emplace(a.time);
     if (a.tape.data) o.time.seekTicksExact(a.tape.data->launchTicks);
-    if (!o.time.insertLaunch(s.state,s.worldSteps(),a.launchInclination)) {
+    if (!o.time.insertLaunch(s.state,s.worldSteps(),a.launchInclination,true)) {
         a.orbital.reset();
         return false;
     }
@@ -117,7 +118,10 @@ bool insert(Atlas& a) {
     p.fuel=s.fuel;
     p.sas=s.sas!=solar::Ascent::SAS::direct;
     const auto plane=solar::Quaternion::fromRotation({a.launchInclination*std::numbers::pi/180.,0,0});
-    p.attitude.orientation=(plane*s.attitude.orientation).normalized();
+    const auto spin=solar::Quaternion::fromRotation({0,0,solar::earth::omega*o.time.flightSeconds()});
+    p.attitude.orientation=(spin*plane*s.attitude.orientation).normalized();
+    p.attitude.omega=p.attitude.omega+
+        p.attitude.orientation.conjugate().rotate({0,0,solar::earth::omega});
     o.provisional=true;
     o.startTime=o.time.flightSeconds()-s.seconds();
     o.rateIndex=s.rate;
@@ -157,6 +161,7 @@ void resume(Atlas& a) {
 void beginEntry(Atlas& a) {
     const auto& t=a.orbital?a.orbital->time:a.time;
     auto& entry=a.entry.emplace(t.displayCraft());
+    entry.epoch=t.flightSeconds();
     entry.terrain=[](perihelion::Vec3 up) { return world::height(solar::earthIndex,up); };
 }
 

@@ -68,10 +68,14 @@ void steering() {
     locked.setGimbal(false);
     auto wheels=locked;
     locked.jets.wheels=false;
+    auto neutral=locked;
+    neutral.adjust(0,-15,-15);
+    neutral.advance(1s);
     locked.advance(1s);
     wheels.advance(1s);
-    check(std::hypot(locked.attitude.omega.y,locked.attitude.omega.z)<1e-14 &&
-          std::abs(locked.tilt)+std::abs(locked.yaw)<1e-12,"Powered steering bypassed the gimbal lock");
+    // Both runs experience the same small Coriolis drift and aero torque.
+    check(locked.deflection.gimbalY==0 && locked.deflection.gimbalZ==0 &&
+          locked.attitude.omega==neutral.attitude.omega && locked.state==neutral.state,"Powered steering bypassed the gimbal lock");
     check(wheels.angularRate()>0 && norm(wheels.jets.momentum)>0,
           "Locking the gimbal disabled independent reaction wheels");
     a.advance(125ms);

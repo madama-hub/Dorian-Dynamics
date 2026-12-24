@@ -654,8 +654,8 @@ static void continuousFlight() {
     missionView::advance(a,seconds(15));
     capture(d,@"flight-clean.png",1280,800);
     d.perform(Action::hide);
-    missionView::advance(a,seconds(246)); // 34 + 60 + 984 = 1078 s
-    if (!a.orbital || a.ascent || std::abs(a.orbital->seconds()-1078)>1e-6)
+    missionView::advance(a,seconds(260)); // 34 + 60 + 1040 = 1134 s
+    if (!a.orbital || a.ascent || std::abs(a.orbital->seconds()-1134)>1e-6)
         throw std::runtime_error("Lost time at the coast boundary");
     const auto inserted=a.orbital->time.displayCraft();
     std::cout << "T+" << a.orbital->seconds() << " s, " << (norm(inserted.position)-solar::earthRadius)/1000 << " km\n";
@@ -684,7 +684,7 @@ static void continuousFlight() {
     }
     const auto& e=*a.entry;
     const auto normal=(1/norm(e.state.position))*e.state.position;
-    const double surface=world::height(3,normal);
+    const double surface=world::height(3,solar::earth::rotate(normal,-(e.epoch+e.seconds())));
     if (!hot || !opening || !e.success() || std::abs(e.altitude()-surface)>.01)
         throw std::runtime_error("Heat / canopy / terrain contact");
     std::cout << "No map switch, touchdown terrain " << surface << " m, speed "
@@ -755,9 +755,10 @@ static void flightControls() {
     if (!reference.success() || !a.orbital || a.ascent || a.time.run().flight())
         throw std::runtime_error("Automatic insertion or parked timeline");
     const auto handoff=a.orbital->time.displayCraft();
+    const auto fixed=solar::earth::fixed(handoff,a.orbital->time.flightSeconds());
     if (a.orbital->time.run().flight()->orbit.inclinationTenths!=900 ||
-        norm(handoff.position-Vec3{reference.state.position.x,-reference.state.position.z,reference.state.position.y})>1e-6 ||
-        norm(handoff.velocity-Vec3{reference.state.velocity.x,-reference.state.velocity.z,reference.state.velocity.y})>1e-9)
+        norm(fixed.position-Vec3{reference.state.position.x,-reference.state.position.z,reference.state.position.y})>1e-6 ||
+        norm(fixed.velocity-Vec3{reference.state.velocity.x,-reference.state.velocity.z,reference.state.velocity.y})>1e-9)
         throw std::runtime_error("Polar launch handoff");
     std::cout << "Insertion " << reference.altitude()/1000 << " km, " << reference.speed()
               << " m/s after " << reference.seconds() << " s\n";

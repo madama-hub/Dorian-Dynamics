@@ -5,6 +5,7 @@
 # Regenerable working files
 .DS_Store
 build/
+/Perihelion/build-*/
 /Perihelion/Perihelion.app/
 outputs/
 .venv/

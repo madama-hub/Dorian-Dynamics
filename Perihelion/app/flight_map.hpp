@@ -4,6 +4,7 @@
 
 namespace viewer::flightMap {
 const solar::Timeline& clock(const Atlas&);
+double earthTime(const Atlas&);
 const Bodies& bodies(const Atlas&);
 perihelion::Tracer vehicle(const Atlas&);
 perihelion::Tracer booster(const Atlas&);

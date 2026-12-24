@@ -134,7 +134,7 @@ struct Private {
         if (a.success()) {
             const auto v=std::sqrt(initial[earthIndex].state.mu/norm(a.state.position));
             require(a.altitude()>=200000 && a.altitude()<=500000 &&
-                    std::abs(a.radialSpeed())<1e-5 && std::abs(a.speed()-v)<1e-5);
+                    std::abs(a.radialSpeed())<1e-5 && std::abs(norm(earth::inertialVelocity(a.state,a.planeDegrees))-v)<1e-5);
         } else require(a.insertionDv==0);
 
         // The trace records each whole second plus contact or insertion.
@@ -207,10 +207,11 @@ void write(StateWriter& w,const Ascent& a) {
     a.slosh.write(w);
     w.flag(a.recovery);
     if (a.recovery) a.booster.write(w);
+    a.parts.write(w);
 }
 
 Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible,bool stack,bool sloshing,
-                  bool recoverable) {
+                  bool recoverable,bool parts) {
     require(design.valid());
     flexible=flexible && modern;
     stack=stack && flexible;
@@ -327,6 +328,14 @@ Ascent readAscent(StateReader& r,const Rocket& design,bool modern,bool flexible,
             a.joints[a.stage()-1]=a.joint;
         }
     }
+    if (parts && stack && sloshing && recoverable) {
+        a.parts.read(r,design,a.stage()-1);
+        if (const auto* worst=a.parts.critical()) require(worst->usage()<1 || a.stress.failed());
+    } else {
+        a.parts.reset(design,a.stage()-1);
+        if (a.success()) a.state.velocity=a.state.velocity-
+            launchFrame(earth::spin(launchFrame(a.state.position,a.planeDegrees)),-a.planeDegrees);
+    }
     Private::verifyAscent(a,flexible);
     return a;
 }
@@ -373,13 +382,16 @@ void write(StateWriter& w,const EntryFlight& e) {
     writeTelemetry(w,e);
 }
 
-EntryFlight readEntry(StateReader& r,bool flexible) {
+EntryFlight readEntry(StateReader& r,bool flexible,bool rotating) {
     using Phase=EntryFlight::Phase;
     const auto p=r.vector(),v=r.vector();
     require(norm(p)>0 && norm(p)<1e15 && norm(v)<1e6);
     EntryFlight e({p,v});
     readPhase(r,e,Phase::crashed,e.rates.back());
     require(std::find(e.rates.begin(),e.rates.end(),e.rate)!=e.rates.end());
+    // Older entries measured velocity in a still atmosphere. Preserve their
+    // recorded airspeed when converting a descending capsule to inertial axes.
+    if (!rotating && e.phase!=Phase::ready) e.state.velocity=v+earth::spin(p);
     Private::readEntry(r,e);
     const bool valid=r.flag();
     // Preserve the actual deorbit plan. Recomputing it from a descending

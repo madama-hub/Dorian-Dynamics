@@ -18,9 +18,19 @@ Tracer circularOrbit(double mu, double radius, double inclination) {
     return {{radius,0,0},{0,speed*std::cos(inclination),speed*std::sin(inclination)}};
 }
 
-Vec3 relativeGravity(const Bodies& sources, std::size_t primary, Vec3 position, double dt) {
+Vec3 ZonalGravity::correction(double mu,Vec3 p) const {
+    if (!j2) return {};
+    const double r2=p.x*p.x+p.y*p.y+p.z*p.z;
+    if (!(r2>0)) throw std::domain_error("Singular zonal gravity");
+    const double z=5*p.z*p.z/r2;
+    const double k=1.5*mu*j2*radius*radius/(r2*r2*std::sqrt(r2));
+    return k*Vec3{p.x*(z-1),p.y*(z-1),p.z*(z-3)};
+}
+
+Vec3 relativeGravity(const Bodies& sources, std::size_t primary, Vec3 position, double dt,
+                     ZonalGravity figure) {
     const auto& origin=sources.at(primary);
-    Vec3 acc=field(-origin.mu,position);
+    Vec3 acc=field(-origin.mu,position)+figure.correction(origin.mu,position);
     for (std::size_t j=0;j<sources.size();++j) {
         if (j==primary) continue;
         const auto& b=sources[j];
@@ -33,11 +43,11 @@ Vec3 relativeGravity(const Bodies& sources, std::size_t primary, Vec3 position, 
 }
 
 Tracer coast(Tracer s, const Bodies& sources, std::size_t primary, double seconds,
-             unsigned subdivisions, double surface) {
+             unsigned subdivisions, double surface, ZonalGravity figure) {
     if (!subdivisions || !(seconds>=0 && std::isfinite(seconds)))
         throw std::invalid_argument("Invalid coast interval");
     const double h=seconds/subdivisions;
-    auto gravityAt=[&](Vec3 r,double t){ return relativeGravity(sources,primary,r,t); };
+    auto gravityAt=[&](Vec3 r,double t){ return relativeGravity(sources,primary,r,t,figure); };
     for (unsigned k=0;k<subdivisions;++k) {
         if (surface>0 && norm(s.position)<=surface) break;
         // Classical RK4 for the local first-order system (r',v') = (v,a).

@@ -262,7 +262,7 @@ void flight(const Fixtures& f) {
     d.perform(Action::orbitMission);
     d.perform(Action::groundLaunch);
     auto& a=*d.atlas;
-    missionView::advance(a,270s);
+    missionView::advance(a,285s);
     d.perform(Action::faster);
     missionView::advance(a,10001ns);
     require(a.orbital && a.orbital->fraction && a.orbital->vehicle && a.orbital->provisional,
@@ -288,7 +288,7 @@ void flight(const Fixtures& f) {
     f.checkpoint(@"chute.perihelion",d,[](Display& d) {
         missionView::advance(*d.atlas,400s);
         const auto& e=*d.atlas->entry;
-        const auto up=(1/norm(e.state.position))*e.state.position;
+        const auto up=solar::earth::rotate((1/norm(e.state.position))*e.state.position,-(e.epoch+e.seconds()));
         require(e.success() && std::abs(e.altitude()-world::height(solar::earthIndex,up))<.01,
                 "Recovery missed terrain");
     });

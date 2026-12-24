@@ -3,6 +3,7 @@
 #include "flight.hpp"
 #include "attitude.hpp"
 #include "rocket.hpp"
+#include "part_health.hpp"
 #include "debris.hpp"
 #include "booster.hpp"
 #include "actuators.hpp"
@@ -23,7 +24,7 @@ struct FlexJoint {
     void advance(double dt,double pitchMoment,double yawMoment,double pitchInertia,double yawInertia);
     bool operator==(const FlexJoint&) const = default;
 };
-// Hypothetical staged vehicle on a nonrotating spherical Earth. The pad is
+// Hypothetical staged vehicle in Earth-fixed launch coordinates. The pad is
 // on +x. Local up follows the radius, and downrange initially points along +y.
 struct Ascent {
     enum class Phase { ready, booster, upper, coast, orbit, failed };
@@ -50,6 +51,7 @@ struct Ascent {
     static constexpr double gimbalLimit=RocketBody::gimbalLimit,gimbalRate=RocketBody::gimbalRate;
     Deflection deflection{};
     Stress stress{};
+    PartHealth parts;
     bool gimbalEnabled=true;
     double (*terrain)(perihelion::Vec3 unitUp)=nullptr;
     int planeDegrees=0;
@@ -120,6 +122,7 @@ private:
     Attitude turn(RocketBody body,perihelion::Vec3 midV,double density,double dragFactor,
                   double pressureAtm,Deflection& midDeflection,perihelion::Vec3& jetImpulse);
     void refreshLoads();
+    RocketLoads loadDetails(const RocketBody&,RocketBody::Reactions*) const;
     void readAngles();
     void step();
     void circularize();

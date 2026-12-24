@@ -1,4 +1,5 @@
 #include "ascent.hpp"
+#include "earth.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -59,7 +60,11 @@ void separation() {
     check(a.debris.elapsed==dt && !a.debris.broken(),"Spent stage clock did not continue after abort");
     replay(a.debris,a);
     for (int i=0;i<8000 && !p.landed;++i) a.debris.advance(dt,a);
-    const auto height=p.altitude()-p.aft;
+    // A tilted barrel touches by its rim. Resolve the Earth center in
+    // body axes and compute the minimum radial distance independently.
+    const auto center=p.orientation.conjugate().rotate(p.state.position);
+    const auto height=std::hypot(std::min(std::abs(center.x-p.aft),
+        std::abs(center.x+p.length-p.aft)),std::hypot(center.y,center.z)-p.radius)-earthRadius;
     check(p.landed && !a.debris.moving() && p.speed()==0 && p.impactSpeed>0 &&
           std::abs(height-123)<1e-5,"Inclined terrain contact");
     const auto frozen=bytes(a.debris);
@@ -91,7 +96,7 @@ void breakup(Stress failure) {
 }
 
 double circularError(double step) {
-    // At 300 km the model is vacuum. Compare against exact two-body
+    // At 300 km the model is vacuum. Compare against exact equatorial J2
     // motion over a fixed duration without borrowing the orbit solver.
     Ascent a;
     auto& p=a.debris.pieces.emplace_back();
@@ -99,7 +104,8 @@ double circularError(double step) {
     p.radius=2;
     p.length=24;
     p.aft=12;
-    const double r=earthRadius+300000,rate=std::sqrt(initial[earthIndex].state.mu/(r*r*r));
+    const double r=earthRadius+300000,rate=std::sqrt(initial[earthIndex].state.mu/(r*r*r)*
+        (1+1.5*earth::figure.j2*earthRadius*earthRadius/(r*r)))-earth::omega;
     p.state={{r,0,0},{0,r*rate,0}};
     constexpr double t=1200;
     for (int i=0;i<int(t/step);++i) a.debris.advance(step,a);

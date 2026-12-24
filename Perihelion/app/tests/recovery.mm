@@ -1,4 +1,5 @@
 #include "checkpoint.hpp"
+#include "earth.hpp"
 #include "flight_map.hpp"
 #include "tracking.hpp"
 #include "world.hpp"
@@ -36,7 +37,13 @@ void flight(bool pictures) {
     a.perform(Action::recovery);
     if (pictures) capture(a,@"pad.png");
     a.perform(Action::groundLaunch);
-    history::advance(a,36s);
+    if (pictures) {
+        history::advance(a,25s);
+        a.flightData=true;
+        capture(a,@"parts.png");
+        a.flightData=false;
+        history::advance(a,11s);
+    } else history::advance(a,36s);
     require(a.recoveryStage() && a.recoveryStage()->active() && a.ascent->stage()==2,"Stage release");
     require(a.pick({717,136},{800,540})==Action::switchStage,"Booster control unavailable");
     const auto upper=a.ascent->state;
@@ -46,8 +53,9 @@ void flight(bool pictures) {
     require(a.pilotingBooster() && upper==a.ascent->state && lower==a.recoveryStage()->state,"Pilot handoff moved a stage");
     if (pictures) capture(a,@"separation.png");
     a.perform(Action::orbitalMap);
-    require(a.flightMap && flightMap::vehicle(a).position==upper.position &&
-            flightMap::booster(a).position==lower.position,"Vehicle map locations");
+    const auto now=flightMap::earthTime(a);
+    require(a.flightMap && flightMap::vehicle(a)==solar::earth::inertial(upper,now) &&
+            flightMap::booster(a)==solar::earth::inertial(lower,now),"Vehicle map locations");
     if (pictures) capture(a,@"recovery-map.png");
     a.perform(Action::orbitalMap);
     const auto first=a.tape.now;
@@ -76,6 +84,11 @@ void flight(bool pictures) {
     auto opened=checkpoint::decode(checkpoint::encode(a));
     require(opened.pilotingBooster() && opened.ascent->paused && opened.recoveryStage()->state==approach,
             "Booster did not reopen paused");
+    const auto& saved=*opened.recoveryStage();
+    const auto& live=*a.recoveryStage();
+    require(saved.orientation().w==live.orientation().w && saved.orientation().v==live.orientation().v &&
+            saved.attitude.omega==live.attitude.omega && saved.gimbal==live.gimbal && saved.fins==live.fins &&
+            opened.ascent->parts.nodes==a.ascent->parts.nodes,"Resumed attitude, actuators or part state changed");
     opened.perform(Action::play);
     history::advance(opened,20s);
     history::advance(a,20s);
@@ -95,7 +108,7 @@ void flight(bool pictures) {
         capture(a,@"landing-small.png",800,540);
     }
     const double residual=landed.fuel;
-    history::advance(a,80s);
+    history::advance(a,150s);
     require(a.orbital && a.pilotingBooster() && a.recoveryStage()->success(),"Insertion lost booster");
     a.perform(Action::switchStage);
     const auto orbit=a.orbital->time.displayCraft();

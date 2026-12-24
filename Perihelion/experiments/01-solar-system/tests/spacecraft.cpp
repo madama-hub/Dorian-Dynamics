@@ -92,15 +92,16 @@ static void launchAndHop() {
     check(hold.waiting && hold.mass()==122000 && hold.state!=manual.state,"Unpowered staging coast");
     check(guided.stage()==2 && guided.lastSeparationTime==150 && guided.mass()==92000 &&
           manual.separate() && manual.mass()==92000 && manual.state==guided.state,"Stage separation");
-    guided.advance(1050s);
-    manual.advance(1050s);
+    guided.advance(1200s);
+    manual.advance(1200s);
     check(guided.success() && manual.success() && manual.state==guided.state &&
-          guided.seconds()==1068.75 && std::abs(guided.altitude()-327496)<2,
+          guided.seconds()==1265.625 && std::abs(guided.altitude()-445764)<2,
           "Pressure-dependent reference ascent changed");
     check(guided.heatLoad>0 && guided.peakHeatRate>guided.heatRate,"Ascent heating");
 
-    EntryFlight entry(guided.state);
-    auto post=guided.state;
+    const auto injected=solar::earth::inertial(guided.state,guided.seconds());
+    EntryFlight entry(injected);
+    auto post=injected;
     post.velocity=(1+entry.burn.prograde/norm(post.velocity))*post.velocity;
     entry.terrain=[](Vec3){ return 350.; };
     entry.launch(post);
@@ -179,7 +180,7 @@ static void sample(unsigned perDay) {
                       << ',' << v.x << ',' << v.y << ',' << v.z << '\n';
         }
         if (k==perDay) break;
-        craft=coast(craft,world.bodies(),earthIndex,world.step_seconds(),flightSubsteps,earthRadius);
+        craft=coast(craft,world.bodies(),earthIndex,world.step_seconds(),flightSubsteps,earthRadius,solar::earth::figure);
         world.step();
     }
 }

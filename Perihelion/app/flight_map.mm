@@ -2,14 +2,13 @@
 #include "drawing.hpp"
 #include "lunar.hpp"
 #include "tracking.hpp"
-#include <numbers>
+#include "earth.hpp"
 
 namespace viewer::flightMap {
 using namespace drawing;
 namespace {
 using lunarView::unit;
-using lunarView::cross;
-constexpr double R=solar::earthRadius,pi=std::numbers::pi,tau=2*pi;
+constexpr double R=solar::earthRadius;
 constexpr Color panel=0x0b1626,mint=0x71edbf,gold=0xffc674,coral=0xff917d;
 
 struct Sample {
@@ -35,15 +34,13 @@ Sample read(const Atlas& a) {
         using Phase=solar::Ascent::Phase;
         const bool ready=f.phase==Phase::ready;
         if (const auto* part=a.followedPiece()) {
-            return {{solar::launchFrame(part->state.position,a.launchInclination),
-                     solar::launchFrame(part->state.velocity,a.launchInclination)},
+            return {solar::earth::inertial(part->state,earthTime(a),a.launchInclination),
                     part->landed?@"Debris on ground":@"Detached body",a.ascentElapsed(),
                     double(f.rates[f.rate]),false,f.paused,f.done() && !a.debrisRunning()};
         }
         NSString* title=ready?@"Launchpad":f.done()?@"Ascent ended":f.phase==Phase::coast?@"Coasting":
             [NSString stringWithFormat:@"Ascent   /   Stage %d",f.stage()];
-        return {{solar::launchFrame(f.state.position,a.launchInclination),
-                 solar::launchFrame(f.state.velocity,a.launchInclination)},title,a.ascentElapsed(),
+        return {solar::earth::inertial(f.state,earthTime(a),a.launchInclination),title,a.ascentElapsed(),
                 double(f.rates[f.rate]),ready,f.paused,f.done() && !a.debrisRunning()};
     }
     if (a.entry) {
@@ -57,70 +54,10 @@ Sample read(const Atlas& a) {
         return {f.time.displayCraft(),@"Orbital coast",f.seconds(),double(f.rate()),false,f.paused,
                 f.time.run().flight()->landed()};
     }
-    if (a.plane) return local(*a.plane,@"Aircraft",a.plane->phase==solar::PlaneFlight::Phase::ready);
-    return local(*a.ground,@"Hop range",a.ground->phase==solar::Ground::Phase::ready);
-}
-
-struct Guide {
-    Points path;
-    std::optional<Vec3> ap,pe;
-    double high=0,low=0,period=0,inclination=0,extent=R;
-    bool impact=false,escape=false,plane=false;
-};
-
-// One osculating Earth conic through the live state, never a simulation step.
-// Eccentric anomaly keeps the bound case well behaved even on a purely
-// vertical launch, where the semiminor axis and angular momentum vanish.
-Guide guide(const Sample& s,double mu) {
-    Guide g;
-    const auto& [r,v]=s.state;
-    const double radius=norm(r);
-    g.extent=std::max(R,radius);
-    if (s.done || (radius<=R+1e-6 && dot(r,v)<=radius*1e-6)) return g;
-    const Vec3 h=cross(r,v),ev=(1/mu)*cross(v,h)-unit(r);
-    const double e=norm(ev),p=dot(h,h)/mu,invA=2/radius-dot(v,v)/mu;
-    g.low=p/(1+e)-R;
-    g.escape=invA<=0;
-    g.impact=g.low<=0 && (!g.escape || dot(r,v)<0);
-    g.plane=norm(h)>1.e-6;
-    if (g.plane) g.inclination=std::atan2(std::hypot(h.x,h.y),h.z)*180/pi;
-    const auto x=e>1e-12?unit(ev):unit(r);
-    const auto y=g.plane?cross(unit(h),x):Vec3{};
-    g.path.push_back(r);
-    auto angle=[](double c) { return std::acos(std::clamp(c,-1.,1.)); };
-    if (!g.escape) {
-        const double a=1/invA,b=std::sqrt(a*p);
-        g.high=a*(1+e)-R;
-        if (!g.impact) g.period=tau*a*std::sqrt(a/mu);
-        double start=e>1e-12?std::atan2(dot(r,v)/std::sqrt(mu*a),1-radius/a):0;
-        if (start<0) start+=tau;
-        const double end=g.impact && e>0?tau-angle((1-R/a)/e):start+tau;
-        auto point=[&](double u) {
-            const auto half=std::sin(.5*u);
-            return (p/(1+e)-2*a*half*half)*x+(b*std::sin(u))*y;
-        };
-        if (e>1.e-5) {
-            if (!g.impact || start<=pi) g.ap=point(pi);
-            if (!g.impact) g.pe=point(0);
-        }
-        for (int k=1;k<=384;++k) g.path.push_back(point(std::lerp(start,end,k/384.)));
-    } else {
-        // An open orbit has no finite apogee. Draw to five current radii
-        // unless the incoming branch reaches the sphere first.
-        const double limit=g.impact?R:5*radius;
-        if (p<radius*1e-12) g.path.push_back(limit*unit(r));
-        else {
-            const double start=std::atan2(dot(y,r),dot(x,r));
-            const double end=(g.impact?-1.:1.)*angle((p/limit-1)/e);
-            for (int k=1;k<=256;++k) {
-                const double u=std::lerp(start,end,k/256.);
-                g.path.push_back((p/(1+e*std::cos(u)))*(std::cos(u)*x+std::sin(u)*y));
-            }
-        }
-    }
-    if (g.impact) g.path.back()=R*unit(g.path.back());
-    for (auto point:g.path) g.extent=std::max(g.extent,norm(point));
-    return g;
+    auto projected=a.plane?local(*a.plane,@"Aircraft",a.plane->phase==solar::PlaneFlight::Phase::ready):
+                           local(*a.ground,@"Hop range",a.ground->phase==solar::Ground::Phase::ready);
+    projected.state=solar::earth::inertial(projected.state,earthTime(a));
+    return projected;
 }
 
 // Clip each segment before projection. A close camera can straddle the
@@ -205,6 +142,13 @@ std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
 
 const solar::Timeline& clock(const Atlas& a) { return a.orbital?a.orbital->time:a.time; }
 
+double earthTime(const Atlas& a) {
+    const auto& t=clock(a);
+    if (a.ascent && !a.orbital && !a.entry) return t.run().state().steps()*t.run().state().step_seconds()+a.ascentElapsed();
+    return t.flightSeconds()+(a.entry?a.entry->seconds():a.orbital?0.:
+        a.plane?a.plane->seconds():a.ground?a.ground->seconds():0.);
+}
+
 const Bodies& bodies(const Atlas& a) {
     // This is a read-only sample from the authoritative solar integrator.
     // Carry only the Verlet force cache between frames. Seeking backwards
@@ -249,8 +193,7 @@ const Bodies& bodies(const Atlas& a) {
 perihelion::Tracer vehicle(const Atlas& a) { return read(a).state; }
 perihelion::Tracer booster(const Atlas& a) {
     if (const auto* b=a.recoveryStage())
-        return {solar::launchFrame(b->state.position,a.launchInclination),
-                solar::launchFrame(b->state.velocity,a.launchInclination)};
+        return solar::earth::inertial(b->state,earthTime(a),a.launchInclination);
     return vehicle(a);
 }
 
@@ -261,8 +204,11 @@ void paths(const Atlas& a,const View& view,NSSize size,std::vector<NSRect> occup
     if (norm(v.eye)>v.focal*R*.4) return;
     const auto sample=a.flightMap?read(a):Sample{a.time.displayCraft(),@"Spacecraft",0,1,false,
                                                  a.time.paused(),a.time.run().flight()->landed()};
-    auto track=[&](Sample s,Color color,bool active) {
-        const auto g=guide(s,earth.mu);
+    auto track=[&](Sample s,Color color,bool active,bool orbital) {
+        if (s.done || s.ready) return;
+        // A live orbit resumes from its exact timeline anchor. During thrust
+        // or descent, show the gravity-only continuation from the current fix.
+        const auto g=orbital?clock(a).forecast():solar::coastArc(s.state,a.mapBodies());
         curve(v,g.path,color,size);
         if (!active || !a.mapTracking().labels || norm(v.eye)>v.focal*R/85.) return;
         auto mark=[&](const std::optional<Vec3>& p,NSString* title) {
@@ -294,17 +240,21 @@ void paths(const Atlas& a,const View& view,NSSize size,std::vector<NSRect> occup
     };
     if (a.flightMap && a.ascent && !a.followedPiece()) {
         Points history;
-        for (auto p:a.ascent->path) history.push_back(solar::launchFrame(p,a.launchInclination));
+        const auto start=earthTime(a)-a.ascentElapsed();
+        for (auto p:a.ascent->path) {
+            const auto time=start+std::min(double(history.size()),a.ascent->seconds());
+            history.push_back(solar::earth::rotate(solar::launchFrame(p,a.launchInclination),time));
+        }
         history.push_back(sample.state.position);
         curve(v,history,gold,size);
     }
     if (a.flightMap && a.recoveryStage()) {
         auto other=sample;
         other.state=booster(a);
-        other.done=false;
-        track(other,coral,a.pilotingBooster());
+        other.done=a.recoveryStage()->done();
+        track(other,coral,a.pilotingBooster(),false);
     }
-    track(sample,mint,!a.pilotingBooster());
+    track(sample,mint,!a.pilotingBooster(),!a.flightMap || (a.orbital && !a.entry));
 }
 
 void draw(const Atlas& a,NSSize size,Action hovered) {

@@ -11,8 +11,14 @@ struct Tracer {
 };
 
 Tracer circularOrbit(double mu, double radius, double inclinationRadians);
+// Unnormalized second zonal harmonic. Symmetry axis is inertial +Z.
+// Zero J2 reduces exactly to the point-mass field.
+struct ZonalGravity {
+    double radius=0,j2=0;
+    Vec3 correction(double mu,Vec3 relativePosition) const;
+};
 Vec3 relativeGravity(const Bodies& sources, std::size_t primary, Vec3 relativePosition,
-                     double secondsFromSample = 0);
+                     double secondsFromSample = 0, ZonalGravity figure = {});
 Tracer coast(Tracer state, const Bodies& sources, std::size_t primary, double seconds,
-             unsigned subdivisions, double surfaceRadius = 0);
+             unsigned subdivisions, double surfaceRadius = 0, ZonalGravity figure = {});
 } // namespace perihelion

@@ -21,6 +21,7 @@ Atlas insertion() {
     auto& s=a.ascent.emplace();
     s.phase=solar::Ascent::Phase::orbit;
     s.state=solar::Orbit{400,0}.insert();
+    s.state.velocity=s.state.velocity-solar::launchFrame(solar::earth::spin(s.state.position),-53);
     s.attitude.orientation=solar::Quaternion::fromRotation({0,0,std::numbers::pi/2});
     s.attitude.omega={.025,0,0};
     s.jets.momentum={284.,0,0};
@@ -33,7 +34,7 @@ Atlas insertion() {
     const auto& p=o.pilot;
     const auto forward=p.attitude.orientation.rotate({1,0,0});
     check(norm(forward-solar::launchFrame({0,1,0},53))<1.e-12,"Incorrect launch plane");
-    check(p.attitude.omega.x==.025 && p.jets.momentum.x==284. && p.jets.propellant==51,"Lost hardware state");
+    check(norm(p.attitude.omega-perihelion::Vec3{.025,0,0}-p.attitude.orientation.conjugate().rotate({0,0,solar::earth::omega}))<1e-14 && p.jets.momentum.x==284. && p.jets.propellant==51,"Lost hardware state");
     check(std::abs(mass-p.body(*o.vehicle,o.active).mass)<1.e-8,"Mass changed at insertion");
     auto legacy=flight::legacyPilot(o.time,*o.vehicle,o.active);
     check(norm(legacy.attitude.orientation.rotate({1,0,0})-forward)<1.e-12,"Legacy vehicle prograde");

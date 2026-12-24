@@ -1,4 +1,5 @@
 #include "solar_snapshot.hpp"
+#include "earth.hpp"
 
 #include <chrono>
 #include <iomanip>
@@ -54,7 +55,7 @@ void pulseAndReplay() {
     // gravity source to the new origin of the within-step drift.
     auto sources=t.run().state().bodies();
     for (auto& b:sources) b.position=b.position+11.25*b.velocity;
-    const auto reference=coast(after,sources,earthIndex,16.875,64,earthRadius);
+    const auto reference=coast(after,sources,earthIndex,16.875,64,earthRadius,earth::figure);
     t.singleStep(1);
     restored.singleStep(1);
     untouched.singleStep(1);

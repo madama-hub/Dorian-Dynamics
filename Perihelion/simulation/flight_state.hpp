@@ -12,7 +12,7 @@ void write(StateWriter&,const Ascent&);
 void write(StateWriter&,const Ground&);
 void write(StateWriter&,const EntryFlight&);
 Ascent readAscent(StateReader&,const Rocket&,bool modern=true,bool flexible=true,bool stack=true,
-                  bool sloshing=true,bool recoverable=true);
+                  bool sloshing=true,bool recoverable=true,bool parts=true);
 Ground readGround(StateReader&);
-EntryFlight readEntry(StateReader&,bool flexible=true);
+EntryFlight readEntry(StateReader&,bool flexible=true,bool rotating=true);
 } // namespace solar::flightState

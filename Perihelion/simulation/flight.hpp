@@ -28,6 +28,15 @@ struct Maneuver {
     double prograde=100, radial=0, normal=0; // m/s
 };
 
+// Unpowered forward sample. The first point is the displayed state. All
+// later points are world-step boundaries so they match future playback.
+struct CoastArc {
+    std::vector<perihelion::Vec3> path;
+    std::optional<perihelion::Vec3> ap,pe;
+    bool impact=false;
+};
+CoastArc coastArc(perihelion::Tracer state,const perihelion::Bodies& bodies);
+
 struct Prediction {
     perihelion::Tracer before{}, after{};
     double perigeeKm{}, apogeeKm{}, periodSeconds{}; // osculating altitudes and period
@@ -57,6 +66,7 @@ struct Flight {
     perihelion::Tracer state{}; // whole-step sample, including burns at that boundary
     std::vector<Burn> burns{};  // ordered by ticks, then by execution order
     bool launched=false; // checkpoint zero came from a powered ascent
+    bool zonal=true; // old saves explicitly retain their point-mass coast
     bool landed() const { return norm(state.position)<=earthRadius; }
     void applyBurns(std::uint64_t step);
     // Sample within one world step. A proposed branch can ignore events

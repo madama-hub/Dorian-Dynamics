@@ -9,6 +9,9 @@ namespace viewer {
 namespace {
 using solar::Timeline;
 using Word = std::uint64_t;
+// The low word is the RK4 subdivision count. Old snapshots had a zero
+// high word. Their recorded impulses must continue using the old field.
+constexpr Word zonalBit=Word{1}<<32;
 constexpr std::size_t stateBytes = solar::initial.size()*6*sizeof(Word);
 
 void check(bool valid) {
@@ -93,7 +96,7 @@ std::string SolarSnapshot::encodeTimeline(const Timeline& time) const {
     if (flight) {
         out.word(craftView);
         out.number(solar::earthRadius);
-        out.word(solar::flightSubsteps);
+        out.word(solar::flightSubsteps | (flight->zonal?zonalBit:Word{0}));
         out.word(flight->insertion);
         out.word(flight->orbit.altitudeKm);
         out.word(flight->orbit.inclinationTenths);
@@ -174,8 +177,11 @@ SolarSnapshot SolarSnapshot::decode(std::string_view data) {
     if (hasFlight) {
         saved.craftView=in.flag();
         check(!saved.craftView || (!saved.lunar && !saved.inner && id==399));
-        check(in.number()==solar::earthRadius && in.word()==solar::flightSubsteps);
+        check(in.number()==solar::earthRadius);
+        const auto solver=in.word();
+        check((solver & ~zonalBit)==solar::flightSubsteps);
         auto& f=flight.emplace();
+        f.zonal=(solver & zonalBit)!=0;
         f.launched=launch;
         f.insertion=in.word();
         const auto altitude=in.word(), tilt=in.word();

@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.36 · Flight on a rotating Earth
+
+[Fly the reference mission and repeat the measurements](PHYSICS36.md). The live orbit and map use the same gravity solver, including J₂. The flight study covers [six-degree-of-freedom recovery](BOOSTER36.md), [wing drag compared with measured glides](AERO36.md) and [heat and structural loads on individual rocket parts](PARTS36.md). The older entries below record the models and results of their respective releases.
+
 ## Perihelion 0.35.1 · Light, materials and flight
 
 [Fly through the cloud layer](GRAPHICS.md). Watch the ground through gaps in the deck, then turn the camera to see sunlight move across the engine bells. The graphics changes leave flight dynamics and saved designs intact.

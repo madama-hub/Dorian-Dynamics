@@ -144,6 +144,7 @@ void legacy() {
     auto bytes=save(a);
     StateWriter fluid;
     a.slosh.write(fluid);
+    a.parts.write(fluid);
     bytes.resize(bytes.size()-fluid.bytes.size()-(1+3*5+3+4*3)*8);
     auto b=restore(a.design,bytes,false);
     check(a.joint.angle()>0 && b.joints[0]==a.joint && b.state==a.state &&
