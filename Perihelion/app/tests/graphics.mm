@@ -7,8 +7,12 @@
 #include "finishes.hpp"
 
 #import <Metal/Metal.h>
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 using namespace viewer;
@@ -17,6 +21,69 @@ using namespace viewer::three;
 namespace {
 void require(bool ok,const char* why) {
     if (!ok) throw std::runtime_error(why);
+}
+
+// Separate scene motion from the cost of drawing it. Simulate exactly one
+// second of 60 Hz callbacks at 1x, starting eight seconds after ignition.
+// The regular test exercises camera motion without drawing or timing frames.
+void cadence(bool measure) {
+    using namespace std::chrono;
+    Display display;
+    display.perform(Action::orbitMission);
+    display.perform(Action::groundLaunch);
+    auto& a=*display.atlas;
+    require(a.ascent && !a.ascent->done(),"Stock launch unavailable");
+    a.ascent->rate=0;
+    history::advance(a,8s);
+    const int density=std::getenv("PERIHELION_RETINA")?2:1;
+    const NSSize size={1280,800};
+    NSBitmapImageRep* bitmap=nil;
+    if (measure) {
+        bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:1280*density
+            pixelsHigh:800*density bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+            colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+        CGContextScaleCTM(NSGraphicsContext.currentContext.CGContext,density,density);
+        for (int i=0;i<3;++i) display.draw(size);
+    }
+    auto eye=[&] { return landscape::hangarCamera(a,size).eye; };
+    auto previous=eye();
+    int motion=0;
+    std::vector<double> cost;
+    const auto frame=[](int i) {return nanoseconds(i*1000000000LL/60);};
+    for (int i=1;i<=60;++i) @autoreleasepool {
+        const auto start=steady_clock::now();
+        history::advance(a,frame(i)-frame(i-1));
+        if (measure) {
+            display.draw(size);
+            cost.push_back(duration<double,std::milli>(steady_clock::now()-start).count());
+        }
+        const auto current=eye();
+        if (norm(current-previous)>1.e-6) ++motion;
+        previous=current;
+    }
+    require(a.ascent && a.ascent->seconds()==9.,"Ascent clock drift at 1x");
+    std::cout<<"1x ascent: "<<motion<<" camera moves per 60 callbacks, 8 physics steps";
+    if (measure) {
+        [NSGraphicsContext restoreGraphicsState];
+        std::sort(cost.begin(),cost.end());
+        std::cout<<", "<<(landscape::accelerated()?"Metal":"CPU")<<" "<<1280*density<<"x"<<800*density
+                 <<", median "<<(cost[29]+cost[30])*.5<<" ms, p95 "<<cost[56]<<" ms";
+    }
+    std::cout<<'\n';
+    if (measure) return;
+    require(motion==60,"Ascent camera repeated a physics tick at 1x");
+    history::advance(a,40ms);
+    const auto frozen=eye();
+    const auto at=a.tape.now;
+    display.perform(Action::play);
+    history::advance(a,300ms);
+    require(eye()==frozen && at==a.tape.now,"Camera drifted during a fractional pause");
+    display.perform(Action::play);
+    history::advance(a,1s);
+    history::seek(a,at);
+    require(eye()==frozen,"Camera changed after rewinding to a fractional tick");
 }
 
 void terrain() {
@@ -54,6 +121,11 @@ void terrain() {
         const auto p=mesh.faces[count/3].a;
         const auto position=(R+p.y)*loc.up+p.x*loc.east+p.z*loc.south;
         worst=std::max(worst,norm(position-fixed));
+        Transform pose;
+        const auto& patch=world::terrain(loc,pose);
+        require(patch.faces.size()==count,"Anchor changed terrain topology");
+        const auto q=pose.apply(patch.faces[count/3].a);
+        require(norm(q-p)<1.e-7,"Anchored terrain and live projection disagree");
     }
     std::cout<<"Reprojected terrain error "<<worst<<" m\n";
     require(worst<1e-7,"Terrain moved with the camera");
@@ -158,6 +230,8 @@ void metal() {
 int main(int argc,char** argv) {
     @autoreleasepool {
         try {
+            if (argc>1 && std::string_view(argv[1])=="cadence") { cadence(true); return 0; }
+            cadence(false);
             terrain();
             weather();
             metal();

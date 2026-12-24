@@ -1,10 +1,16 @@
 # Perihelion
 
+**0.42 · Mission Control**
+
+[Manage a fleet in Earth orbit](experiments/01-solar-system/FLEET42.md). From the repository root use `open -n Perihelion/Perihelion.app --args --fleet` to start with three different launches. Press **J** at Sage Flats or **Shift+J** in orbit. Double-click a ship to fly it, then press **Space**. From orbit, choose **Mission Control → Space center** to leave that vehicle coasting and build another.
+
+[Why launch looked slow at 1×](experiments/01-solar-system/MOTION42.md) · [Window and Metal measurements](experiments/01-solar-system/PERFORMANCE42.md)
+
 **0.41 · Two launches, one space station**
 
 [Fly the two-launch mission](experiments/01-solar-system/STATION41.md). From the repository root run `open -n Perihelion/Perihelion.app --args --station`. Press **Return** twice, then **O** in orbit to deploy the station and return home. Use **W** to build the crew vehicle. After its launch, **O** starts the transfer and **M** shows both orbits. At the arrival pause, press **Space** to approach. **⌘S** saves the world outside the hangar.
 
-[Payload and deployment](experiments/01-solar-system/HABITAT41.md) · [Targeting and convergence](experiments/01-solar-system/TARGET41.md) · [Next five proposed experiments](experiments/01-solar-system/STATION41.md#next-five-proposed-experiments)
+[Payload and deployment](experiments/01-solar-system/HABITAT41.md) · [Targeting and convergence](experiments/01-solar-system/TARGET41.md)
 
 **Earlier flight exercises**
 

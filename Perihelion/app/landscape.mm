@@ -25,13 +25,19 @@ thread_local bool usedGPU=false;
 
 struct Frame {
     world::Location place;
-    Transform pose{};
+    Transform pose{},ground{};
     double time=0,power=0,size=32,framing=32,heat=0;
     const solar::Rocket* rocket=nullptr;
     solar::Deflection controls{};
     solar::Stress damage{};
-    const solar::Fragment* follow=nullptr;
-    const solar::Booster* recovery=nullptr;
+    // Keep every sampled body alive through both the camera and draw calls.
+    // The pilot tape only contains the solver's committed state.
+    solar::DebrisField debris;
+    int followed=-1;
+    const solar::Fragment* follow() const {
+        return followed>=0 && followed<int(debris.pieces.size())?&debris.pieces[followed]:nullptr;
+    }
+    std::optional<solar::Booster> recovery;
     Transform lower{},module{};
     bool encounter=false,stationTarget=false,deployArrays=false;
     bool onBooster=false;
@@ -105,8 +111,13 @@ Frame frame(const Atlas& a) {
         const auto& s=*a.ascent;
         f.controls=s.deflection;
         if (s.stress.failed()) f.damage=s.stress;
-        f.time=a.ascentElapsed();
-        f.follow=a.pilotingBooster()?nullptr:a.followedPiece();
+        f.time=a.ascentElapsed()+s.displayRemainder();
+        const auto displayed=s.displayPose();
+        if (a.recoveryStage()) f.recovery=s.displayBooster();
+        if (!s.debris.pieces.empty()) {
+            f.debris=s.displayDebris();
+            if (!a.pilotingBooster()) f.followed=a.debrisFocus<0?f.debris.coreIndex():a.debrisFocus;
+        }
         for (std::size_t k=0;k<f.bends.size();++k)
             f.bends[k]={s.joints[k].pitch,s.joints[k].yaw};
         f.rocket=&s.design;
@@ -115,16 +126,17 @@ Frame frame(const Atlas& a) {
         auto rotate=[&](V v) { return solar::launchFrame(v,a.launchInclination); };
         // Transport the local axes with the launch plane. A polar crossing
         // then has no discontinuous east/west swap.
-        const auto& focus=a.pilotingBooster()?a.recoveryStage()->state:f.follow?f.follow->state:s.state;
+        const auto* part=f.follow();
+        const auto& focus=a.pilotingBooster()?f.recovery->state:part?part->state:displayed.state;
         const V up=normalized(focus.position);
         const V east=normalized(cross3({0,0,1},up));
         f.place.up=rotate(up);
         f.place.east=rotate(east);
         f.place.south=rotate(cross3(east,up));
         f.place.altitude=norm(focus.position)-solar::earthRadius;
-        f.pose=f.rigid(s.state.position,s.attitude.orientation,s.planeDegrees);
+        f.pose=f.rigid(displayed.state.position,displayed.orientation,s.planeDegrees);
     } else if (a.entry && !(a.orbital && a.entry->phase==solar::EntryFlight::Phase::ready)) {
-        const auto& e=*a.entry;
+        const auto e=a.entry->displaySample();
         f.locate(solar::earth::fixed(e.state,e.epoch+e.seconds()));
         f.time=e.seconds();
         f.canopyOpen=e.phase==solar::EntryFlight::Phase::chute?e.canopyFraction():0;
@@ -148,13 +160,21 @@ Frame frame(const Atlas& a) {
             // The inclination rotation is already in the pilot quaternion.
             const auto rotation=solar::Quaternion::fromRotation({0,0,-solar::earth::omega*o.time.flightSeconds()});
             const auto pose=rotation*o.pilot.displayOrientation();
+            const double remainder=o.pilot.remainder*1.e-9;
+            if (const auto* active=a.recoveryStage())
+                f.recovery=active->displaySample(remainder,*o.vehicle,a.launchInclination,
+                    [](V up){return world::height(solar::earthIndex,up);});
             const auto& d=o.pilot.dock;
             if (d.active && !a.pilotingBooster()) {
                 const auto body=o.pilot.body(*o.vehicle,o.active);
-                const V offset=d.joined?pose.rotate(d.lever):rotation.rotate(d.d);
+                // Free approach uses relative velocity and body-frame
+                // angular rate. Captured vehicles share one rigid transform.
+                const V offset=d.joined?pose.rotate(d.lever):rotation.rotate(d.d+remainder*d.u);
+                const auto target=d.joined?pose*d.alignment:
+                    rotation*d.target.orientation*solar::Quaternion::fromRotation(remainder*d.target.omega);
                 const auto center=state.position-(d.joined?d.mass()/(body.mass+d.mass()):0.)*offset;
                 f.pose=f.rigid(center,pose,0,body.center);
-                f.module=f.rigid(center+offset,d.joined?pose*d.alignment:rotation*d.target.orientation,0);
+                f.module=f.rigid(center+offset,target,0);
                 f.encounter=true;
                 f.stationTarget=d.station;
             } else f.pose=f.rigid(state.position,pose,0, o.pilot.body(*o.vehicle,o.active).center);
@@ -175,8 +195,7 @@ Frame frame(const Atlas& a) {
         f.pose={{s.x,s.y,s.z},{y,-x*v,-x*u},{x,y*v,y*u},{0,-u,v}};
     }
     if (f.rocket) f.size=f.rocket->height(f.active);
-    if (f.rocket && a.recoveryStage()) {
-        f.recovery=a.recoveryStage();
+    if (f.rocket && f.recovery) {
         const auto& b=*f.recovery;
         f.onBooster=a.pilotingBooster();
         if (f.onBooster && a.orbital) {
@@ -193,14 +212,14 @@ Frame frame(const Atlas& a) {
         f.lower=f.rigid(b.state.position,b.orientation(),a.launchInclination,b.origin);
     }
     f.framing=f.size;
-    if (f.follow) {
-        f.framing=std::max(6.,f.follow->length+f.follow->radius);
+    if (const auto* part=f.follow()) {
+        f.framing=std::max(6.,part->length+part->radius);
         // The camera follows the visible midpoint. A depleted stage's
         // center of mass can be much closer to the engine than its nose.
-        if (f.follow->kind!=solar::Fragment::Kind::attachment) {
-            const auto pose=f.rigid(f.follow->state.position,f.follow->orientation,
-                                    a.ascent->planeDegrees,f.follow->origin);
-            f.focusOffset=pose.base+.5*f.follow->length*pose.y-V{0,f.place.altitude,0};
+        if (part->kind!=solar::Fragment::Kind::attachment) {
+            const auto pose=f.rigid(part->state.position,part->orientation,
+                                    a.ascent->planeDegrees,part->origin);
+            f.focusOffset=pose.base+.5*part->length*pose.y-V{0,f.place.altitude,0};
         }
     }
     return f;
@@ -234,11 +253,12 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     const double cx=width*.5+(range?105*scale:0.);
     const double cy=height*.5+(range?15*scale:instruments?-std::min(height*.064,52.*scale):0.);
     const double focus=height*1.035;
-    V target=f.follow?f.focusOffset+V{0,f.place.altitude+f.framing*chase.lift,0}:
+    const auto* part=f.follow();
+    V target=part?f.focusOffset+V{0,f.place.altitude+f.framing*chase.lift,0}:
         f.pose.base+(aircraft?1.5:f.size-.51*f.framing)*f.pose.y+V{0,f.size*chase.lift,0};
     if (a.plane && !a.airframe) target=f.focusOffset+V{0,f.size*chase.lift,0};
     double framing=f.deployArrays?std::max(23.,f.framing):f.framing;
-    if (f.recovery && !f.follow) {
+    if (f.recovery && !part) {
         const double lowerLength=f.rocket->stages.front().height();
         const V lower=f.lower.base+.5*lowerLength*f.lower.y;
         const V upper=f.pose.base+.5*f.size*f.pose.y;
@@ -256,17 +276,17 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     if (!f.onBooster && a.ascent && !a.blueprint && !a.ascent->debris.pieces.empty()) {
         // Show both sides of a separation briefly, then ease back to the
         // selected body. A manual selection of a small fin stays close.
-        const auto& d=a.ascent->debris;
+        const auto& d=f.debris;
         const auto& last=d.pieces.back();
         const double age=d.broken()?d.elapsed:f.time-a.ascent->lastSeparationTime;
-        if (age>=0 && age<4 && (!f.follow || a.debrisFocus<0 ||
-            (f.follow==&last && !d.broken()))) {
+        if (age>=0 && age<4 && (!part || a.debrisFocus<0 ||
+            (part==&last && !d.broken()))) {
             const auto pose=f.rigid(last.state.position,last.orientation,a.ascent->planeDegrees,last.origin);
             const V other=last.kind==solar::Fragment::Kind::attachment?
                 f.local(solar::launchFrame(last.state.position,a.ascent->planeDegrees)-solar::earthRadius*f.place.up):
                 pose.base+.5*last.length*pose.y;
             const V primary=d.broken()?f.focusOffset+V{0,f.place.altitude,0}:f.pose.base+.5*f.size*f.pose.y;
-            const double length=d.broken()?f.follow->length:f.size;
+            const double length=d.broken() && part?part->length:f.size;
             const auto delta=other-primary;
             const double separation=norm(delta);
             const double t=std::clamp((4.-age)/2.5,0.,1.);
@@ -291,7 +311,7 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
     const double yaw=chase.yaw-(a.plane && !a.airframe?chaseHeading(*a.plane,f.pose.x):0.);
     // Keep the horizon in the upper half of the frame as the limb drops.
     // A lower sight line at the pad leaves room for the tower silhouette.
-    const double lead=a.ascent && !f.follow && !f.onBooster?.095*std::clamp(1.-f.place.altitude/3500.,0.,1.):0.;
+    const double lead=a.ascent && !part && !f.onBooster?.095*std::clamp(1.-f.place.altitude/3500.,0.,1.):0.;
     double pitch=std::clamp(chase.elevation-lead+.38*std::clamp(f.place.altitude/250000.,0.,1.),-1.49,1.52);
     // At low altitude constrain the orbit angle before placing the eye.
     // Simply lifting an underground eye collapses the viewing distance,
@@ -311,7 +331,7 @@ Lens camera(const Atlas& a,const Frame& f,int width,int height,double scale) {
         // Clearing the eye alone still lets a ridge hide the engines.
         // Test the sightline to the base at launch and on final approach.
         // A rise of D metres at fraction t needs D/t metres at the camera.
-        if (f.rocket && !f.follow && !a.exploring && p.altitude<1500.) {
+        if (f.rocket && !part && !a.exploring && p.altitude<1500.) {
             const V base=f.onBooster?f.lower.base:f.pose.base;
             for (int i=2;i<=20;++i) {
                 const double t=i/20.;
@@ -416,7 +436,7 @@ template<class Renderer>
 void fragments(Renderer& buffer,const solar::Ascent& s,const Frame& f) {
     static thread_local Wreckage cache;
     cache.update(s,f.bends);
-    const auto& pieces=s.debris.pieces;
+    const auto& pieces=f.debris.pieces;
     for (std::size_t i=0;i<pieces.size();++i) {
         const auto& p=pieces[i];
         const auto pose=f.rigid(p.state.position,p.orientation,s.planeDegrees,p.origin);
@@ -424,9 +444,9 @@ void fragments(Renderer& buffer,const solar::Ascent& s,const Frame& f) {
         if (norm(pose.base-V{0,f.place.altitude,0})>std::max(5000.,p.length*1500)) continue;
         if (p.altitude()<110 && f.place.altitude<500) buffer.draw(shape,pose,Paint::shadow);
         buffer.draw(shape,pose);
-        if (p.kind==solar::Fragment::Kind::core && s.debris.elapsed<.65) {
+        if (p.kind==solar::Fragment::Kind::core && f.debris.elapsed<.65) {
             Mesh flash;
-            separation(flash,s.debris.elapsed);
+            separation(flash,f.debris.elapsed);
             auto origin=pose;
             origin.base=pose.apply({p.origin.y,p.origin.x,-p.origin.z});
             if (!flash.faces.empty()) buffer.draw(flash,origin,Paint::glow);
@@ -694,7 +714,7 @@ void render(Renderer& buffer,const Atlas& a,const Frame& f,const Lens& lens,cons
     }
     // From below the cloud deck, mountains must occlude the clouds.
     if (below) buffer.weather(air);
-    buffer.draw(ground,{},Paint::terrain);
+    buffer.draw(ground,f.ground,Paint::terrain);
     if (!below) buffer.weather(air);
     if (f.place.body==3) {
         const auto up=world::downrangeUp();
@@ -752,7 +772,7 @@ V tankPoint(const Frame& f,int stage,V body) {
 }
 
 void fuelSight(const Atlas& a,const Frame& f,const Lens& lens,NSSize size,double scale) {
-    if (!a.showFuel || a.assembling() || f.follow || f.onBooster || a.entry) return;
+    if (!a.showFuel || a.assembling() || f.follow() || f.onBooster || a.entry) return;
     V reference,actual;
     if (a.plane) {
         const auto& p=*a.plane;
@@ -826,7 +846,7 @@ void draw(const Atlas& a,NSSize size) {
     using Clock=std::chrono::steady_clock;
     static const bool trace=std::getenv("PERIHELION_PROFILE")!=nullptr;
     const auto begin=Clock::now();
-    const auto f=frame(a);
+    auto f=frame(a);
     const double scale=std::min({1.35,1700./size.width,1200./size.height});
     const int w=std::max(1,int(size.width*scale)),h=std::max(1,int(size.height*scale));
     const auto lens=camera(a,f,w,h,scale);
@@ -847,7 +867,7 @@ void draw(const Atlas& a,NSSize size) {
     sky.intensity=f.onBooster?std::clamp(f.recovery->thrust/f.rocket->stages.front().thrust(),0.,1.):f.power;
     sky.shadowRadius=a.exploring?0.:a.atCenter()?165.:std::max(11.,1.16*f.framing);
     static const Mesh empty;
-    const auto& field=a.assembling() || a.plane?empty:a.atCenter()?world::campusGround():world::terrain(f.place);
+    const auto& field=a.assembling() || a.plane?empty:a.atCenter()?world::campusGround():world::terrain(f.place,f.ground);
     const auto terrainDone=Clock::now();
     static thread_local Weather air;
     static thread_local GPU gpu;

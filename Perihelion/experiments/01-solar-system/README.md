@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.42 · Mission Control and smooth flight
+
+[Fly three independent vehicles](FLEET42.md) by running `open -n Perihelion/Perihelion.app --args --fleet` from the repository root. Read the [fractional motion derivation](MOTION42.md) and [frame timing results](PERFORMANCE42.md). The launch camera moved on all 60 scheduled callbacks in the new test while the ascent integrator still committed eight steps.
+
 ## Perihelion 0.41 · A station across launches
 
 [Build the station, return to Sage Flats and dock a second rocket](STATION41.md). Inspect the [original payload](HABITAT41.md) and [two-burn targeting study](TARGET41.md). The headless study measures the difference between refinements. The application test checks the actual crew fuel ledger, arrival time, capture, release, save files and rewind. For a quick flight, run `open -n Perihelion/Perihelion.app --args --approach` from the repository root and press **Space**.

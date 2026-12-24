@@ -5,6 +5,7 @@
 #include "world.hpp"
 
 #include <numbers>
+#include <set>
 #include <stdexcept>
 
 namespace viewer::checkpoint {
@@ -176,10 +177,10 @@ void saveOrbit(StateWriter& w,const Atlas::OrbitalView& view) {
     w.word(view.fraction);
     if (view.vehicle) writePilot(w,view.pilot);
 }
-void loadOrbit(StateReader& r,Atlas& a,int rocketVersion,bool pilot,bool sloshing,bool recovery,bool systems,bool persistent) {
+Atlas::OrbitalView readOrbit(StateReader& r,int rocketVersion,bool pilot,bool sloshing,bool recovery,bool systems,bool persistent) {
     auto state=SolarSnapshot::decode(r.block(Snapshot::maxBytes));
     check(state.time.run().inFlight());
-    auto& view=a.orbital.emplace(std::move(state.time));
+    Atlas::OrbitalView view(std::move(state.time));
     readVehicle(r,view.vehicle,view.active,view.time,rocketVersion);
     view.provisional=r.flag();
     view.rateIndex=r.integer(0,int(view.rates.size()-1));
@@ -192,6 +193,11 @@ void loadOrbit(StateReader& r,Atlas& a,int rocketVersion,bool pilot,bool sloshin
     const double inserted=flight.insertion*view.time.run().state().step_seconds();
     check(view.fraction<225 && view.startTime>=0 && view.startTime<=inserted &&
           inserted-view.startTime<=3600);
+    return view;
+}
+void loadOrbit(StateReader& r,Atlas& a,int rocketVersion,bool pilot,bool sloshing,bool recovery,bool systems,bool persistent) {
+    auto& view=a.orbital.emplace(readOrbit(r,rocketVersion,pilot,sloshing,recovery,systems,persistent));
+    const auto& flight=*view.time.run().flight();
     if (view.provisional) {
         check(view.vehicle && *view.vehicle==a.design && flight.launched);
         if (!sloshing)
@@ -419,7 +425,7 @@ solar::Aircraft decodePlane(std::string_view bytes) {
 std::string encode(const Atlas& a) {
     if (a.draft || a.plan || a.exploring || a.assembling())
         throw std::invalid_argument("Close the preview before saving this flight.");
-    if (!a.station && !a.surface() && !a.kept.end && !a.mapVehicle && a.design==Rocket{} &&
+    if (a.fleet.empty() && !a.shipId && a.nextShip==1 && !a.controlOpen && !a.station && !a.surface() && !a.kept.end && !a.mapVehicle && a.design==Rocket{} &&
         a.planeDesign==solar::Aircraft{} && a.launchInclination==0)
         return a.SolarSnapshot::encode();
 
@@ -464,6 +470,15 @@ std::string encode(const Atlas& a) {
     w.flag(a.station.has_value());
     if (a.station) writeStation(w,a.station->origin);
     w.flag(a.centerOpen);
+    w.word(a.nextShip); w.word(a.shipId);
+    w.word(a.fleet.size());
+    for (const auto& s:a.fleet) {
+        w.word(s.id); w.word(s.since);
+        saveOrbit(w,s.flight);
+        if (w.bytes.size()>maxBytes) throw std::length_error("Fleet exceeds the mission save limit.");
+    }
+    w.flag(a.controlOpen);
+    w.word(a.controlSelection);
     return finish(w,maxBytes);
 }
 
@@ -475,8 +490,9 @@ Atlas decode(std::string_view bytes) {
         bytes.starts_with(v10Header)?v10Header:bytes.starts_with(v11Header)?v11Header:bytes.starts_with(v12Header)?v12Header:
         bytes.starts_with(v13Header)?v13Header:bytes.starts_with(v14Header)?v14Header:
         bytes.starts_with(v15Header)?v15Header:bytes.starts_with(v16Header)?v16Header:
-        bytes.starts_with(v17Header)?v17Header:header;
-    const bool persistent=tag==header;
+        bytes.starts_with(v17Header)?v17Header:bytes.starts_with(v18Header)?v18Header:header;
+    const bool fleet=tag==header;
+    const bool persistent=fleet || tag==v18Header;
     const bool systems=persistent || tag==v17Header;
     const bool physics36=tag==v16Header || systems;
     const bool recovery=tag==v15Header || physics36;
@@ -550,6 +566,34 @@ Atlas decode(std::string_view bytes) {
             check(a.station || !(p.dock.station || p.transfer.remaining || p.released));
         }
         if (a.mapPilot) check(!a.mapPilot->transfer.remaining && (a.station || !a.mapPilot->released));
+    }
+    if (fleet) {
+        a.nextShip=r.integer(1,INT_MAX-1);
+        a.shipId=r.integer(0,a.nextShip-1);
+        check(!a.shipId || a.mapVehicle || a.orbitalPilot());
+        std::set<int> ids{a.shipId};
+        bool occupied=a.orbital && a.orbital->pilot.dock.station;
+        const int n=r.integer(0,a.nextShip-1);
+        for (int i=0;i<n;++i) {
+            const int id=r.integer(1,a.nextShip-1);
+            const auto since=r.word();
+            check(ids.insert(id).second);
+            auto view=readOrbit(r,3,true,true,true,true,true);
+            const auto& flight=*view.time.run().flight();
+            const auto& p=view.pilot;
+            check(!view.provisional && view.vehicle && !p.transfer.remaining && !p.released &&
+                  since<=view.time.currentTicks() && since>=flight.insertion*solar::Timeline::ticksPerStep &&
+                  (flight.burns.empty() || flight.burns.back().ticks()<=since));
+            if (p.dock.active) {
+                check(!occupied && a.station && p.dock.station && p.dock.joined && !p.dock.release);
+                occupied=true;
+            }
+            a.fleet.push_back({id,since,std::move(view)});
+        }
+        a.controlOpen=r.flag();
+        a.controlSelection=r.integer(0,INT_MAX-1);
+        check(!a.controlOpen || !(a.ascent || a.entry || a.ground || a.plane));
+        if (a.controlSelection>n+1) a.controlSelection=0;
     }
     r.finish();
     return a;

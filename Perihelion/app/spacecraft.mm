@@ -337,6 +337,7 @@ void edit(Atlas& a, Action action) {
             a.retainStation();
             a.mapVehicle.reset();
             a.mapPilot.reset();
+            a.shipId=0;
             a.kept={};
             a.draft.reset();
             focus(a);

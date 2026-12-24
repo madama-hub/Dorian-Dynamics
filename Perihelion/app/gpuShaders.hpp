@@ -177,7 +177,9 @@ vertex Surface faceVertex(uint id [[vertex_id]],constant Scene& s [[buffer(0)]],
         const float3 rim=mix(haze,float3(.31f,.52f,.83f)*(.18f+.82f*daylight),high);
         color=mix(color,rim,air*hazeWeight);
         const float3x3 body=float3x3(s.east.xyz,s.vertical.xyz,s.south.xyz);
-        v.uv=(body*offset+float3(s.east.w,s.vertical.w,s.south.w))*(1.f/32768.f);
+        // Include the terrain patch translation as the moving camera
+        // changes its tangent frame. Texture coordinates stay body-fixed.
+        v.uv=(body*(obj.world.xyz+offset)+float3(s.east.w,s.vertical.w,s.south.w))*(1.f/32768.f);
         v.weight=body*n;
         v.detail=(1.f-air*hazeWeight)*mix(1.65f,1.f,air)*(1.f-high);
     } else {

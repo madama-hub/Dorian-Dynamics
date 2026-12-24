@@ -48,7 +48,9 @@ enum class Action {
     serviceModule, flyModule, endService, serviceLink, openFeed, crossfeed, generator,
     fuelPanel, tankPrevious, tankNext, tankLess, tankMore, transferLeft, transferRight,
     flightHistory, takeControl, toggleGear, mapCraft, mapBooster, recovery, switchStage, toggleLegs,
-    stationPreset, mapStation, deployStation, stationTransfer, cancelTransfer
+    stationPreset, mapStation, deployStation, stationTransfer, cancelTransfer,
+    missionControl, fleetHome, fleetFly, fleetPrevious, fleetNext,
+    fleetRow1, fleetRow2, fleetRow3, fleetRow4, fleetRow5
 };
 
 constexpr Action follow(int number) {
@@ -175,6 +177,17 @@ struct Atlas : SolarSnapshot {
         double seconds() const { return time.flightSeconds()-startTime; }
         explicit OrbitalView(solar::Timeline source) : time(std::move(source)) {}
     };
+    struct Ship {
+        int id;
+        solar::Timeline::Ticks since;
+        mutable OrbitalView flight; // hardware at handoff, coast sampled at world time
+    };
+    std::vector<Ship> fleet;
+    int nextShip=1,shipId=0;
+    bool controlOpen=false;
+    int controlSelection=0;
+    NSString* controlNotice=nil;
+
     std::optional<OrbitalView> orbital;
     std::optional<solar::Rocket> mapVehicle;
     std::optional<solar::OrbitControl> mapPilot;

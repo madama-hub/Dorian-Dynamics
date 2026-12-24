@@ -37,6 +37,8 @@ struct EntryFlight {
     double speed() const { return norm(airVelocity()); }
     double radialSpeed() const; // outward positive
     double seconds() const { return t; }
+    // Disposable RK4 sample at the display playhead, including substep time.
+    EntryFlight displaySample() const;
     std::int64_t elapsedNs() const { return std::int64_t(t*1.e9+.5)+fraction; }
     double canopyFraction() const {
         return deployedAt<0?0:std::clamp((t-deployedAt)/25.,0.,1.);
@@ -46,7 +48,7 @@ private:
     friend struct flightState::Private;
     std::int64_t fraction=0;
     double t=0, deployedAt=-1;
-    void step();
+    void step(double duration);
     double surface(perihelion::Vec3 position,double ahead=0) const;
     void telemetry(double elapsed=0);
 };

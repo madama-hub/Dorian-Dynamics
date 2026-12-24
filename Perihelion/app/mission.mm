@@ -1,4 +1,5 @@
 #include "mission.hpp"
+#include "fleet.hpp"
 #include "cockpit.hpp"
 #include "landscape.hpp"
 #include "orbital_flight.hpp"
@@ -199,6 +200,7 @@ void perform(Atlas& a, Action action) {
     if (action!=Action::groundLaunch || !allowed(a)) return;
     if (p.ready) {
         if (a.ascent) {
+            fleet::prepareLaunch(a);
             a.ascent->planeDegrees=a.launchInclination;
             a.ascent->terrain=[](perihelion::Vec3 up) { return world::height(solar::earthIndex,up); };
             a.ascent->launch();
@@ -217,6 +219,7 @@ void perform(Atlas& a, Action action) {
         a.orbital.reset();
         a.mapVehicle.reset();
         a.mapPilot.reset();
+        a.shipId=0;
         a.kept={};
         a.ground.reset();
         a.entry.reset();

@@ -7,7 +7,6 @@ using perihelion::Vec3;
 using perihelion::Tracer;
 
 constexpr std::int64_t tick=62'500'000; // 1/16 s in nanoseconds
-constexpr double dt=1./16;
 constexpr double standardGravity=9.80665;
 // Synthetic capsule and canopy ballistic coefficients m/(Cd A), kg/m².
 constexpr double capsuleBeta=300, canopyBeta=3.2, openingTime=25;
@@ -84,7 +83,16 @@ void EntryFlight::telemetry(double elapsed) {
     peakLoad=std::max(peakLoad,load);
 }
 
-void EntryFlight::step() {
+EntryFlight EntryFlight::displaySample() const {
+    auto sample=*this;
+    if (fraction && phase!=Phase::ready && !done()) {
+        sample.fraction=0;
+        sample.step(fraction*1.e-9);
+    }
+    return sample;
+}
+
+void EntryFlight::step(double dt) {
     // Classical RK4 with drag opposite the full 3D air-relative velocity.
     auto acceleration=[&](Vec3 x, Vec3 v, double time) {
         const double r=norm(x);
@@ -147,7 +155,7 @@ void EntryFlight::advance(std::chrono::nanoseconds wallTime) {
         }
         remaining-=charge;
         fraction+=charge*scale-tick;
-        step();
+        step(tick*1.e-9);
     }
 }
 } // namespace solar

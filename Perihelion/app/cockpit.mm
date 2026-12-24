@@ -1,5 +1,6 @@
 #include <bit>
 #include "cockpit.hpp"
+#include "fleet.hpp"
 #include "hud.hpp"
 #include "atmosphere.hpp"
 #include "world.hpp"
@@ -85,12 +86,18 @@ Sample sample(const Atlas& a) {
     } else if (a.ascent) {
         const auto& f=*a.ascent;
         const auto* part=a.followedPiece();
-        const auto& state=part?part->state:f.state;
-        const auto q=part?part->orientation:f.attitude.orientation;
+        auto pose=f.displayPose();
+        if (part) {
+            const auto debris=f.displayDebris();
+            const auto& fragment=debris.pieces[part-f.debris.pieces.data()];
+            pose={fragment.state,fragment.orientation};
+        }
+        const auto& state=pose.state;
+        const auto q=pose.orientation;
         auto frame=[&](V v){ return solar::launchFrame(v,a.launchInclination); };
         s.planet(frame(state.position),frame(state.velocity));
         s.nose=frame(q.rotate({1,0,0})); s.top=frame(q.rotate({0,-1,0})); s.right=frame(q.rotate({0,0,-1}));
-        s.time=a.ascentElapsed(); s.rate=f.rates[f.rate]; s.ready=f.phase==Rocket::Phase::ready;
+        s.time=a.ascentElapsed()+f.displayRemainder(); s.rate=f.rates[f.rate]; s.ready=f.phase==Rocket::Phase::ready;
         s.done=f.done() && !a.debrisRunning(); s.paused=f.paused;
         s.throttle=f.throttle; s.fuel=f.stageFuel()/f.design.stageCapacity(f.stage()-1);
         s.status=part?(part->landed?@"At rest":@"Debris"):s.ready?@"Launchpad":f.done()?@"Flight ended":
@@ -109,7 +116,7 @@ Sample sample(const Atlas& a) {
         else if (f.jets.rcs && !f.jets.propellant) s.alert=@"RCS empty";
         else if (f.jets.saturation()>.999) s.alert=@"Wheel saturated";
     } else if (a.entry) {
-        const auto& f=*a.entry;
+        const auto f=a.entry->displaySample();
         s.planet(f.state.position,f.airVelocity()); s.level(); s.altitude=f.height();
         s.ready=f.phase==solar::EntryFlight::Phase::ready; s.done=f.done(); s.paused=f.paused;
         s.time=f.seconds(); s.rate=f.rate;
@@ -125,6 +132,7 @@ Sample sample(const Atlas& a) {
             const auto q=f.pilot.displayOrientation();
             s.nose=q.rotate({1,0,0}); s.top=q.rotate({0,-1,0}); s.right=q.rotate({0,0,-1});
             const auto& d=f.pilot.dock;
+            if (a.shipId || !a.fleet.empty()) s.status=fleet::activeName(a);
             if (a.carryingStation() && !a.station) s.status=@"Station";
             if (a.transferActive()) s.status=@"Transfer";
             if (d.active) s.status=d.joined?@"Docked":d.flyModule?(d.station?@"Station":@"Module"):@"Upper stage";
@@ -484,6 +492,12 @@ struct HUD {
                 [NSString stringWithFormat:@"%02lld:%02lld",static_cast<long long>(s.time)/60,static_cast<long long>(s.time)%60];
             text(clock,212,bar,12,muted,1,true);
         }
+        if (orbit && a.orbitalPilot()) {
+            const bool compact=w<930;
+            const auto mc=NSMakeRect(238,bar-20,compact?76:137,40);
+            card(mc,20);
+            button(A::missionControl,NSInsetRect(mc,3,3),compact?@"Fleet":@"Mission Control");
+        }
         card(NSMakeRect(c-76,bar-20,152,40),20);
         button(A::slower,NSMakeRect(c-72,bar-16,32,32),nil,false,false,@"minus");
         button(A::faster,NSMakeRect(c+40,bar-16,32,32),nil,false,false,@"plus");
@@ -634,7 +648,8 @@ struct HUD {
             right(A::separate,@"Separate",68,a.ascent->waiting);
         if (!booster && !a.flightData && !a.flightSettings && !a.showFuel) {
             if (recovery && !a.transferActive()) right(A::switchStage,recovery->done()?@"View booster":@"Fly booster",116);
-            if (orbit && a.orbitalPilot() && !a.transferActive() && (!a.carryingStation() || a.station) && (!dock || !dock->joined))
+            if (orbit && a.orbitalPilot() && !a.transferActive() && (!a.carryingStation() || a.station) &&
+                (!dock || !dock->joined) && (dock || !fleet::docked(a)))
                 right(dock?A::endService:a.station?A::stationTransfer:A::serviceModule,dock?@"End encounter":a.station?@"Rendezvous":@"Practice dock",recovery?164:116,a.station && !dock);
             if (a.ascent && !a.ascent->debris.pieces.empty())
                 right(A::cycleDebris,@"Cycle view",recovery?164:116);

@@ -88,6 +88,16 @@ struct Ascent {
     std::vector<TankState> tanks() const { return body().propellant; }
     int criticalJoint() const;
     double seconds() const { return double(steps)/hz; }
+    // Sample the drawing at the playhead between committed 125 ms steps.
+    // None of these temporary values enter the integrator or save file.
+    struct DisplayPose {
+        perihelion::Tracer state;
+        Quaternion orientation;
+    };
+    double displayRemainder() const;
+    DisplayPose displayPose() const;
+    Booster displayBooster() const;
+    DebrisField displayDebris() const;
     double altitude() const { return std::max(0.,norm(state.position)-earthRadius); }
     double speed() const { return norm(state.velocity); }
     double radialSpeed() const;

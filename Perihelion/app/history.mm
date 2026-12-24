@@ -219,7 +219,7 @@ void inserted(Atlas& a,Ns remaining) {
 }
 
 bool advance(Atlas& a,Ns elapsed) {
-    if (!a.flyingView() || elapsed.count()<=0) return false;
+    if (a.controlOpen || !a.flyingView() || elapsed.count()<=0) return false;
     auto& t=a.tape;
     Tick left=std::min<Tick>(elapsed.count(),3600ULL*1000000000);
     if (t.play) {

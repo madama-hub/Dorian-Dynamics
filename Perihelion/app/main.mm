@@ -7,10 +7,12 @@
 #include "mission.hpp"
 #include "orbital_flight.hpp"
 #include "station.hpp"
+#include "fleet.hpp"
 #include "placement.hpp"
 #include "lab.hpp"
 #include "tracking.hpp"
 #include <numbers>
+#include <cstdio>
 #include <stdexcept>
 
 using namespace viewer;
@@ -32,6 +34,7 @@ NSString* suggestedName(const Display& d) {
         if (a.plane) return [NSString stringWithFormat:@"Runway - T+%.1f s.perihelion",a.plane->seconds()];
         if (a.blueprint) return [NSString stringWithFormat:@"Rocket - %zu stage%@.perirocket",
             a.blueprint->stages.size(),a.blueprint->stages.size()==1?@"":@"s"];
+        if (!a.fleet.empty() || a.controlOpen) return @"Fleet.perihelion";
         if (a.mission() || a.ground) {
             NSString* name=a.entry?@"Return":a.ascent?@"Launch":a.orbital?@"Orbit":@"Hop";
             const double seconds=a.entry?a.entry->seconds():a.ascent?a.ascent->seconds():
@@ -69,6 +72,8 @@ NSString* openedNotice(const Display& d) {
 @interface OrbitView : NSView
 - (void)practiceRecovery;
 - (void)practiceDocking;
+- (void)practiceFleet;
+- (void)profileAscent;
 - (void)practiceStation:(BOOL)close;
 - (void)control:(Action)action;
 - (BOOL)validateFileItem:(NSMenuItem*)item;
@@ -79,6 +84,12 @@ NSString* openedNotice(const Display& d) {
 @implementation OrbitView {
     Display display;
     Clock::time_point lastUpdate, noticeUntil;
+    // Opt-in window benchmark. These are completed AppKit draws, not
+    // requested timer callbacks or the refresh rate of the panel.
+    BOOL profiling;
+    Clock::time_point warmupEnd, firstDraw;
+    int drawn,moved;
+    perihelion::Vec3 priorPosition;
     BOOL choosingFile;
     NSTimer *timer;
     NSPoint start, previous;
@@ -92,6 +103,27 @@ NSString* openedNotice(const Display& d) {
 - (BOOL)isOpaque { return YES; }
 - (void)practiceStation:(BOOL)close {
     if (display.atlas) stationOps::practice(*display.atlas,close);
+    lastUpdate=Clock::now();
+    self.needsDisplay=YES;
+}
+- (void)profileAscent {
+    if (!display.atlas) return;
+    auto& a=*display.atlas;
+    a.perform(Action::orbitMission);
+    a.ascent->rate=0;
+    a.perform(Action::groundLaunch);
+    history::advance(a,std::chrono::seconds(6));
+    lastUpdate=Clock::now();
+    warmupEnd=lastUpdate+std::chrono::seconds(2);
+    profiling=YES;
+    self.needsDisplay=YES;
+    // Ensure an occluded benchmark exits without writing a recovery file.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,15*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if (self->profiling) [NSApp terminate:nil];
+    });
+}
+- (void)practiceFleet {
+    if (display.atlas) fleet::practice(*display.atlas);
     lastUpdate=Clock::now();
     self.needsDisplay=YES;
 }
@@ -111,9 +143,11 @@ NSString* openedNotice(const Display& d) {
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString*)accessibilityRole { return NSAccessibilityGroupRole; }
 - (NSString*)accessibilityLabel {
+    if (display.atlas && display.atlas->controlOpen)
+        return @"Mission Control. Up and down select a vehicle. Return takes control. Escape closes.";
     if (display.atlas && display.atlas->flyingView() && display.atlas->tape.visible)
         return @"Flight history. Comma rewinds. Space pauses or plays. Period returns to the latest state. Drag the timeline to seek. Take control starts a new branch.";
-    if (display.atlas && display.atlas->atCenter()) return @"Sage Flats Space Center. W rocket hangar. A aircraft hangar. M tracking station.";
+    if (display.atlas && display.atlas->atCenter()) return @"Sage Flats Space Center. J Mission Control. W rocket hangar. A aircraft hangar. M tracking station.";
     if (display.atlas && display.atlas->flightMap) return @"Live trajectory. M returns to flight. Drag to rotate. Scroll to zoom.";
     if (display.atlas && display.atlas->testingControls) return @"Flight lab. D switches between static and dynamic pitch tests. Drag the chart to inspect the response. T returns to the hangar.";
     if (display.atlas && display.atlas->layout) return @"Place parts. Choose hardware, click to mount, X cycles symmetry. Drag a handle to move it. C toggles centers. F previews fuel depletion. S cycles rocket stages. T tests stability. Delete removes a group. P finishes.";
@@ -181,6 +215,7 @@ NSString* openedNotice(const Display& d) {
         !(self.window.occlusionState & NSWindowOcclusionStateVisible)) return;
     if (elapsed > std::chrono::seconds(2)) return;
     if (display.atlas) {
+        if (display.atlas->controlOpen) return;
         if (powerDirection && display.atlas->flyingView()) {
             powerTime+=std::chrono::duration<double>(elapsed).count();
             while (powerTime>=.1) {
@@ -213,6 +248,23 @@ NSString* openedNotice(const Display& d) {
 
 - (void)drawRect:(NSRect)dirty {
     if (self.bounds.size.width>0 && self.bounds.size.height>0) display.draw(self.bounds.size);
+    if (!profiling || !display.atlas || !display.atlas->ascent) return;
+    const auto now=Clock::now();
+    if (now<warmupEnd) return;
+    const auto position=display.atlas->ascent->displayPose().state.position;
+    if (!drawn) firstDraw=now;
+    else if (position!=priorPosition) ++moved;
+    priorPosition=position;
+    ++drawn;
+    const double seconds=std::chrono::duration<double>(now-firstDraw).count();
+    if (seconds>=5.) {
+        const auto pixels=[self convertRectToBacking:self.bounds];
+        std::printf("1x window %.0fx%.0f backing pixels, %d intervals over %.3f s, %.2f draws/s, %.2f changed poses/s\n",
+                    pixels.size.width,pixels.size.height,drawn-1,seconds,(drawn-1)/seconds,moved/seconds);
+        std::fflush(stdout);
+        [timer invalidate];
+        dispatch_async(dispatch_get_main_queue(),^{ [NSApp terminate:nil]; });
+    }
 }
 
 - (BOOL)validateFileItem:(NSMenuItem*)item {
@@ -231,6 +283,7 @@ NSString* openedNotice(const Display& d) {
 }
 
 - (BOOL)recoverBeforeQuit {
+    if (profiling) return YES;
     if (choosingFile) return NO;
     if (!activeFlight(display)) return YES;
     [self clearStick];
@@ -344,6 +397,7 @@ NSString* openedNotice(const Display& d) {
         action==Action::rewind || action==Action::latest || action==Action::start ||
         action==Action::takeControl || action==Action::scrub || action==Action::insertionTime ||
         action==Action::play || (action==Action::groundLaunch && display.atlas && display.atlas->orbital) ||
+        action==Action::missionControl || action==Action::fleetFly || action==Action::fleetHome ||
         action==Action::stationTransfer || action==Action::deployStation || action==Action::cancelTransfer ||
         action==Action::serviceModule || action==Action::flyModule || action==Action::endService ||
         action==Action::resumeLast || action==Action::switchStage || action==Action::orbitalMap) [self clearStick];
@@ -436,7 +490,7 @@ NSString* openedNotice(const Display& d) {
     const bool shift=event.buttonNumber==1 || (event.modifierFlags & NSEventModifierFlagOption) ||
         ((!piloting || map) && (event.modifierFlags & NSEventModifierFlagShift));
     if (display.atlas && (map || !display.atlas->editing())) tracking::interrupt(*display.atlas);
-    if (display.atlas && display.atlas->atCenter()) return;
+    if (display.atlas && (display.atlas->atCenter() || display.atlas->controlOpen)) return;
     if (display.atlas && display.atlas->flightMap) {
         auto& camera=display.atlas->flightCamera;
         if (shift) camera.pan(dx,dy,display.atlas->projection(self.bounds.size));
@@ -468,7 +522,11 @@ NSString* openedNotice(const Display& d) {
         const bool aimed=display.atlas && event.clickCount==2 &&
             (tracking::focus(*display.atlas,pressed) ||
              (pressed==Action::none && tracking::focus(*display.atlas,lastClick)));
-        if (!aimed) [self control:pressed];
+        if (!aimed) {
+            [self control:pressed];
+            if (event.clickCount==2 && pressed>=Action::fleetRow1 && pressed<=Action::fleetRow5)
+                [self control:Action::fleetFly];
+        }
         else self.needsDisplay=YES;
         lastClick=pressed;
     } else lastClick=Action::none;
@@ -477,7 +535,7 @@ NSString* openedNotice(const Display& d) {
 - (void)rightMouseUp:(NSEvent*)event { [self mouseUp:event]; }
 
 - (void)smartMagnifyWithEvent:(NSEvent*)event {
-    if (!display.atlas || display.atlas->atCenter() ||
+    if (!display.atlas || display.atlas->controlOpen || display.atlas->atCenter() ||
         (display.atlas->editing() && !display.atlas->flightMap)) return;
     [self updateClock];
     auto action=display.pick([self point:event],self.bounds.size);
@@ -489,7 +547,7 @@ NSString* openedNotice(const Display& d) {
     if (display.help) return;
     const auto dy = event.scrollingDeltaY*(event.hasPreciseScrollingDeltas ? .006 : .10);
     const double change=std::clamp(-dy,-.38,.38);
-    if (display.atlas && display.atlas->atCenter()) return;
+    if (display.atlas && (display.atlas->atCenter() || display.atlas->controlOpen)) return;
     if (display.atlas && (display.atlas->flightMap || !display.atlas->surface())) [self zoomMap:change];
     else if (display.atlas && display.atlas->surface()) display.atlas->chase.scale(change,display.atlas->exploring);
     else {
@@ -500,7 +558,7 @@ NSString* openedNotice(const Display& d) {
 }
 - (void)magnifyWithEvent:(NSEvent*)event {
     if (display.help) return;
-    if (display.atlas && display.atlas->atCenter()) return;
+    if (display.atlas && (display.atlas->atCenter() || display.atlas->controlOpen)) return;
     if (display.atlas && (display.atlas->flightMap || !display.atlas->surface())) [self zoomMap:-event.magnification*1.35];
     else if (display.atlas && display.atlas->surface()) display.atlas->chase.scale(-event.magnification*1.35,display.atlas->exploring);
     else {
@@ -511,7 +569,7 @@ NSString* openedNotice(const Display& d) {
 }
 - (void)rotateWithEvent:(NSEvent*)event {
     if (display.help) return;
-    if (display.atlas && display.atlas->atCenter()) return;
+    if (display.atlas && (display.atlas->atCenter() || display.atlas->controlOpen)) return;
     if (display.atlas && display.atlas->flightMap) {
         tracking::interrupt(*display.atlas);
         display.atlas->flightCamera.roll+=event.rotation*.017453292519943;
@@ -616,6 +674,24 @@ NSString* openedNotice(const Display& d) {
     Action action = Action::none;
     if (display.atlas) {
         const auto keyCode=[key characterAtIndex:0];
+        auto& world=*display.atlas;
+        const bool panelKey=keyCode=='j' && (world.atCenter() || world.controlOpen ||
+            (event.modifierFlags & NSEventModifierFlagShift));
+        if (panelKey) {
+            if (!event.isARepeat) [self control:Action::missionControl];
+            return;
+        }
+        if (world.controlOpen) {
+            if (keyCode==27) [self control:Action::missionControl];
+            else if (keyCode=='\r' && !event.isARepeat) [self control:Action::fleetFly];
+            else if (keyCode==NSUpArrowFunctionKey || keyCode==NSDownArrowFunctionKey) {
+                const int last=int(fleet::roster(world).size())-1;
+                world.controlSelection=std::clamp(world.controlSelection+(keyCode==NSUpArrowFunctionKey?-1:1),
+                                                  0,std::max(0,last));
+                self.needsDisplay=YES;
+            }
+            return;
+        }
         if (display.atlas->flyingView()) {
             if (display.atlas->flightMap) {
                 if (keyCode=='0') action=Action::full;
@@ -946,6 +1022,7 @@ NSString* openedNotice(const Display& d) {
         entry.target = self;
     };
     item(@"Space Center",Action::spaceCenter);
+    item(@"Mission Control",Action::missionControl);
     item(@"Rocket Hangar",Action::buildRocket);
     item(@"Aircraft Hangar",Action::buildPlane);
     item(@"Place Parts",Action::placeParts);
@@ -1007,6 +1084,10 @@ NSString* openedNotice(const Display& d) {
     if (self.launchSnapshot) {
         [self.map openSnapshot:self.launchSnapshot];
         self.launchSnapshot=nil;
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--profile-1x"]) {
+        [self.map profileAscent];
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--fleet"]) {
+        [self.map practiceFleet];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--station"]) {
         [self.map control:Action::buildRocket];
         [self.map control:Action::stationPreset];

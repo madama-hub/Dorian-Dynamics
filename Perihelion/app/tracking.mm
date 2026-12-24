@@ -1,4 +1,5 @@
 #include "tracking.hpp"
+#include "fleet.hpp"
 #include "drawing.hpp"
 #include "lunar.hpp"
 #include "world.hpp"
@@ -319,11 +320,12 @@ NSString* name(const Atlas& a,int i) {
     if (i==stationId) return @"Station";
     if (i==booster) return @"Booster";
     if (i==probe) {
-        if (!a.flightMap) return @"Spacecraft";
+        if (!a.flightMap) return fleet::activeName(a);
         if (a.plane) return @"Aircraft";
         if (a.entry) return @"Capsule";
         if (a.followedPiece()) return @"Debris";
         if (a.orbitalPilot() && a.orbital->pilot.dock.joined) return @"Assembly";
+        if (a.orbitalPilot() && (a.shipId || !a.fleet.empty())) return fleet::activeName(a);
         if (a.recoveryStage()) return @"Upper stage";
         return a.ascent?@"Launcher":a.ground?@"Hopper":@"Spacecraft";
     }
@@ -568,13 +570,16 @@ void draw(const Atlas& a,const View& v,NSSize size) {
         }
         if (fade) { CGContextEndTransparencyLayer(g); CGContextRestoreGState(g); }
     }
-    if (guides && !a.draft && !a.plan && (a.flightMap || a.time.run().inFlight() || available(a,stationId))) {
+    const bool paths=guides && !a.draft && !a.plan &&
+                     (a.flightMap || a.time.run().inFlight() || available(a,stationId));
+    if (paths || !a.fleet.empty()) {
         std::vector<NSRect> occupied;
         for (auto& m:marks) {
             if (!NSIsEmptyRect(m.label)) occupied.push_back(NSInsetRect(m.label,-4,-4));
             if (m.id>=probe) occupied.push_back(NSMakeRect(m.p.x-10,m.p.y-10,20,20));
         }
-        flightMap::paths(a,v,size,std::move(occupied));
+        fleet::markers(a,v,size,occupied);
+        if (paths) flightMap::paths(a,v,size,std::move(occupied));
     }
     for (const auto& m:marks) if (m.id>=probe && !m.labelOnly) {
         const auto [x,y,z]=m.p;

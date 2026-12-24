@@ -1,4 +1,6 @@
-# Perihelion 0.41 · From orbital mechanics to a Mac window
+# Perihelion 0.42 · From orbital mechanics to a Mac window
+
+[Mission Control](../experiments/01-solar-system/FLEET42.md) opens with **J** at Sage Flats and **Shift+J** in orbit. Use **↑/↓** and **Return** to select a pilot, then **Space** to fly. The panel and hangar pause the shared clock. A handoff keeps the orbital trajectory and begins a new pilot history. [Measure 1× motion](../experiments/01-solar-system/PERFORMANCE42.md#live-window-check) with the self-closing `--profile-1x` command.
 
 [Two-launch station guide](../experiments/01-solar-system/STATION41.md). In the hangar **S** selects Station. In orbit **O** deploys that first payload. On the next flight **O** starts rendezvous with the persistent target. From the repository root `open -n Perihelion/Perihelion.app --args --rendezvous` opens the transfer map after both launches. **Space** resumes, **M** switches cameras, and the simulator pauses for final approach.
 

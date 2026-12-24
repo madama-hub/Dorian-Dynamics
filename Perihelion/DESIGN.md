@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.41 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.42 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -33,6 +33,8 @@
 **Implemented in 0.16 through 0.25.** [Continuous flight](experiments/01-solar-system/CONTINUOUS-FLIGHT.md) adds configurable rockets, an adaptive globe, native Metal rendering, shared atmospheric equations, torque-controlled 3D ascent, automatic orbital handoff and terrain-aware return. The solar timeline used in the chase view is provisional. Opening the map or planner accepts the result. Format 7 stores the achieved state and impulses.
 
 **Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
+
+**Implemented in 0.42.** [Mission Control](experiments/01-solar-system/FLEET42.md) stores each parked vehicle with an identity, coast and hardware record. Independent test particles sample the same absolute world tick. Switching commits the previous flight and opens a new rewind interval. One docked assembly can coast in the fleet. Mission version 19 also reads 0.41 files. [Display samples](experiments/01-solar-system/MOTION42.md) continue rocket motion through the fractional remainder between committed solver steps. Only the renderer and instruments consume those values. [Measurements](experiments/01-solar-system/PERFORMANCE42.md) distinguish physical steps, pose updates, offscreen render time and live window drawing.
 
 **Implemented in 0.41.** [Station campaign](experiments/01-solar-system/STATION41.md). One free station and one visiting vehicle follow the same solar epoch and force model. Their massless trajectories can be integrated separately because neither changes the massive bodies. A station stores a deployment state. Sampling, forecasting and rewind use a derived trajectory at the active world tick. The second vehicle’s flight record carries its matching impulse and any subsequent release states. [Numerical targeting](experiments/01-solar-system/TARGET41.md) produces a stand-off. The chaser’s thrusters close it while the station rotates its port. The capture solver takes over at contact. Deployment commits the first launch, retires the carrier and starts a fresh vehicle history at Sage Flats. Mission format 18 preserves the station and supports reading older frame layouts.
 

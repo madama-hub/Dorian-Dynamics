@@ -5,6 +5,8 @@
 #include "catalogue.hpp"
 #include "lunar.hpp"
 #include "tracking.hpp"
+#include "fleet.hpp"
+#include "mission_control.hpp"
 #include "spacecraft.hpp"
 #include "ground.hpp"
 #include "maneuver.hpp"
@@ -292,7 +294,7 @@ View Atlas::projection(NSSize size) const {
 }
 
 void Atlas::perform(Action action) {
-    history::perform(*this,action);
+    if (!fleet::handle(*this,action)) history::perform(*this,action);
 }
 
 void Atlas::dispatch(Action action) {
@@ -539,6 +541,7 @@ void Atlas::dispatch(Action action) {
             time.removeFlight();
             mapVehicle.reset();
             mapPilot.reset();
+            shipId=0;
             kept={};
             mapStage=0;
             perform(Action::lunar);
@@ -618,9 +621,12 @@ void Atlas::dispatch(Action action) {
         case Action::reset:
             time.restart();
             station.reset();
+            fleet.clear();
+            nextShip=1;
             kept={};
             mapVehicle.reset();
             mapPilot.reset();
+            shipId=0;
             mapStage=0;
             if (lunar) time.changeSpeed(-2); // 2 d/s on the local scale
             break;
@@ -641,6 +647,7 @@ void Atlas::scrub(double x, NSSize size) {
 }
 
 Action Atlas::pick(NSPoint point, NSSize size) const {
+    if (controlOpen) return missionControl::pick(*this,point,size);
     if (flyingView() && !cinematic) {
         const auto command=history::pick(*this,point,size.width,size.height);
         if (command!=Action::none) return command;
@@ -692,6 +699,7 @@ NSString* Atlas::description() const {
 }
 
 void Atlas::draw(NSSize size, Action hovered) const {
+    if (controlOpen) return missionControl::draw(*this,size,hovered);
     drawScene(size,hovered);
     if (flyingView() && !cinematic) history::draw(*this,size.width,size.height);
 }

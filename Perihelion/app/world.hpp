@@ -3,6 +3,8 @@
 #include "mesh.hpp"
 #include "booster.hpp"
 
+namespace viewer::three { struct Transform; }
+
 namespace viewer::world {
 using three::Color;
 using three::Mesh;
@@ -35,5 +37,8 @@ Color mapColor(int body,V unitNormal); // includes the high-altitude cloud tint
 double height(int body,V unitNormal);
 // The result is valid until the next terrain call on this thread.
 const Mesh& terrain(const Location&);
+// Return the same surface in a fixed local frame. Apply the returned pose
+// when drawing, so a moving camera need not rewrite each vertex.
+const Mesh& terrain(const Location&,three::Transform& pose);
 const Mesh& campusGround();
 } // namespace viewer::world

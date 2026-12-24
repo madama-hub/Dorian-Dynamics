@@ -1,5 +1,6 @@
 #include "station.hpp"
 #include "flight_map.hpp"
+#include "fleet.hpp"
 #include "rendezvous.hpp"
 #include "tracking.hpp"
 
@@ -11,12 +12,7 @@ using State=perihelion::Tracer;
 using Dock=solar::Docking;
 constexpr auto grid=Clock::ticksPerStep;
 
-Clock::Ticks now(const Atlas& a) {
-    if (a.orbital && !a.entry) return a.orbital->time.currentTicks();
-    if (!a.ascent && !a.entry && !a.plane && !a.ground) return a.time.currentTicks();
-    return std::min(Clock::limit,Clock::Ticks(std::llround(flightMap::earthTime(a)*grid/
-                                                          a.time.run().state().step_seconds())));
-}
+Clock::Ticks now(const Atlas& a) { return fleet::epoch(a); }
 
 const Origin& source(const Atlas& a) {
     auto* p=a.orbitalPilot()?&a.orbital->pilot:a.mapPilot?&*a.mapPilot:nullptr;
@@ -81,7 +77,7 @@ void deploy(Atlas& a) {
     // than rounding the clock back through the moment of deployment.
     a.time.sampleAt(((s.origin.at+grid-1)/grid)*grid);
     a.orbital.reset(); a.ground.reset();
-    a.mapVehicle.reset(); a.mapPilot.reset(); a.mapStage=0;
+    a.mapVehicle.reset(); a.mapPilot.reset(); a.mapStage=0; a.shipId=0;
     a.tape={}; a.kept={};
     a.design={}; a.selectedStage=0;
     a.craftView=a.cinematic=a.flightMap=a.lunar=false;
@@ -136,6 +132,10 @@ void approach(Atlas& a,State target) {
 }
 
 void start(Atlas& a) {
+    if (fleet::docked(a)) {
+        a.stationNotice=@"Station occupied · open Mission Control";
+        return;
+    }
     auto& o=*a.orbital;
     auto& p=o.pilot;
     const auto actual=sample(a);
@@ -185,6 +185,15 @@ std::optional<State> Atlas::stationState() const {
             return State{ship.position+scale*d.d,ship.velocity+scale*d.u};
         }
     }
+    if (const auto* ship=fleet::docked(*this)) {
+        auto state=fleet::sample(*this,*ship);
+        if (!state) return {};
+        const auto& o=ship->flight;
+        const double m=o.pilot.mass(*o.vehicle,o.active);
+        const auto& d=o.pilot.dock;
+        const double scale=m/(m+d.mass());
+        return State{state->position+scale*d.d,state->velocity+scale*d.u};
+    }
     return sample(*this);
 }
 const solar::CoastArc& Atlas::stationArc() const {
@@ -192,7 +201,7 @@ const solar::CoastArc& Atlas::stationArc() const {
     const auto state=stationState();
     if (!station || !state) return empty;
     auto& s=*station;
-    const bool local=orbitalPilot() && orbital->pilot.dock.active;
+    const bool local=(orbitalPilot() && orbital->pilot.dock.active) || fleet::docked(*this);
     if (!s.arc || s.arcEpoch!=now(*this)/grid || local) {
         s.arc=local?solar::coastArc(*state,flightMap::clock(*this).run().state().bodies()):s.time.forecast();
         s.arcEpoch=now(*this)/grid;

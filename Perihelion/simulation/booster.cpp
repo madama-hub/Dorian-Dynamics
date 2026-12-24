@@ -332,6 +332,17 @@ void Booster::settle(double h,int plane,Terrain terrain) {
     if (quiet>=.25) finish(Strike::none);
 }
 
+Booster Booster::displaySample(double remainder,const Rocket& d,int plane,Terrain terrain) const {
+    auto sample=*this;
+    if (remainder>0. && active()) {
+        // Only the committed flight may run the expensive landing-range
+        // search. Until a trim burn is planned, draw a coast through apogee.
+        if (sample.trimStop<0.) sample.trimStop=sample.fuel;
+        sample.advance(remainder,d,plane,terrain);
+    }
+    return sample;
+}
+
 void Booster::advance(double dt,const Rocket& d,int plane,Terrain terrain) {
     while (active() && dt>0.) {
         const double h=std::min(dt,touchTime>=0.?contact::substep:1./32.);

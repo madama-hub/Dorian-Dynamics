@@ -3,6 +3,7 @@
 #include "lunar.hpp"
 #include "tracking.hpp"
 #include "earth.hpp"
+#include "fleet.hpp"
 
 namespace viewer::flightMap {
 using namespace drawing;
@@ -17,6 +18,15 @@ struct Sample {
     double seconds,rate;
     bool ready,paused,done,local=false;
 };
+
+// Use the same substep playhead for the launch frame, map bodies and markers.
+// The fractional drawing sample never changes which flight actions are legal.
+double ascentTime(const Atlas& a) {
+    return a.ascentElapsed()+a.ascent->displayRemainder();
+}
+double entryTime(const solar::EntryFlight& f) {
+    return f.done() || f.phase==solar::EntryFlight::Phase::ready?f.seconds():f.elapsedNs()*1.e-9;
+}
 
 // Project a flat local exercise onto the sphere without interpreting a long
 // runway as gained altitude. Velocity is the derivative of this same map.
@@ -34,20 +44,24 @@ Sample read(const Atlas& a) {
         using Phase=solar::Ascent::Phase;
         const bool ready=f.phase==Phase::ready;
         if (const auto* part=a.followedPiece()) {
-            return {solar::earth::inertial(part->state,earthTime(a),a.launchInclination),
-                    part->landed?@"Debris on ground":@"Detached body",a.ascentElapsed(),
+            const auto index=part-f.debris.pieces.data();
+            const auto state=!part->landed && f.displayRemainder()>0. ?
+                f.displayDebris().pieces[index].state:part->state;
+            return {solar::earth::inertial(state,earthTime(a),a.launchInclination),
+                    part->landed?@"Debris on ground":@"Detached body",ascentTime(a),
                     double(f.rates[f.rate]),false,f.paused,f.done() && !a.debrisRunning()};
         }
         NSString* title=ready?@"Launchpad":f.done()?@"Ascent ended":f.phase==Phase::coast?@"Coasting":
             [NSString stringWithFormat:@"Ascent   /   Stage %d",f.stage()];
-        return {solar::earth::inertial(f.state,earthTime(a),a.launchInclination),title,a.ascentElapsed(),
+        return {solar::earth::inertial(f.displayPose().state,earthTime(a),a.launchInclination),title,ascentTime(a),
                 double(f.rates[f.rate]),ready,f.paused,f.done() && !a.debrisRunning()};
     }
     if (a.entry) {
         const auto& f=*a.entry;
         const bool ready=f.phase==solar::EntryFlight::Phase::ready;
-        return {f.state,ready?@"Deorbit ready":f.done()?@"Descent ended":@"Capsule return",
-                f.seconds(),double(f.rate),ready,f.paused,f.done()};
+        const auto displayed=f.displaySample();
+        return {displayed.state,ready?@"Deorbit ready":f.done()?@"Descent ended":@"Capsule return",
+                displayed.seconds(),double(f.rate),ready,f.paused,f.done()};
     }
     if (a.orbital) {
         const auto& f=*a.orbital;
@@ -133,6 +147,8 @@ std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
         list.push_back({Action::cycleDebris,NSMakeRect(w-165,66,141,34),@"Cycle debris"});
     }
     if (a.orbital && !a.entry && !a.pilotingBooster()) {
+        if (a.orbitalPilot())
+            list.push_back({Action::missionControl,NSMakeRect(23,110,142,34),@"Mission Control"});
         if (a.transferActive()) {
             list.push_back({Action::cancelTransfer,NSMakeRect(w-177,24,153,34),@"Abort transfer"});
             return list;
@@ -143,7 +159,7 @@ std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
                             d.joined?@"Undock":d.assist?@"Cancel approach":@"Auto approach"});
             return list;
         }
-        if (!s.done && a.orbitalPilot() && a.stationState()) {
+        if (!s.done && a.orbitalPilot() && !fleet::docked(a) && a.stationState()) {
             const auto row=a.recoveryStage()?108:66;
             list.push_back({Action::stationTransfer,NSMakeRect(w-177,row,153,34),@"Rendezvous   O"});
         }
@@ -161,8 +177,8 @@ const solar::Timeline& clock(const Atlas& a) { return a.orbital?a.orbital->time:
 
 double earthTime(const Atlas& a) {
     const auto& t=clock(a);
-    if (a.ascent && !a.orbital && !a.entry) return t.run().state().steps()*t.run().state().step_seconds()+a.ascentElapsed();
-    return t.flightSeconds()+(a.entry?a.entry->seconds():a.orbital?0.:
+    if (a.ascent && !a.orbital && !a.entry) return t.run().state().steps()*t.run().state().step_seconds()+ascentTime(a);
+    return t.flightSeconds()+(a.entry?entryTime(*a.entry):a.orbital?0.:
         a.plane?a.plane->seconds():a.ground?a.ground->seconds():0.);
 }
 
@@ -175,8 +191,8 @@ const Bodies& bodies(const Atlas& a) {
     const double dt=initial.step_seconds();
     const double fraction=(t.currentTicks()%solar::Timeline::ticksPerStep)*
                            (dt/solar::Timeline::ticksPerStep);
-    const double elapsed=a.entry?fraction+a.entry->seconds():a.orbital?fraction:
-                         a.ascent?a.ascentElapsed():a.plane?fraction+a.plane->seconds():
+    const double elapsed=a.entry?fraction+entryTime(*a.entry):a.orbital?fraction:
+                         a.ascent?ascentTime(a):a.plane?fraction+a.plane->seconds():
                          a.ground?fraction+a.ground->seconds():fraction;
     if (elapsed<=0.) return initial.bodies();
     struct SampleCache {
@@ -209,8 +225,10 @@ const Bodies& bodies(const Atlas& a) {
 
 perihelion::Tracer vehicle(const Atlas& a) { return read(a).state; }
 perihelion::Tracer booster(const Atlas& a) {
-    if (const auto* b=a.recoveryStage())
-        return solar::earth::inertial(b->state,earthTime(a),a.launchInclination);
+    if (const auto* b=a.recoveryStage()) {
+        const auto state=a.ascent?a.ascent->displayBooster().state:b->state;
+        return solar::earth::inertial(state,earthTime(a),a.launchInclination);
+    }
     return vehicle(a);
 }
 
@@ -262,7 +280,7 @@ void paths(const Atlas& a,const View& view,NSSize size,std::vector<NSRect> occup
     };
     if (a.flightMap && a.ascent && !a.followedPiece()) {
         Points history;
-        const auto start=earthTime(a)-a.ascentElapsed();
+        const auto start=earthTime(a)-ascentTime(a);
         for (auto p:a.ascent->path) {
             const auto time=start+std::min(double(history.size()),a.ascent->seconds());
             history.push_back(solar::earth::rotate(solar::launchFrame(p,a.launchInclination),time));

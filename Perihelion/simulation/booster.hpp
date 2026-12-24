@@ -49,6 +49,7 @@ struct Booster {
     void toggleLegs();
     void separate(const Fragment&,const Rocket&,double seconds,int planeDegrees,Terrain);
     void advance(double dt,const Rocket&,int planeDegrees,Terrain);
+    Booster displaySample(double remainder,const Rocket&,int planeDegrees,Terrain) const;
     void write(StateWriter&) const;
     void read(StateReader&,const Rocket&);
 

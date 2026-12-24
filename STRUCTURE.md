@@ -2,6 +2,12 @@
 
 **Start here for the code.** After [building the app](Perihelion/README.md#build-and-test-on-this-mac), double-click `Perihelion/Perihelion.app` in Finder. To study the physics, read the [two-body derivation](Perihelion/experiments/01-solar-system/WALKTHROUGH.md). To follow one frame from the simulation to the screen, read the [camera and rendering walkthrough](Perihelion/app/README.md).
 
+## Fleet and display timing in 0.42
+
+- [fleet.mm](Perihelion/app/fleet.mm) assigns spacecraft identities, samples inactive orbits and transfers control. [mission_control.mm](Perihelion/app/mission_control.mm) draws the selectable list and locator. [checkpoint.mm](Perihelion/app/checkpoint.mm) saves each flight in the same mission file.
+- [ascent.cpp](Perihelion/simulation/ascent.cpp), [booster.cpp](Perihelion/simulation/booster.cpp) and [entry.cpp](Perihelion/simulation/entry.cpp) provide fractional display samples. The native view in [main.mm](Perihelion/app/main.mm) runs the optional live window benchmark. [landscape.mm](Perihelion/app/landscape.mm) and [world.cpp](Perihelion/app/world.cpp) reuse terrain geometry in a moving local frame.
+- [Fleet test](Perihelion/app/tests/fleet.mm) · [Analytical motion test](Perihelion/simulation/tests/smooth.cpp) · [Live and offscreen timings](Perihelion/experiments/01-solar-system/PERFORMANCE42.md)
+
 ## Station missions in 0.41
 
 - [station.mm](Perihelion/app/station.mm) moves the payload into the persistent world, synchronizes it with the active mission and manages the two burns. [rendezvous.cpp](Perihelion/simulation/rendezvous.cpp) searches for arrival times and solves the trajectory independently of the Mac UI.
@@ -81,7 +87,7 @@ The synthetic examples further down explain the foundational code. They run in s
 
 ## 1. The workspace
 
-Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.41 belong to episode 01.
+Dorian Dynamics is the whole portfolio. Perihelion is its first working application. Episode numbers describe the public series, while versions indicate software progress. Versions 0.1 through 0.42 belong to episode 01.
 
 ```text
 Dorian Dynamics/

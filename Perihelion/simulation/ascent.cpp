@@ -543,6 +543,38 @@ void Ascent::launch() {
     peakLoad=load;
 }
 
+double Ascent::displayRemainder() const {
+    if (phase==Phase::ready || success() || (done() && !booster.active() && !debris.moving())) return 0.;
+    // fraction contains nanoseconds multiplied by the physics frequency.
+    // Pausing and rewinding preserve this residue just like normal playback.
+    return double(fraction)/(1.e9*hz);
+}
+
+Ascent::DisplayPose Ascent::displayPose() const {
+    const double h=displayRemainder();
+    if (!h || done()) return {state,attitude.orientation};
+    // Continue the position with the same midpoint rule as step(), holding
+    // present mass and force for at most 1/8 s. No future stage, fuel,
+    // terrain or guidance decisions are needed to draw between samples.
+    const auto& [r,v]=state;
+    const auto q=attitude.orientation;
+    const auto f=loads();
+    const auto a=earth::rotatingAcceleration(r,v,planeDegrees)+
+                 (1./mass())*q.rotate(f.thrustForce+f.aeroForce+jets.force);
+    return {{r+h*(v+(.5*h)*a),v+h*a},
+            (q*Quaternion::fromRotation(h*attitude.omega)).normalized()};
+}
+
+Booster Ascent::displayBooster() const {
+    return booster.displaySample(displayRemainder(),design,planeDegrees,terrain);
+}
+
+DebrisField Ascent::displayDebris() const {
+    auto sample=debris;
+    sample.advance(displayRemainder(),*this);
+    return sample;
+}
+
 void Ascent::advance(std::chrono::nanoseconds wallTime) {
     const auto running=[&] { return !done() || (!success() && (booster.active() || debris.moving())); };
     if (paused || phase==Phase::ready || !running() || wallTime.count()<=0) return;

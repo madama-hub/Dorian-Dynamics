@@ -63,11 +63,20 @@ Lens camera(double width,double height) {
     return {eye,right,cross3(right,forward),forward,std::min(width*.79,height*1.22),width*.5,height*.48};
 }
 
+// Keep the four toolbar actions distinct, even with both a station
+// and a saved flight available in an 800-point window.
+static NSRect locationLabel(NSSize s) {
+    return NSMakeRect(NSMinX(card(s,0)),s.height-83,s.width>=1000?171:135,44);
+}
+static NSRect controlButton(NSSize s) {
+    return NSMakeRect(NSMaxX(locationLabel(s))+10,s.height-83,s.width>=1000?190:153,44);
+}
 static NSRect stationButton(NSSize s) {
-    return NSMakeRect(NSMinX(card(s,0))+(s.width>=1000?185:165),s.height-82,185,42);
+    return NSMakeRect(NSMaxX(controlButton(s))+10,s.height-82,s.width>=1000?185:149,42);
 }
 Action pick(NSPoint p,NSSize size,const Atlas* a) {
-    if (a && a->stationState() && NSPointInRect(p,stationButton(size))) return Action::mapStation;
+    if (NSPointInRect(p,controlButton(size))) return Action::missionControl;
+    if (NSPointInRect(p,stationButton(size)) && a && a->stationState()) return Action::mapStation;
     for(int i=0;i<3;i++) if (NSPointInRect(p,card(size,i))) return options[i].action;
     if (NSPointInRect(p,topButton(size,0))) return Action::open;
     if (resume() && NSPointInRect(p,topButton(size,1))) return Action::resumeLast;
@@ -81,18 +90,24 @@ void draw(NSSize s,Action hover,const Atlas* a) {
     const double m=NSMinX(card(s,0));
     const auto toolbar=NSUnionRect(topButton(s,0),topButton(s,resume()?1:0));
     hud::surface(NSInsetRect(toolbar,-4,-4),22);
-    const auto title=NSMakeRect(m,s.height-83,wide?171:154,44);
+    const auto title=locationLabel(s);
     hud::surface(title,22);
-    symbol(@"location.fill",m+24,NSMidY(title),16,hud::mint);
-    text(@"Sage Flats",m+46,NSMidY(title),wide?19:17,white,0,false,0,true);
+    symbol(@"location.fill",m+(wide?24:19),NSMidY(title),16,hud::mint);
+    text(@"Sage Flats",m+(wide?46:35),NSMidY(title),wide?19:17,white,0,false,0,true);
+    const auto mc=controlButton(s);
+    hud::surface(mc,22);
+    const auto label=hud::control(NSInsetRect(mc,3,3),{.hot=hover==Action::missionControl});
+    if (wide) symbol(@"point.3.connected.trianglepath.dotted",NSMinX(mc)+24,NSMidY(mc),17,hud::mint);
+    text(@"Mission Control",NSMinX(mc)+(wide?43:16),NSMidY(mc),14,label,0,false,0,true);
+    text(@"J",NSMaxX(mc)-21,NSMidY(mc),12,hud::muted,.5,true,0,true);
     if (const auto station=a?a->stationState():std::nullopt) {
         const auto rect=stationButton(s);
         hud::surface(rect,21);
         const auto ink=hud::control(NSInsetRect(rect,3,3),{.hot=hover==Action::mapStation});
-        symbol(@"antenna.radiowaves.left.and.right",NSMinX(rect)+23,NSMidY(rect),14,0xd4afff);
+        symbol(@"antenna.radiowaves.left.and.right",NSMinX(rect)+(wide?23:18),NSMidY(rect),14,0xd4afff);
         const auto title=[NSString stringWithFormat:@"Station  ·  %.0f km",
                           (norm(station->position)-solar::earthRadius)/1000.];
-        text(title,NSMidX(rect)+12,NSMidY(rect),13,ink,.5,false,0,true);
+        text(title,NSMidX(rect)+12,NSMidY(rect),wide?13:12,ink,.5,false,0,true);
     }
     for(int i=0;i<(resume()?2:1);++i) {
         const auto r=topButton(s,i);

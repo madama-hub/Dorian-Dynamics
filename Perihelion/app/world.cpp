@@ -1,4 +1,5 @@
 #include "world.hpp"
+#include "raster.hpp"
 #include "../simulation/ground.hpp"
 
 #include <algorithm>
@@ -802,9 +803,10 @@ public:
         build(Location{});
         return std::move(mesh);
     }
-    const Mesh& build(const Location& view) {
-        if (valid && live==view) return mesh;
-        const auto location=anchor(view);
+    const Mesh& build(const Location& camera,bool anchored=false) {
+        if (valid && !anchored && live==camera) return mesh;
+        const auto location=anchor(camera);
+        const auto& view=anchored?location:camera;
         if (valid && observer==location) {
             if (live.up!=view.up || live.east!=view.east || live.south!=view.south)
                 reproject(view);
@@ -887,6 +889,10 @@ public:
         projectFoliage(view);
         return mesh;
     }
+    three::Transform pose(const Location& view) const {
+        const auto map=projection(view);
+        return {map.origin,map.x,map.y,map.z};
+    }
 };
 } // namespace
 
@@ -903,8 +909,19 @@ const Mesh& campusGround() {
     return meadow;
 }
 
-const Mesh& terrain(const Location& location) {
+static Globe& localGlobe() {
     static thread_local Globe globe;
-    return globe.build(location);
+    return globe;
+}
+
+const Mesh& terrain(const Location& location) {
+    return localGlobe().build(location);
+}
+
+const Mesh& terrain(const Location& location,three::Transform& pose) {
+    auto& globe=localGlobe();
+    const auto& mesh=globe.build(location,true);
+    pose=globe.pose(location);
+    return mesh;
 }
 } // namespace viewer::world
