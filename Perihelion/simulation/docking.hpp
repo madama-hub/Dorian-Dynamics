@@ -1,20 +1,22 @@
 #pragma once
-#include "actuators.hpp"
+#include "assembly.hpp"
 #include "earth.hpp"
 #include "resources.hpp"
 #include "state_io.hpp"
 
 namespace solar {
-// One service module, with its own attitude and thrusters. While free, d
-// and u are target minus bus CM in non-rotating Earth-relative axes. Once
-// joined, the timeline follows the common CM. The port is on each +X nose.
+// While free, d and u are target minus bus CM in non-rotating Earth-relative
+// axes. Once joined, the timeline follows the common CM. The bus docks
+// nose-first with one selected core port or the training target's nose.
 struct Docking {
     using V=perihelion::Vec3;
     using Q=Quaternion;
-    static constexpr double arm=3.,dry=4200.,initialGap=24.;
+    static constexpr double arm=Assembly::arm,dry=Assembly::dry,initialGap=24.;
     static constexpr Q faceBack{0,{0,0,1}};
     bool active=false,joined=false,assist=false,flyModule=false,release=false,link=true;
     bool rejected=false,station=false;
+    Assembly assembly{};
+    int socket=0;
     V d{},u{},lever{},spinInput{},anchor{};
     Q alignment{};
     Attitude target{};
@@ -25,8 +27,18 @@ struct Docking {
     static double dot(V a,V b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
     static V cross(V a,V b) { return rotation::cross(a,b); }
     static V limit(V a,double max) { return norm(a)>max?(max/norm(a))*a:a; }
-    double mass() const { return dry+jets.propellant; }
-    double inertia() const { return mass()*3.5; } // spherical inertia proxy in kg m²
+    double mass() const { return station?assembly.mass(jets.propellant):dry+jets.propellant; }
+    double inertia() const { return mass()*3.5; } // spherical training module only
+    RocketBody targetBody() const {
+        if (station) return assembly.body(jets.propellant);
+        RocketBody b;
+        b.mass=mass();
+        b.diagonal=inertia()*V{1,1,1};
+        return b;
+    }
+    V targetPort() const {
+        return station?Assembly::port(socket)-targetBody().center:V{arm,0,0};
+    }
     static V port(const RocketBody& r,double length) { return V{length+.24,0,0}-r.center; }
     void start(const Attitude& pose,const RocketBody& r,double length,V position) {
         *this=Docking{};
@@ -38,27 +50,42 @@ struct Docking {
         d=pose.orientation.rotate(port(r,length)+V{arm+initialGap,0,0});
     }
     V gap(const Attitude& a,const RocketBody& r,double length) const {
-        return d+target.orientation.rotate({arm,0,0})-a.orientation.rotate(port(r,length));
+        return d+target.orientation.rotate(targetPort())-a.orientation.rotate(port(r,length));
     }
     V portSpeed(const Attitude& a,const RocketBody& r,double length) const {
-        return u+target.orientation.rotate(cross(target.omega,{arm,0,0}))
+        return u+target.orientation.rotate(cross(target.omega,targetPort()))
                 -a.orientation.rotate(cross(a.omega,port(r,length)));
     }
     double angle(const Attitude& a) const {
+        const auto axis=station?Assembly::axis(socket):V{1,0,0};
         return std::acos(std::clamp(-dot(a.orientation.rotate({1,0,0}),
-                                         target.orientation.rotate({1,0,0})),-1.,1.));
+                                         target.orientation.rotate(axis)),-1.,1.));
     }
     // Parallel-axis theorem for a rigidly attached module. Keep the
     // bus tensor including its products of inertia and moving liquid.
     RocketBody combined(RocketBody a) const {
-        const double total=a.mass+mass(),mu=a.mass*mass()/total;
+        const auto b=targetBody();
+        const double total=a.mass+b.mass,mu=a.mass*b.mass/total;
         const auto [x,y,z]=lever;
-        const double j=inertia();
-        a.diagonal=a.diagonal+V{j+mu*(y*y+z*z),j+mu*(x*x+z*z),j+mu*(x*x+y*y)};
-        a.offDiagonal=a.offDiagonal-mu*V{x*y,x*z,y*z};
-        a.center=a.center+(mass()/total)*lever;
+        // Columns of Q I_target Q^T in the chaser frame. The actual
+        // relative pose at contact includes any residual roll and tilt.
+        auto column=[&](V axis) {
+            return alignment.rotate(b.momentum(alignment.conjugate().rotate(axis)));
+        };
+        const auto i=column({1,0,0}),j=column({0,1,0}),k=column({0,0,1});
+        a.diagonal=a.diagonal+V{i.x,j.y,k.z}+mu*V{y*y+z*z,x*x+z*z,x*x+y*y};
+        a.offDiagonal=a.offDiagonal+V{i.y,i.z,j.z}-mu*V{x*y,x*z,y*z};
+        a.center=a.center+(b.mass/total)*lever;
         a.mass=total;
         return a;
+    }
+    // Keep both hulls rigidly linked even as their mass centers migrate.
+    // Old and new ship centers are expressed in the rocket model frame.
+    void redistribute(V oldCenter,V newCenter,double previousFuel) {
+        if (!joined) return;
+        if (station && previousFuel!=jets.propellant)
+            lever=lever+alignment.rotate(targetBody().center-assembly.body(previousFuel).center);
+        lever=lever+(oldCenter-newCenter);
     }
     void attachPose(const Attitude& a) {
         d=a.orientation.rotate(lever);
@@ -76,9 +103,10 @@ struct Docking {
         lever=q.rotate(d);
         alignment=(q*target.orientation).normalized();
         const auto body=combined(r);
-        const auto angular=r.momentum(a.omega)+inertia()*alignment.rotate(target.omega)
+        const auto spin=targetBody().momentum(target.omega);
+        const auto angular=r.momentum(a.omega)+alignment.rotate(spin)
                            +mu*cross(lever,q.rotate(u));
-        const double before=.5*(dot(a.omega,r.momentum(a.omega))+inertia()*dot(target.omega,target.omega)+mu*dot(u,u));
+        const double before=.5*(dot(a.omega,r.momentum(a.omega))+dot(target.omega,spin)+mu*dot(u,u));
         Event change{share*d,share*u};
         a.omega=body.acceleration(angular,{});
         lostEnergy=before-.5*dot(a.omega,angular);
@@ -113,9 +141,9 @@ struct Docking {
     // A real station holds position and aligns its port. The arriving
     // vehicle supplies the closing impulse through its own body-axis RCS.
     V chaserCommand(const Attitude& a,const RocketBody& r,double length) const {
-        // Wait for the station to turn its nose before chasing the port.
+        // Wait for the station to turn its port toward the chaser.
         // Following its moving tip during a large slew wastes propellant.
-        if (angle(a)>.095) return {};
+        if ((station && !assembly.free(socket)) || angle(a)>.095) return {};
         const auto axis=a.orientation.rotate({1,0,0});
         const auto offset=gap(a,r,length);
         const auto lateral=offset-dot(offset,axis)*axis;
@@ -124,35 +152,90 @@ struct Docking {
         const auto acc=limit(1.25*(goal+portSpeed(a,r,length)),.96*Actuators::jetForce/r.mass);
         return (r.mass/Actuators::jetForce)*a.orientation.conjugate().rotate(acc);
     }
+    static double demand(V torque) {
+        const auto bounds=Actuators::jetMoment;
+        return std::max({std::abs(torque.x)/bounds.x,std::abs(torque.y)/bounds.y,
+                         std::abs(torque.z)/bounds.z});
+    }
+    V alignRate(const Attitude& a,const RocketBody& b) const {
+        auto desired=a.orientation*faceBack;
+        if (station) desired=desired*Assembly::frame(socket).conjugate();
+        const auto error=(target.orientation.conjugate()*desired).rotation();
+        const double theta=norm(error);
+        if (!station || theta<1.e-10) return limit(1.2*error,.28);
+        // Along the current correction axis, I n is the torque needed
+        // per rad/s². Start braking with margin before omega²/(2 alpha)
+        // reaches the remaining angle. Reserve part of the torque for
+        // the gyroscopic term of an asymmetric assembly.
+        const auto n=(1./theta)*error;
+        const auto h=b.momentum(n);
+        const double braking=std::sqrt(.75*theta/demand(h));
+        const double gyro=demand(cross(n,h));
+        const double maxRate=gyro>0?std::min(.28,std::sqrt(.45/gyro)):.28;
+        return std::min({1.2*theta,braking,maxRate})*n;
+    }
+    void advanceTarget(double dt,const RocketBody& b,V rate) {
+        const auto w=target.omega;
+        if (!station) {
+            jets.advance((2.2*inertia())*(rate-w),w,0.,dt);
+            target.advance(jets.torque,inertia()*V{1,1,1},dt);
+            return;
+        }
+        const auto h=b.momentum(w);
+        auto torque=b.momentum(2.2*(rate-w))+cross(w,h);
+        // Saturate all three demands together to keep the direction of
+        // the requested torque, then pay the actual jet propellant cost.
+        torque=(1./std::max(1.,demand(torque)))*torque;
+        jets.advance(bus.online()?torque:V{},w,0.,dt);
+        // Midpoint update in inertial angular momentum, with the tensor
+        // frozen over this pulse. Exhaust leaves with its local spin.
+        target.torque=jets.torque;
+        constexpr int subdivisions=4; // same cadence as OrbitControl
+        const double step=dt/subdivisions;
+        auto angular=h;
+        for (int i=0;i<subdivisions;++i) {
+            const auto predict=Q::fromRotation((.5*step)*target.omega);
+            const auto mid=b.acceleration(predict.conjugate().rotate(angular)+(.5*step)*jets.torque,{});
+            const auto half=Q::fromRotation((.5*step)*mid),turn=half*half;
+            angular=turn.conjugate().rotate(angular)+step*half.conjugate().rotate(jets.torque);
+            target.orientation=(target.orientation*turn).normalized();
+            target.omega=b.acceleration(angular,{});
+        }
+    }
     Event step(double dt,Attitude& a,const RocketBody& r,double length,V primaryDv) {
         if (joined) {
             attachPose(a);
             return release?detach(a,r):Event{};
         }
+        if (station && !assembly.free(socket)) {
+            rejected=true;
+            assist=false;
+            return {};
+        }
+        const auto b=targetBody();
         const auto initial=gap(a,r,length);
         V drive=jets.translation,rate=.32*spinInput;
         const V axis=a.orientation.rotate({1,0,0});
         if (assist) {
             // Close along the docking axis, taper speed within the last
             // few metres, and damp transverse drift before contact.
-            const auto offset=gap(a,r,length);
-            const auto lateral=offset-dot(offset,axis)*axis;
-            const auto error=target.orientation.conjugate()*a.orientation*faceBack;
-            rate=limit(1.2*error.rotation(),.28);
-            const double standoff=norm(lateral)>.42 || angle(a)>.095 ? 2. : -.13;
-            const auto desired=limit(.30*(standoff*axis-offset),.72);
-            const auto cmd=limit(1.25*(desired-portSpeed(a,r,length)),.32);
-            drive=station?V{}:(mass()/Actuators::jetForce)*target.orientation.conjugate().rotate(cmd);
+            rate=alignRate(a,b);
+            drive={};
+            if (!station) {
+                const auto lateral=initial-dot(initial,axis)*axis;
+                const double standoff=norm(lateral)>.42 || angle(a)>.095 ? 2. : -.13;
+                const auto desired=limit(.30*(standoff*axis-initial),.72);
+                const auto cmd=limit(1.25*(desired-portSpeed(a,r,length)),.32);
+                drive=(mass()/Actuators::jetForce)*target.orientation.conjugate().rotate(cmd);
+            }
         }
         if (!bus.online()) { drive={}; rate=target.omega; }
         const auto held=jets.translation;
         jets.translation=drive;
-        const double m=mass();
-        jets.advance((2.2*inertia())*(rate-target.omega),target.omega,0.,dt);
+        const auto initialPose=target.orientation;
+        advanceTarget(dt,b,rate);
         jets.translation=held;
-        const auto acc=(2./(mass()+m))*target.orientation.rotate(jets.force);
-        const double j=inertia();
-        target.advance(jets.torque,{j,j,j},dt);
+        const auto acc=(2./(mass()+b.mass))*initialPose.rotate(jets.force);
         // Differential local gravity across the pair. The common solar
         // acceleration cancels. Hold the Earth anchor for one control tick.
         auto tide=[&](V x) {return earth::gravity(anchor+x)-earth::gravity(anchor);};

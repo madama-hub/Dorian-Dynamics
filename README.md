@@ -2,7 +2,7 @@
 
 Perihelion is growing into a [scientific spaceflight game](Perihelion/DESIGN.md#how-missions-should-play) set in our Solar System. The goal is to design spacecraft, plan and fly missions, then replay a flight to understand how each decision changed the outcome.
 
-[Perihelion 0.42](Perihelion/README.md) lets you [launch a station and dock a second rocket](Perihelion/experiments/01-solar-system/STATION41.md). You can [assemble a rocket and fly from the ground to orbit and back in 3D](Perihelion/experiments/01-solar-system/CONTINUOUS-FLIGHT.md). [Recover the booster, dock a service module and share power and propellant](Perihelion/experiments/01-solar-system/FLIGHT40.md). You can also explore the ten mutually gravitating bodies with no spacecraft present. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/LUNAR.md).
+[Perihelion 0.43](Perihelion/README.md) lets you [build a modular station across multiple launches](Perihelion/experiments/01-solar-system/ASSEMBLY43.md). You can [assemble a rocket and fly from the ground to orbit and back in 3D](Perihelion/experiments/01-solar-system/CONTINUOUS-FLIGHT.md). [Recover the booster, dock a service module and share power and propellant](Perihelion/experiments/01-solar-system/FLIGHT40.md). You can also explore the ten mutually gravitating bodies with no spacecraft present. [See how the first 365 days compare with JPL](Perihelion/experiments/01-solar-system/LUNAR.md).
 
 [Recover the first stage](Perihelion/experiments/01-solar-system/RECOVERY.md) while the upper stage continues to orbit. Press **Tab** to change vehicles and **M** for the full-window solar map. [Rewind](Perihelion/experiments/01-solar-system/REWIND.md) to try a different approach.
 
@@ -18,7 +18,9 @@ The repository contains source code. On a fresh checkout, follow the [environmen
 | [Vector](Vector/README.md) | Booster flight and tower catches |
 | [Aether](Aether/README.md) | Computational fluid dynamics and wind tunnel experiments |
 
-### Open Perihelion 0.42
+### Open Perihelion 0.43
+
+From the repository root, `open -n Perihelion/Perihelion.app --args --assembly` starts with a lab and depot in orbit. Press **Space** to dock at Nadir, then **Install Habitat**. Mission Control shows the four ports, station model and [updated mass properties](Perihelion/experiments/01-solar-system/INERTIA43.md).
 
 [Mission Control](Perihelion/experiments/01-solar-system/FLEET42.md) lets you launch several spacecraft, switch pilots and save the fleet. From the repository root try `open -n Perihelion/Perihelion.app --args --fleet`. Choose a ship and press **Return**, then **Space**. **Shift+J** reopens the roster. [Read the 1× motion measurements](Perihelion/experiments/01-solar-system/PERFORMANCE42.md).
 

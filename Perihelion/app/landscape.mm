@@ -156,7 +156,9 @@ Frame frame(const Atlas& a) {
         if (o.vehicle) {
             f.rocket=&*o.vehicle;
             f.active=o.active;
-            f.deployArrays=o.vehicle->module==solar::stationModule;
+            // Only the first station payload opens the large arrays.
+            // Later deliveries keep both blankets stowed as habitats.
+            f.deployArrays=o.vehicle->module==solar::stationModule && !a.station;
             // The inclination rotation is already in the pilot quaternion.
             const auto rotation=solar::Quaternion::fromRotation({0,0,-solar::earth::omega*o.time.flightSeconds()});
             const auto pose=rotation*o.pilot.displayOrientation();
@@ -174,7 +176,10 @@ Frame frame(const Atlas& a) {
                     rotation*d.target.orientation*solar::Quaternion::fromRotation(remainder*d.target.omega);
                 const auto center=state.position-(d.joined?d.mass()/(body.mass+d.mass()):0.)*offset;
                 f.pose=f.rigid(center,pose,0,body.center);
-                f.module=f.rigid(center+offset,target,0);
+                // Relative state follows both mass centers. Mesh vertices
+                // stay in the hub frame when an asymmetric payload moves
+                // the station's mass center away from the core.
+                f.module=f.rigid(center+offset,target,0,d.targetBody().center);
                 f.encounter=true;
                 f.stationTarget=d.station;
             } else f.pose=f.rigid(state.position,pose,0, o.pilot.body(*o.vehicle,o.active).center);
@@ -543,6 +548,19 @@ void lowerStage(Renderer& buffer,const Frame& f) {
     }
 }
 
+const Mesh& stationHub() {
+    static const Mesh core=[] { Mesh m; station(m,{},true); return m; }();
+    return core;
+}
+
+// The orbital scene and the construction view share all five rigid parts.
+// The only per-frame work here is placing the meshes in the camera frame.
+void stationParts(const solar::Assembly& assembly,int socket,const Transform& hub,auto draw) {
+    draw(stationHub(),hub);
+    for (int i=0;i<solar::Assembly::ports;++i)
+        draw(stationSegment(assembly.slots[i].module,i==socket),stationPort(hub,i));
+}
+
 template<class Renderer>
 void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
     const auto& pose=f.pose;
@@ -551,8 +569,7 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
     if (f.rocket) {
         lowerStage(buffer,f);
         if (f.encounter) {
-            // Both targets use local +Y as the docking axis. The ring at
-            // y=3 m is the physical port used by the proximity solver.
+            // The training target retains its single forward ring.
             static const Mesh depot=[] {
                 Mesh m;
                 auto segment=[&](double start,double end,double a,double b,Color color) {
@@ -584,8 +601,9 @@ void vehicle(Renderer& buffer,const Atlas& a,const Frame& f) {
                 return m;
             }();
             if (f.stationTarget) {
-                static const Mesh habitat=[] { Mesh m; station(m,{},true); return m; }();
-                buffer.draw(habitat,f.module);
+                const auto& d=a.orbital->pilot.dock;
+                stationParts(d.assembly,d.joined?-1:d.socket,f.module,
+                    [&](const Mesh& part,const Transform& frame){buffer.draw(part,frame);});
             } else buffer.draw(depot,f.module);
             Mesh port;
             port.cylinder({0,f.size-.12,0},{0,f.size+.24,0},.68,.87,0xebb165,32);
@@ -827,10 +845,83 @@ void fuelSight(const Atlas& a,const Frame& f,const Lens& lens,NSSize size,double
     text([NSString stringWithFormat:@"%.1f mm",1000*distance],u,v-44,11,white,.5,true);
 }
 
+CGImageRef rasterImage(const Raster& buffer,int w,int h,bool transparent=false) {
+    const unsigned* pixels=buffer.data();
+    std::vector<unsigned> masked;
+    if (transparent) {
+        masked.assign(pixels,pixels+w*h);
+        for (auto& pixel:masked) if (pixel==0xff000000u) pixel=0;
+        pixels=masked.data();
+    }
+    auto data=CFDataCreate(nullptr,reinterpret_cast<const UInt8*>(pixels),4*w*h);
+    auto provider=CGDataProviderCreateWithCFData(data);
+    auto space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    auto alpha=transparent?kCGImageAlphaPremultipliedFirst:kCGImageAlphaNoneSkipFirst;
+    auto format=CGBitmapInfo(unsigned(kCGBitmapByteOrder32Little)|unsigned(alpha));
+    auto image=CGImageCreate(w,h,8,32,w*4,space,format,provider,nullptr,true,kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    CFRelease(data);
+    return image;
+}
+
 NSRect exitRect(NSSize size) { return NSMakeRect(size.width-162,size.height-64,136,35); }
 } // namespace
 
 bool accelerated() { return usedGPU; }
+
+void stationPreview(const solar::Assembly& assembly,int socket,NSRect viewport) {
+    if (NSIsEmptyRect(viewport)) return;
+    const auto scale=std::min(2.,1500./std::max(NSWidth(viewport),NSHeight(viewport)));
+    const int w=std::max(1,int(scale*NSWidth(viewport))),h=std::max(1,int(scale*NSHeight(viewport)));
+    struct Preview {
+        solar::Assembly assembly;
+        int socket=-1,w=0,h=0;
+        V ring{};
+        CGImageRef image=nullptr;
+        ~Preview() { if (image) CGImageRelease(image); }
+    };
+    static thread_local Preview last;
+    if (!last.image || last.socket!=socket || last.assembly!=assembly || last.w!=w || last.h!=h) {
+        // Show the selected hatch on the near side and frame the actual
+        // silhouette. A single long module can move it well off center.
+        const auto back=normalized({.49,socket==1?-.61:.61,socket==2?-.76:.76});
+        const auto right=normalized(cross3({0,1,0},back));
+        Lens lens{47.*back,right,cross3(back,right),-1.*back,1.,0.,0.};
+        double x0=0,x1=0,y0=0,y1=0;
+        stationParts(assembly,socket,{},[&](const Mesh& part,const Transform& pose) {
+            for (const auto& face:part.faces) for (const auto p:{face.a,face.b,face.c}) {
+                const auto u=lens.project(lens.camera(pose.apply(p)));
+                x0=std::min(x0,u.x); x1=std::max(x1,u.x);
+                y0=std::min(y0,u.y); y1=std::max(y1,u.y);
+            }
+        });
+        lens.focal=.92*std::min(w/(x1-x0),h/(y1-y0));
+        lens.cx=.5*(w-lens.focal*(x0+x1));
+        lens.cy=.5*(h-lens.focal*(y0+y1));
+        if (assembly.free(socket)) last.ring=lens.project(lens.camera(stationPort({},socket).base));
+        Sky sky;
+        sky.zenith=sky.horizon=0;
+        sky.air=0;
+        sky.sun=normalized(back+.67*lens.up-.44*right);
+        Raster buffer;
+        buffer.start(w,h,lens,sky);
+        stationParts(assembly,socket,{},[&](const Mesh& m,const Transform& t){buffer.draw(m,t);});
+        if (last.image) CGImageRelease(last.image);
+        last.image=rasterImage(buffer,w,h,true);
+        last.socket=socket;
+        last.assembly=assembly;
+        last.w=w;
+        last.h=h;
+    }
+    if (last.image) CGContextDrawImage(drawing::context(),viewport,last.image);
+    if (assembly.free(socket)) {
+        const auto x=NSMinX(viewport)+NSWidth(viewport)*last.ring.x/w;
+        const auto y=NSMaxY(viewport)-NSHeight(viewport)*last.ring.y/h;
+        drawing::glow(x,y,21,0x5efad1,.54);
+        drawing::dotAt(x,y,3,0x5efad1,1.);
+    }
+}
 
 Lens hangarCamera(const Atlas& a,NSSize s) {
     const double scale=std::min({1.35,1700./s.width,1200./s.height});
@@ -866,6 +957,11 @@ void draw(const Atlas& a,NSSize size) {
     sky.plumeLight=active.base-1.6*active.y;
     sky.intensity=f.onBooster?std::clamp(f.recovery->thrust/f.rocket->stages.front().thrust(),0.,1.):f.power;
     sky.shadowRadius=a.exploring?0.:a.atCenter()?165.:std::max(11.,1.16*f.framing);
+    if (f.stationTarget) {
+        const auto delta=f.module.base-sky.subject;
+        sky.subject=sky.subject+.5*delta;
+        sky.shadowRadius=.5*norm(delta)+std::max(12.,.5*f.size+1.);
+    }
     static const Mesh empty;
     const auto& field=a.assembling() || a.plane?empty:a.atCenter()?world::campusGround():world::terrain(f.place,f.ground);
     const auto terrainDone=Clock::now();
@@ -893,14 +989,7 @@ void draw(const Atlas& a,NSSize size) {
         air.update(w,h,f.place,lens,sky);
         buffer.start(w,h,lens,sky);
         render(buffer,a,f,lens,field,air);
-        auto data=CFDataCreate(nullptr,reinterpret_cast<const UInt8*>(buffer.data()),4*w*h);
-        auto provider=CGDataProviderCreateWithCFData(data);
-        auto space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        auto format=CGBitmapInfo(unsigned(kCGBitmapByteOrder32Little)|unsigned(kCGImageAlphaNoneSkipFirst));
-        bitmap=CGImageCreate(w,h,8,32,w*4,space,format,provider,nullptr,true,kCGRenderingIntentDefault);
-        CGColorSpaceRelease(space);
-        CGDataProviderRelease(provider);
-        CFRelease(data);
+        bitmap=rasterImage(buffer,w,h);
     }
     const auto drawn=Clock::now();
     CGContextDrawImage(context,CGRectMake(0,0,size.width,size.height),bitmap);

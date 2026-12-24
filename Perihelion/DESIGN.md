@@ -1,6 +1,6 @@
 # Perihelion · Engineering design
 
-**Version 0.42 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
+**Version 0.43 · [Earlier measured results](experiments/01-solar-system/README.md#measured-results)**
 
 [First orbit and derivation](experiments/01-solar-system/BENCHMARK.md) · [Roadmap](#roadmap) · [First film](#first-film) · [Project status](../PROGRESS.md)
 
@@ -33,6 +33,8 @@
 **Implemented in 0.16 through 0.25.** [Continuous flight](experiments/01-solar-system/CONTINUOUS-FLIGHT.md) adds configurable rockets, an adaptive globe, native Metal rendering, shared atmospheric equations, torque-controlled 3D ascent, automatic orbital handoff and terrain-aware return. The solar timeline used in the chase view is provisional. Opening the map or planner accepts the result. Format 7 stores the achieved state and impulses.
 
 **Implemented in 0.26.** [Restartable flights](app/TIMELINE.md#saving-rockets-and-resuming-flights-in-026) separate portable rocket designs from mission checkpoints. Format 8 preserves both the staged vehicle and the state required to continue its current flight. A private recovery slot is available after normal exit from an active flight.
+
+**Implemented in 0.43.** [Station construction](experiments/01-solar-system/ASSEMBLY43.md) uses four fixed ports on one core. The orbit follows the current center of mass while the ports remain fixed in core coordinates. A visitor locks one port for its transfer. Docking temporarily combines the full tensors of both bodies. Installation retires the carrier, returns the payload's available RCS fuel to the core up to capacity and retains the remaining payload mass at the selected port. Each committed installation starts a new flight history. Mission format 20 stores one assembly and each encounter's port, including the port used during rewind. Legacy missions open with an empty core layout. [Rigid-body checks](experiments/01-solar-system/INERTIA43.md) cover the shifted centroid, off-axis moments, conservation and order of convergence.
 
 **Implemented in 0.42.** [Mission Control](experiments/01-solar-system/FLEET42.md) stores each parked vehicle with an identity, coast and hardware record. Independent test particles sample the same absolute world tick. Switching commits the previous flight and opens a new rewind interval. One docked assembly can coast in the fleet. Mission version 19 also reads 0.41 files. [Display samples](experiments/01-solar-system/MOTION42.md) continue rocket motion through the fractional remainder between committed solver steps. Only the renderer and instruments consume those values. [Measurements](experiments/01-solar-system/PERFORMANCE42.md) distinguish physical steps, pose updates, offscreen render time and live window drawing.
 

@@ -157,11 +157,26 @@ std::vector<Button> buttons(const Atlas& a,const Sample& s,NSSize size) {
             const auto& d=a.orbital->pilot.dock;
             list.push_back({Action::serviceModule,NSMakeRect(w-177,24,153,34),
                             d.joined?@"Undock":d.assist?@"Cancel approach":@"Auto approach"});
+            if (d.station && d.joined && !d.release && !a.tape.play && a.tape.now>=a.tape.end &&
+                a.orbital->vehicle->module) {
+                const auto name=solar::Assembly::label(a.orbital->vehicle->module);
+                list.push_back({Action::installModule,NSMakeRect(w-177,a.recoveryStage()?108:66,153,34),
+                                [NSString stringWithFormat:@"Install %s",name]});
+            }
             return list;
         }
         if (!s.done && a.orbitalPilot() && !fleet::docked(a) && a.stationState()) {
             const auto row=a.recoveryStage()?108:66;
-            list.push_back({Action::stationTransfer,NSMakeRect(w-177,row,153,34),@"Rendezvous   O"});
+            const auto port=a.station->selected;
+            if (port>=0) {
+                list.push_back({Action::stationTransfer,NSMakeRect(w-177,row,153,34),@"Rendezvous   O"});
+                if (a.station->assembly.count()+1<solar::Assembly::ports) {
+                    list.push_back({Action::previousPort,NSMakeRect(w-177,row+42,34,34),@"‹"});
+                    list.push_back({Action::nextPort,NSMakeRect(w-58,row+42,34,34),@"›"});
+                }
+            }
+            list.push_back({Action::panel,NSMakeRect(w-139,row+42,77,34),
+                            port>=0?[NSString stringWithUTF8String:solar::Assembly::name(port)]:@"Full"});
         }
         if (!s.done) list.push_back({Action::planBurn,NSMakeRect(w-236,24,101,34),@"Plan burn"});
         const auto deploy=a.carryingStation() && !a.station;
@@ -327,13 +342,14 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
         proximity=d.joined?@"Docked":[NSString stringWithFormat:@"Module   ·   %@",distance(norm(d.d))];
         proximityColor=gold;
     } else if (a.stationJoined() && !a.pilotingBooster()) {
-        proximity=@"Station docked";
+        proximity=hovered==Action::installModule?@"Permanent · carrier retires":
+            [NSString stringWithFormat:@"Docked   ·   %s",solar::Assembly::name(a.orbital->pilot.dock.socket)];
     } else if (const auto station=a.stationState()) {
         const auto range=distance(norm(station->position-r));
         if (a.transferActive()) {
             const auto time=(a.orbital->pilot.transfer.remaining+999999999)/1000000000;
-            proximity=[NSString stringWithFormat:@"Station  %@  ·  %02llu:%02llu:%02llu",
-                       range,time/3600,time/60%60,time%60];
+            proximity=[NSString stringWithFormat:@"%s  %@  ·  %02llu:%02llu:%02llu",
+                       solar::Assembly::name(a.orbital->pilot.dock.socket),range,time/3600,time/60%60,time%60];
         } else proximity=[NSString stringWithFormat:@"Station   ·   %@",range];
     }
     if (proximity) {
@@ -352,9 +368,11 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
     for (auto& b:buttons(a,s,size)) {
         const auto& rect=b.rect;
         const bool active=(b.action==Action::labels && a.flightTracking.labels) ||
-            (b.action==Action::trails && a.flightGuides) || b.action==Action::orbitalMap;
-        box(rect,17,b.action==hovered?0x385169:active?0x244651:panel,.94,.18);
-        text(b.label,NSMidX(rect),NSMidY(rect),12,active?cyan:white,.5,false,0,true);
+            (b.action==Action::trails && a.flightGuides) || b.action==Action::orbitalMap ||
+            b.action==Action::installModule;
+        const bool arrow=b.action==Action::nextPort || b.action==Action::previousPort;
+        box(rect,17,b.action==hovered && b.action!=Action::panel?0x385169:active?0x244651:panel,.94,.18);
+        text(b.label,NSMidX(rect),NSMidY(rect),arrow?21:12,active?cyan:white,.5,false,0,true);
     }
 }
 

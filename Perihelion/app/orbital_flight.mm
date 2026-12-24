@@ -47,8 +47,11 @@ void coast(Atlas::OrbitalView& view,Ns duration,bool replaying=false) {
                 dock.bus.advance(h,1450.,dock.joined?180.:420.);
                 if (dock.joined && dock.link) {
                     const auto angular=dock.combined(body).momentum(p.attitude.omega);
+                    const auto oldCenter=body.center;
+                    const double oldFuel=dock.jets.propellant;
                     dock.supply(h,p.resources.power,p.jets);
                     body=p.body(*view.vehicle,view.active);
+                    dock.redistribute(oldCenter,body.center,oldFuel);
                     p.attitude.omega=dock.combined(body).acceleration(angular,{});
                 }
             }
@@ -60,8 +63,9 @@ void coast(Atlas::OrbitalView& view,Ns duration,bool replaying=false) {
             if (guiding) p.jets.translation=manual;
             perihelion::Vec3 shift{};
             if (dock.active) {
-                const auto event=dock.step(h,p.attitude,p.body(*view.vehicle,view.active),
-                                           view.vehicle->height(view.active),dv);
+                const auto updated=p.body(*view.vehicle,view.active);
+                if (dock.joined) dock.redistribute(body.center,updated.center,dock.jets.propellant);
+                const auto event=dock.step(h,p.attitude,updated,view.vehicle->height(view.active),dv);
                 dv=dv+event.dv;
                 shift=event.shift;
             }

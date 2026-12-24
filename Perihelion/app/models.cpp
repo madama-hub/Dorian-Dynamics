@@ -1,4 +1,5 @@
 #include "models.hpp"
+#include "docking.hpp"
 #include "attached.hpp"
 #include "effects.hpp"
 #include "finishes.hpp"
@@ -435,8 +436,22 @@ void station(Mesh& m,V center,bool deployArrays) {
     // Pressure vessel, observation band and a recessed forward hatch. Both
     // stacked and free-flight drawings share the same port datum.
     constexpr Color beacon=finish::lamp(0x5efad1);
+    if (deployArrays) {
+        // The aft cover clears at deployment. Side collars telescope
+        // out of the launch envelope, perpendicular to the array spars.
+        turn(m,center,32,{{-2.89,0},{-2.89,.76,carbon},{-3,.76,nickel},
+            {-3,.98,amber},{-2.86,.98,steel},{-2.86,.93,carbon},{-2.69,.93,basalt},
+            {-2.64,1.58,alloy},{-2.61,1.76,steel}});
+        for (int side:{-1,1}) {
+            const Hinge joint(center,{1,0,0},side*90.);
+            turn(m,center,24,{{1.10,1.23},{1.81,1.23,steel},{1.94,1.17,alloy},
+                {2.01,1.17,copper},{2.31,.91,porcelain},{2.44,.91,nickel},
+                {2.50,.86,carbon},{2.79,.86,basalt},{2.87,.98,alloy},
+                {3,.98,amber},{3,.76,nickel},{2.88,.76,basalt},{2.88,0,carbon}},&joint);
+        }
+    } else turn(m,center,32,{{-3,0},{-3,1.58,carbon},{-2.85,1.76,steel},{-2.61,1.76,basalt}});
     turn(m,center,32,{
-        {-3,0},{-3,1.58,carbon},{-2.85,1.76,steel},{-2.61,1.76,basalt},
+        {-2.61,1.76},
         {-2.51,1.76,copper},{-2.15,1.67,frost},{-2.05,1.67,nickel},
         {-.76,1.67,porcelain},{-.65,1.73,alloy},{.11,1.73,basalt},
         {.22,1.67,steel},{1.25,1.67,enamel},{1.35,1.68,copper},
@@ -452,7 +467,7 @@ void station(Mesh& m,V center,bool deployArrays) {
         if (i%4!=0) panel(m,center+V{0,-2.05,0},angle,1.676,1.29,.032,alloy);
     }
     // Orient the serial and running lights toward the two broadside views.
-    for (double front:{-1.,1.}) {
+    if (!deployArrays) for (double front:{-1.,1.}) {
         for (int i=0;i<2;++i)
             stencil(m,center+V{front*(i-.5)*.30,-.27,front*1.74},
                     {front*.23,0,0},{0,.49,0},i,frost);
@@ -491,6 +506,71 @@ void station(Mesh& m,V center,bool deployArrays) {
         }
         m.box(point(10.98,-.25),{.16,.18,.18},side<0?finish::lamp(0xff5634):beacon);
     }
+}
+
+Transform stationPort(const Transform& hub,int socket) {
+    // Frame::rigid maps mesh (x,y,z) to body (y,x,-z). Use the same
+    // turnaround as the docking servo so the visitor becomes a module
+    // without flipping its window band or swapping Zenith with Nadir.
+    const auto q=solar::Assembly::frame(socket)*solar::Docking::faceBack;
+    auto axis=[&](V p){ return p.y*hub.x+p.x*hub.y-p.z*hub.z; };
+    return {hub.base+axis(solar::Assembly::port(socket)),axis(q.rotate({0,1,0})),
+            axis(q.rotate({1,0,0})),axis(q.rotate({0,0,-1}))};
+}
+
+const Mesh& stationSegment(int module,bool selected) {
+    // Static geometry is shared by the flight camera and Mission Control.
+    // Only the rigid transforms depend on the orbit and mass distribution.
+    static const auto rings=[] {
+        std::array<Mesh,2> m;
+        for (int active:{0,1}) {
+            const auto trim=active?finish::lamp(mint):steel;
+            turn(m[active],{},24,{{0,.97},{0,1.12,trim},{.13,1.12,trim},
+                {.16,1.02,alloy},{.19,.89,basalt}});
+            for (int i=0;i<8;++i)
+                panel(m[active],{0,.17,0},i*tau/8,.95,.18,.19,i%2?carbon:trim);
+        }
+        return m;
+    }();
+    if (!module) return rings[selected];
+    static const auto parts=[] {
+        std::array<Mesh,solar::modules.size()> models;
+        // Survey opens its instrument enclosure into a glazed observatory.
+        auto& lab=models[1];
+        const auto h=solar::modules[1].height;
+        turn(lab,{},24,{{-h+.07,0},{-h+.07,.91,glass},{-h,.91,basalt},{-h,1.14,nickel},
+            {-h+.35,1.72,glass},
+            {-h+.43,1.76,alloy},{-4.81,2.13,glass},{-4.72,2.14,nickel},
+            {-4.53,2.14,mint},{-4.43,2.10,steel},{-2.12,2.10,porcelain},
+            {-1.95,2.10,mint},{-1.83,2.10,steel},{-.61,1.02,frost},
+            {-.48,.95,steel},{-.19,.95,carbon},{-.12,1.02,copper},{0,1.02,alloy}});
+        for (int i=0;i<12;++i) {
+            const auto angle=tau*i/12;
+            const auto corner=angle+tau/24;
+            lab.beam(radial(1.20,-h+.05,corner),radial(1.73,-h+.38,corner),.046,nickel);
+            lab.beam(radial(1.73,-h+.38,corner),radial(2.10,-4.78,corner),.05,alloy);
+            panel(lab,{0,-3.93,0},angle,2.11,1.24,.79,basalt);
+            panel(lab,{0,-3.84,0},angle,2.12,1.06,.62,glass);
+            panel(lab,{0,-3.08,0},angle,2.13,.14,.62,finish::glazing(0x74bce4));
+        }
+        // Cargo sheds its fairing. A ribbed service shell encloses the
+        // delivered stores, with gold retaining bands and feed lines.
+        auto& depot=models[2];
+        const auto length=solar::modules[2].height;
+        turn(depot,{},24,{{-length,0},{-length,1.09,basalt},{-6.98,1.57,alloy},
+            {-6.41,2.03,frost},{-6.29,2.14,steel},{-6.02,2.14,amber},
+            {-5.91,2.04,copper},{-2.09,2.04,enamel},{-1.98,2.14,copper},
+            {-1.71,2.14,amber},{-1.59,2.03,steel},{-.68,1.18,alloy},
+            {-.48,.97,steel},{-.19,.97,carbon},{-.12,1.02,copper},{0,1.02,alloy}});
+        for (int i=0;i<12;++i) {
+            const auto angle=tau*i/12;
+            depot.beam(radial(2.07,-6.03,angle),radial(2.07,-1.98,angle),.085,i%3?alloy:copper);
+            panel(depot,{0,-4.32,0},angle+tau/24,2.06,.64,.78,i%3?basalt:amber);
+        }
+        station(models[solar::stationModule],{0,-.5*solar::modules[solar::stationModule].height,0},false);
+        return models;
+    }();
+    return parts.at(module);
 }
 
 static void assemble(Mesh& m,const solar::Rocket& design,int active,int selected,

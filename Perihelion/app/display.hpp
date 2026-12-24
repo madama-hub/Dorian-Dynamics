@@ -49,6 +49,7 @@ enum class Action {
     fuelPanel, tankPrevious, tankNext, tankLess, tankMore, transferLeft, transferRight,
     flightHistory, takeControl, toggleGear, mapCraft, mapBooster, recovery, switchStage, toggleLegs,
     stationPreset, mapStation, deployStation, stationTransfer, cancelTransfer,
+    previousPort, nextPort, installModule,
     missionControl, fleetHome, fleetFly, fleetPrevious, fleetNext,
     fleetRow1, fleetRow2, fleetRow3, fleetRow4, fleetRow5
 };
@@ -195,11 +196,14 @@ struct Atlas : SolarSnapshot {
     struct Station {
         mutable solar::Timeline time;
         solar::OrbitControl::StationOrigin origin;
+        solar::Assembly assembly;
+        int selected=0; // the next free port, or -1 when fully built
         mutable std::optional<solar::OrbitControl::StationOrigin> cached;
         mutable std::optional<solar::CoastArc> arc;
         mutable solar::Timeline::Ticks arcEpoch=0;
     };
     std::optional<Station> station;
+    solar::RocketBody stationBody() const;
     std::optional<perihelion::Tracer> stationState() const;
     const solar::CoastArc& stationArc() const;
     bool carryingStation() const { return orbitalPilot() && orbital->vehicle->module==solar::stationModule; }

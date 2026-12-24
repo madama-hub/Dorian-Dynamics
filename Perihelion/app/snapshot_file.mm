@@ -108,7 +108,8 @@ void openFile(NSURL* url, Display& display, bool allowStudy) {
                || contents.starts_with(checkpoint::v11Header) || contents.starts_with(checkpoint::v12Header)
                || contents.starts_with(checkpoint::v13Header) || contents.starts_with(checkpoint::v14Header)
                || contents.starts_with(checkpoint::v15Header) || contents.starts_with(checkpoint::v16Header)
-               || contents.starts_with(checkpoint::v17Header) || contents.starts_with(checkpoint::v18Header)) {
+               || contents.starts_with(checkpoint::v17Header) || contents.starts_with(checkpoint::v18Header)
+               || contents.starts_with(checkpoint::v19Header)) {
         auto loaded=checkpoint::decode(contents);
         display.atlas.emplace(std::move(loaded));
         display.parkedAtlas.reset();

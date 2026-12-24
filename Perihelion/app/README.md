@@ -1,4 +1,6 @@
-# Perihelion 0.42 · From orbital mechanics to a Mac window
+# Perihelion 0.43 · From orbital mechanics to a Mac window
+
+[Modular stations](../experiments/01-solar-system/ASSEMBLY43.md) use the same port geometry for guidance, cockpit rendering and the Mission Control preview. Use **[** and **]** to select a free port, **O** to start a transfer and **Space** to close the final gap. After capture, choose **Install** to leave that payload permanently or **O** to separate. Crew vehicles can visit. The chart icon shows the station mass properties during approach and combined properties after capture.
 
 [Mission Control](../experiments/01-solar-system/FLEET42.md) opens with **J** at Sage Flats and **Shift+J** in orbit. Use **↑/↓** and **Return** to select a pilot, then **Space** to fly. The panel and hangar pause the shared clock. A handoff keeps the orbital trajectory and begins a new pilot history. [Measure 1× motion](../experiments/01-solar-system/PERFORMANCE42.md#live-window-check) with the self-closing `--profile-1x` command.
 

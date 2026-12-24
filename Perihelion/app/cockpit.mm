@@ -355,14 +355,16 @@ struct HUD {
         }
         if (!a.flightData || !paint) return;
         // The entire instrument panel is optional, including its hit area.
-        const double ht=std::min(h-192.,booster?352.:a.plane?390.:craft?389.:a.orbitalPilot() || a.entry?300.:110.);
+        const bool station=a.orbitalPilot() && a.orbital->pilot.dock.active && a.orbital->pilot.dock.station;
+        const double ht=std::min(h-192.,booster?352.:a.plane?390.:craft?389.:station?390.:a.orbitalPilot() || a.entry?300.:110.);
         card(NSMakeRect(x,y-ht,224,ht));
         double rowY=y-22;
         auto row=[&](NSString* key,NSString* val, Color c=white) {
             if (rowY<y-ht+12) return;
             text(key,x+15,rowY,12,muted);
             text(val,x+209,rowY,12,c,1,true,0,true);
-            rowY-=booster?std::min(22.,(ht-32)/15.):craft?std::min(22.,(ht-54)/15.):22.;
+            rowY-=booster?std::min(22.,(ht-32)/15.):craft?std::min(22.,(ht-54)/15.):
+                station?std::min(22.,(ht-36)/16.):22.;
         };
         auto number=[&](NSString* name,NSString* fmt,double n) { row(name,value(fmt,n)); };
         if (booster) {
@@ -399,8 +401,18 @@ struct HUD {
                 number(@"Battery",@"%.1f kJ",p.resources.power.charge*.001);
                 number(@"Shield",@"%.0f K",p.shield.temperature);
                 if (p.dock.active) {
-                    number(@"Module RCS",@"%.2f kg",p.dock.jets.propellant);
-                    number(@"Module charge",@"%.1f kJ",p.dock.bus.charge*.001);
+                    if (station) {
+                        // The flight solver uses the visiting ship's axes
+                        // after latch. Mission Control keeps the core axes.
+                        const auto b=p.dock.joined?p.dock.combined(p.body(*a.orbital->vehicle,a.orbital->active)):
+                            p.dock.targetBody();
+                        number(p.dock.joined?@"Joined mass":@"Station mass",@"%.1f kg",b.mass);
+                        number(@"Ixx",@"%.0f kg·m²",b.diagonal.x);
+                        number(@"Iyy",@"%.0f kg·m²",b.diagonal.y);
+                        number(@"Izz",@"%.0f kg·m²",b.diagonal.z);
+                    }
+                    number(station?@"Station RCS":@"Module RCS",@"%.2f kg",p.dock.jets.propellant);
+                    number(station?@"Station charge":@"Module charge",@"%.1f kJ",p.dock.bus.charge*.001);
                     if (p.dock.joined) number(@"Capture loss",@"%.2f J",p.dock.lostEnergy);
                 }
                 number(@"Fuel",@"%.0f kg",p.fuel);
@@ -514,18 +526,23 @@ struct HUD {
             } else if (a.transferActive()) {
                 const auto& transfer=a.orbital->pilot.transfer;
                 const auto sec=(transfer.remaining+999999999)/1000000000;
-                const auto readout=[NSString stringWithFormat:@"Match in %02llu:%02llu:%02llu   ·   %.1f m/s",
-                    sec/3600,(sec/60)%60,sec%60,norm(transfer.arrival)];
+                const auto readout=[NSString stringWithFormat:@"%s   ·   %02llu:%02llu:%02llu   ·   %.1f m/s",
+                    solar::Assembly::name(a.orbital->pilot.dock.socket),sec/3600,(sec/60)%60,sec%60,norm(transfer.arrival)];
                 card(NSMakeRect(c-149,alertY-16,298,32));
                 text(readout,c,alertY,12,mint,.5,true);
+            } else if (dock && dock->joined && hover==A::installModule) {
+                card(NSMakeRect(c-149,alertY-16,298,32));
+                text(@"Permanent module   ·   Carrier retires",c,alertY,12,gold,.5);
             } else if (dock && !a.showFuel && !a.flightSettings && !a.flightData) {
                 const auto& p=a.orbital->pilot;
                 const auto& rocket=*a.orbital->vehicle;
                 const auto body=p.body(rocket,a.orbital->active);
                 const auto length=rocket.height(a.orbital->active);
+                NSString* port=dock->station?[NSString stringWithUTF8String:solar::Assembly::name(dock->socket)]:
+                    dock->joined?@"Docked":dock->assist?@"Approach":@"Ports";
                 NSString* readout=dock->joined?
-                    [NSString stringWithFormat:@"Docked    ·    %.0f kg    ·    %@",body.mass+dock->mass(),dock->link?@"Linked":@"Isolated"]:
-                    [NSString stringWithFormat:@"%@   %.2f m     %.2f m/s     %.1f°",dock->rejected?@"Miss":dock->assist?@"Approach":@"Ports",
+                    [NSString stringWithFormat:@"%@    ·    %.0f kg    ·    %@",port,body.mass+dock->mass(),dock->link?@"Linked":@"Isolated"]:
+                    [NSString stringWithFormat:@"%@   %.2f m     %.2f m/s     %.1f°",dock->rejected?@"Miss":port,
                         norm(dock->gap(p.attitude,body,length)),norm(dock->portSpeed(p.attitude,body,length)),dock->angle(p.attitude)/rad];
                 card(NSMakeRect(c-149,alertY-16,298,32));
                 text(readout,c,alertY,12,dock->rejected?gold:mint,.5,true);
@@ -641,6 +658,10 @@ struct HUD {
         } else if (craft && (s.ready || s.done))
             right(a.plane?A::buildPlane:A::buildRocket,@"Hangar",68);
         else if (dock && !dock->joined) right(A::flyModule,dock->flyModule?@"Fly rocket":dock->station?@"Fly station":@"Fly module",68);
+        else if (dock && dock->station && !dock->release && !reviewing && a.orbital->vehicle->module) {
+            const auto name=solar::Assembly::label(a.orbital->vehicle->module);
+            right(A::installModule,[NSString stringWithFormat:@"Install %s",name],68,true);
+        }
         else if (a.transferActive()) right(A::orbitalMap,@"Track on map",68);
         else if (a.carryingStation() && !a.station && !dock) right(A::deployStation,@"Deploy station",68,true);
         else if (orbit && !dock) right(A::keepOrbit,@"Keep orbit",68);
@@ -649,8 +670,25 @@ struct HUD {
         if (!booster && !a.flightData && !a.flightSettings && !a.showFuel) {
             if (recovery && !a.transferActive()) right(A::switchStage,recovery->done()?@"View booster":@"Fly booster",116);
             if (orbit && a.orbitalPilot() && !a.transferActive() && (!a.carryingStation() || a.station) &&
-                (!dock || !dock->joined) && (dock || !fleet::docked(a)))
-                right(dock?A::endService:a.station?A::stationTransfer:A::serviceModule,dock?@"End encounter":a.station?@"Rendezvous":@"Practice dock",recovery?164:116,a.station && !dock);
+                (!dock || !dock->joined) && (dock || !fleet::docked(a))) {
+                const double row=recovery?164:116;
+                if (dock) right(A::endService,@"End encounter",row);
+                else if (!a.station) right(A::serviceModule,@"Practice dock",row);
+                else if (a.station->selected<0) {
+                    card(NSMakeRect(w-150,row,132,40),20);
+                    if (paint) text(@"All ports full",w-84,row+20,12,muted,.5);
+                } else {
+                    right(A::stationTransfer,@"Rendezvous",row,true);
+                    const double cy=row+68;
+                    card(NSMakeRect(w-150,cy-20,132,40),20);
+                    if (a.station->assembly.count()+1<solar::Assembly::ports) {
+                        button(A::previousPort,NSMakeRect(w-147,cy-17,34,34),nil,false,false,@"chevron.left");
+                        button(A::nextPort,NSMakeRect(w-55,cy-17,34,34),nil,false,false,@"chevron.right");
+                    }
+                    if (paint) text([NSString stringWithUTF8String:solar::Assembly::name(a.station->selected)],
+                                    w-84,cy,12,mint,.5,false,0,true);
+                }
+            }
             if (a.ascent && !a.ascent->debris.pieces.empty())
                 right(A::cycleDebris,@"Cycle view",recovery?164:116);
         }

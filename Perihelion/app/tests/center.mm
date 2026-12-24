@@ -135,6 +135,34 @@ void habitat(Display& d) {
         std::cout << "Station " << (deployed?"deployed":"folded") << " radius " << radius
                   << " m, " << habitat.faces.size() << " triangles\n";
     }
+
+    // The asymmetric payload shifts the orbital reference point. Every
+    // mount should still agree with its physics center in the same frame.
+    solar::Assembly built;
+    for (int i=0;i<solar::Assembly::ports;++i) {
+        const int module=1+i%3;
+        check(built.install(i,module,2000+solar::modules[module].addedMass),"Install station segment");
+    }
+    const auto offset=built.body(93).center;
+    auto mesh=[](three::V p){return three::V{p.y,p.x,-p.z};};
+    const three::Transform hub{mesh(-1.*offset)};
+    for (int i=0;i<solar::Assembly::ports;++i) {
+        const auto mount=three::stationPort(hub,i);
+        const int module=built.slots[i].module;
+        const double length=solar::modules[module].height;
+        check(norm(mount.base-mesh(built.port(i)-offset))<1e-12,"Incorrect port position");
+        check(norm(mount.apply({0,-.5*length,0})-mesh(built.center(i)-offset))<1e-12,
+              "Incorrect orientation of installed module");
+        double low=0,high=-length,radius=0;
+        for (const auto& face:three::stationSegment(module,false).faces)
+            for (auto v:{face.a,face.b,face.c}) {
+                low=std::min(low,v.y);
+                high=std::max(high,v.y);
+                radius=std::max(radius,std::hypot(v.x,v.z));
+            }
+        check(std::abs(low+length)<1e-12 && std::abs(high)<1e-12 && radius<=2.2,
+              "Station segment exceeds its mounting envelope");
+    }
 }
 
 void rocket(Display& d) {

@@ -18,8 +18,11 @@ struct Bend {
 using BendChain=std::array<Bend,3>;
 void rocket(Mesh&, const solar::Rocket&, int active, int selected,solar::Deflection={},solar::Stress={},
             BendChain={},bool deployArrays=false);
-// The station port lies exactly 3 m along local +y from the mass centre.
+// The hub origin stays at the geometric center of the core. Port frames
+// have local +y pointing into the core and y=0 on the mating plane.
 void station(Mesh&,V center,bool deployArrays);
+Transform stationPort(const Transform& hub,int socket);
+const Mesh& stationSegment(int module,bool selected);
 void fragmentMesh(Mesh&,const solar::Rocket&,const solar::Fragment&,const solar::Fragment* companion,
                   BendChain={});
 // Inputs in body axes. The exits and unit exhaust directions use mesh axes.

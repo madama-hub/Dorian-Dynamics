@@ -236,7 +236,7 @@ void vehicle(const Atlas& a,const Layout& l,Action hovered) {
         text(number(r.stageDeltaV(k),@"%.0f m/s"),end-20,y,12,active?mint:muted,1);
     }
     const bool station=r.module==solar::stationModule;
-    text(station?@"Station mass":@"Payload",x+15,l.payload,12,white,0,false,0,true);
+    text(station?(a.station?@"Habitat mass":@"Station mass"):@"Payload",x+15,l.payload,12,white,0,false,0,true);
     if (station) text(number(stationMass,@"%.0f kg"),end-20,l.payload,12,mint,1,true,0,true);
     else text(number(r.payload,@"%.0f kg"),end-85,l.payload,12,white,.5,true,0,true);
     text(@"Staging",x+15,l.mode,12,white,0,false,0,true);
@@ -440,10 +440,18 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
         const double x=NSMidX(rect),y=NSMidY(rect);
         const bool hot=hovered==moduleAction(i);
         hud::control(rect,{.hot=hot,.selected=selected});
-        const bool detail=hot && module.addedMass>0;
+        const bool detail=a.station || (hot && module.addedMass>0);
         text([NSString stringWithUTF8String:module.name],x,y+(detail?7:0),12,selected?mint:white,.5,false,0,true);
-        if (detail) text(i==solar::stationModule?number(stationMass,@"%.0f kg"):
-                         number(module.addedMass,@"+%.0f kg"),x,y-8,10,muted,.5);
+        if (detail) {
+            // Same payload and launch mass. At a station, the second line
+            // describes what stays behind if the player installs it.
+            NSString* role=i?[NSString stringWithUTF8String:solar::Assembly::label(i)]:@"Visitor";
+            if (hot && module.addedMass>0)
+                role=i==solar::stationModule?number(stationMass,@"%.0f kg"):
+                    a.station?number(a.blueprint->payload+module.addedMass,@"%.0f kg"):
+                              number(module.addedMass,@"+%.0f kg");
+            text(role,x,y-8,10,muted,.5);
+        }
     }
     Buttons controls{hovered,{},true};
     buttons(a,l,controls);
@@ -452,10 +460,13 @@ void draw(const Atlas& a,NSSize size,Action hovered) {
 NSString* description(const Atlas& a) {
     const auto& r=*a.blueprint;
     const auto& s=r.stages[a.selectedStage];
-    return [NSString stringWithFormat:@"Stage %d of %d, %d %s engines, %d %s tanks, payload %.0f kg, %@ staging, mass %.0f kg, liftoff TWR %.2f, ideal delta-v %.0f m/s, %@.%@",
+    NSString* role=@"";
+    if (a.station) role=r.module?[NSString stringWithFormat:@" Station module, %s.",solar::Assembly::label(r.module)]:
+                                 @" Crew visit only.";
+    return [NSString stringWithFormat:@"Stage %d of %d, %d %s engines, %d %s tanks, payload %.0f kg, %@ staging, mass %.0f kg, liftoff TWR %.2f, ideal delta-v %.0f m/s, %@.%@%@",
         a.selectedStage+1,int(r.stages.size()),s.engines,solar::engines[s.engine].name,s.tanks,
         solar::tanks[s.tank].name,r.module==solar::stationModule?stationMass:r.payload,
-        r.automatic?@"automatic":@"manual",r.mass(),r.twr(),r.deltaV(),status(r),
+        r.automatic?@"automatic":@"manual",r.mass(),r.twr(),r.deltaV(),status(r),role,
         ready(r) && replacesFlight(a)?@" Launchpad replaces the current flight. Back returns to it.":@""];
 }
 } // namespace viewer::builder

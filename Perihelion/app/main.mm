@@ -72,6 +72,7 @@ NSString* openedNotice(const Display& d) {
 @interface OrbitView : NSView
 - (void)practiceRecovery;
 - (void)practiceDocking;
+- (void)practiceAssembly;
 - (void)practiceFleet;
 - (void)profileAscent;
 - (void)practiceStation:(BOOL)close;
@@ -122,6 +123,11 @@ NSString* openedNotice(const Display& d) {
         if (self->profiling) [NSApp terminate:nil];
     });
 }
+- (void)practiceAssembly {
+    if (display.atlas) stationOps::practiceAssembly(*display.atlas);
+    lastUpdate=Clock::now();
+    self.needsDisplay=YES;
+}
 - (void)practiceFleet {
     if (display.atlas) fleet::practice(*display.atlas);
     lastUpdate=Clock::now();
@@ -157,7 +163,7 @@ NSString* openedNotice(const Display& d) {
     if (display.atlas && display.atlas->exploring) return @"Surface explorer. Drag to rotate. Scroll to zoom. Escape returns.";
     if (display.atlas && display.atlas->transferActive()) return @"Rendezvous in progress. O cancels the arrival burn.";
     if (display.atlas && display.atlas->carryingStation() && !display.atlas->station) return @"Station payload in orbit. O deploys it and returns to Sage Flats.";
-    if (display.atlas && display.atlas->orbitalPilot()) return @"O starts rendezvous, toggles approach or undocks. F switches spacecraft. U opens systems. Orbital flight. R arms RCS. H N forward and back, J L left and right, I K down and up. Return keeps the flight. B plans a maneuver. P prepares descent.";
+    if (display.atlas && display.atlas->orbitalPilot()) return @"Brackets select a free port. O starts rendezvous, toggles approach or undocks. F switches spacecraft. U opens systems. Orbital flight. R arms RCS. H N forward and back, J L left and right, I K down and up. Return keeps the flight. B plans a maneuver. P prepares descent.";
     if (display.atlas && display.atlas->orbital && !display.atlas->entry) return @"3D orbital coast. M toggles the map. K keeps the flight. B plans a maneuver. D prepares descent. Space pauses. F and S change speed.";
     if (display.atlas && display.atlas->mission()) return @"Mission. W S pitch down and up, Q E roll, A D yaw. G guidance, T stabilization, V gimbal, Y wheels. R arms RCS. H N forward and back, J L left and right, I K down and up. B separates. Tab tracks debris. Space pauses. Plus and minus change speed.";
     if (display.atlas && display.atlas->ground) return @"Launch site. Return launches, A toggles automatic control, arrows control throttle and steering, X cuts power, R resets, Escape returns.";
@@ -399,6 +405,7 @@ NSString* openedNotice(const Display& d) {
         action==Action::play || (action==Action::groundLaunch && display.atlas && display.atlas->orbital) ||
         action==Action::missionControl || action==Action::fleetFly || action==Action::fleetHome ||
         action==Action::stationTransfer || action==Action::deployStation || action==Action::cancelTransfer ||
+        action==Action::installModule ||
         action==Action::serviceModule || action==Action::flyModule || action==Action::endService ||
         action==Action::resumeLast || action==Action::switchStage || action==Action::orbitalMap) [self clearStick];
     if (action==Action::save || action==Action::open || action==Action::resumeLast) {
@@ -683,6 +690,7 @@ NSString* openedNotice(const Display& d) {
         }
         if (world.controlOpen) {
             if (keyCode==27) [self control:Action::missionControl];
+            else if (keyCode=='[' || keyCode==']') [self control:keyCode=='['?Action::previousPort:Action::nextPort];
             else if (keyCode=='\r' && !event.isARepeat) [self control:Action::fleetFly];
             else if (keyCode==NSUpArrowFunctionKey || keyCode==NSDownArrowFunctionKey) {
                 const int last=int(fleet::roster(world).size())-1;
@@ -818,8 +826,8 @@ NSString* openedNotice(const Display& d) {
                     break;
                 case 'x': action=Action::groundCut; break;
                 case 'z': action=Action::fullThrottle; break;
-                case '[': action=Action::throttleDown; break;
-                case ']': action=Action::throttleUp; break;
+                case '[': action=orbit && !a.pilotingBooster()?Action::previousPort:Action::throttleDown; break;
+                case ']': action=orbit && !a.pilotingBooster()?Action::nextPort:Action::throttleUp; break;
                 case 'm': action=Action::orbitalMap; break;
                 case 'c': action=rocket && a.ascent->phase==solar::Ascent::Phase::ready?Action::recovery:Action::resetView; break;
                 case 'i': case '/': action=Action::flightData; break;
@@ -1086,6 +1094,8 @@ NSString* openedNotice(const Display& d) {
         self.launchSnapshot=nil;
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--profile-1x"]) {
         [self.map profileAscent];
+    } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--assembly"]) {
+        [self.map practiceAssembly];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--fleet"]) {
         [self.map practiceFleet];
     } else if ([NSProcessInfo.processInfo.arguments containsObject:@"--station"]) {

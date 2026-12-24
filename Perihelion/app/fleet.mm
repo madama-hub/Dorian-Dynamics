@@ -236,6 +236,8 @@ bool handle(Atlas& a,Action action) {
         }
         return true;
     }
+    if (action==Action::previousPort || action==Action::nextPort)
+        return false; // stationOps also serves the Mission Control port picker
     if (!a.controlOpen) {
         if (a.orbitalPilot() && (action==Action::spaceCenter ||
             (action==Action::exitGround && (a.shipId || a.orbital->provisional) && !a.flightMap))) {

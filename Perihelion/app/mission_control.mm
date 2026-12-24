@@ -2,6 +2,7 @@
 #include "earth.hpp"
 #include "fleet.hpp"
 #include "hud.hpp"
+#include "landscape.hpp"
 #include "lunar.hpp"
 #include "tracking.hpp"
 #include <numbers>
@@ -88,6 +89,49 @@ void locator(const Atlas& a,NSSize size,NSRect chart,const std::vector<Row>& row
     CGContextRestoreGState(g);
 }
 
+// A temporarily docked visitor and the station share one row in the
+// roster. The card reports the station alone in axes fixed to its core.
+int visitor(const Atlas& a,const Row& row) {
+    if (row.active && a.stationJoined()) return a.orbital->pilot.dock.socket;
+    if (const auto* ship=fleet::docked(a); ship && ship->id==row.id)
+        return ship->flight.pilot.dock.socket;
+    return -1;
+}
+
+void stationCard(const Atlas& a,NSRect rect,int occupied,int target) {
+    const auto& assembly=a.station->assembly;
+    const auto b=a.stationBody();
+    const double x=NSMinX(rect),right=NSMaxX(rect),y=NSMaxY(rect);
+    const double step=(NSWidth(rect)-74)/solar::Assembly::ports;
+    hud::surface(rect,20);
+    for (int i=0;i<solar::Assembly::ports;++i) {
+        const auto cx=x+37+(i+.5)*step;
+        const auto slot=NSMakeRect(cx-step*.5+1,y-51,step-2,44);
+        const auto color=i==occupied?hud::gold:i==target?hud::mint:
+            assembly.free(i)?hud::muted:tracking::stationColor;
+        if (i==target || i==occupied) hud::control(slot,{.selected=true,.accent=color,.radius=11});
+        NSString* status=i==occupied?@"Docked":assembly.free(i)?@"Open":
+            [NSString stringWithUTF8String:solar::Assembly::label(assembly.slots[i].module)];
+        text([NSString stringWithUTF8String:solar::Assembly::name(i)],cx,y-21,11,hud::muted,.5);
+        text(status,cx,y-38,12,color,.5,false,0,true);
+    }
+    line(x+15,y-58,right-15,y-58,white,.14);
+    text([NSString stringWithFormat:@"Station   %.1f kg",b.mass],x+16,y-76,13,white,0,false,0,true);
+    text([NSString stringWithFormat:@"Ixz  %.0f kg·m²",b.offDiagonal.y],right-16,y-76,12,hud::muted,1);
+    text(@"Core axes",x+16,y-96,11,hud::muted);
+    text(@"Center (m)",x+16,y-115,12,hud::muted);
+    text(@"Inertia (kg·m²)",x+16,y-134,12,hud::muted);
+    auto axis=[&](int i,NSString* name,double offset,double moment) {
+        const auto col=right-16-(2-i)*(NSWidth(rect)-124)/3;
+        text(name,col,y-96,11,hud::muted,1);
+        text([NSString stringWithFormat:@"%.2f",offset],col,y-115,12,white,1,true);
+        text([NSString stringWithFormat:@"%.0f",moment],col,y-134,12,white,1,true);
+    };
+    axis(0,@"X",b.center.x,b.diagonal.x);
+    axis(1,@"Y",b.center.y,b.diagonal.y);
+    axis(2,@"Z",b.center.z,b.diagonal.z);
+}
+
 // Layout and picking share the same rectangles, including the last short page.
 Action layout(const Atlas& a,NSSize size,Action hover,const NSPoint* mouse) {
     const auto rows=fleet::roster(a);
@@ -104,7 +148,10 @@ Action layout(const Atlas& a,NSSize size,Action hover,const NSPoint* mouse) {
     const double rowHeight=std::clamp((h-237.)/perPage,52.,78.);
     const double tableHeight=count?57+rowHeight*std::min(count,perPage)+(count>perPage?51:8):220.;
     const auto table=NSMakeRect(left,(h-tableHeight)*.5-11,tableWidth,tableHeight);
-    const auto chart=NSMakeRect(NSMaxX(table)+12,153,right-NSMaxX(table)-12,header-193);
+    const auto occupied=count?visitor(a,rows[selected]):-1;
+    const bool station=count && a.station && (rows[selected].station || occupied>=0);
+    const double bottom=station?260:153;
+    const auto chart=NSMakeRect(NSMaxX(table)+12,bottom,right-NSMaxX(table)-12,header-40-bottom);
     const auto cx=NSMidX(chart);
     const bool home=a.atCenter();
     const bool free=fleet::canLeave(a);
@@ -119,8 +166,22 @@ Action layout(const Atlas& a,NSSize size,Action hover,const NSPoint* mouse) {
         if (icon) symbol(icon,NSMidX(bounds),NSMidY(bounds),14,c);
         else text(title,NSMidX(bounds),NSMidY(bounds),primary?15:13,c,.5,false,0,true);
     };
+    if (station) {
+        const auto width=std::min(NSWidth(chart),428.);
+        const auto card=NSMakeRect(cx-width*.5,100,width,150);
+        const bool busy=a.transferActive() || (a.orbitalPilot() && a.orbital->pilot.dock.active);
+        if (!mouse) {
+            const auto target=occupied>=0?-1:busy?a.orbital->pilot.dock.socket:a.station->selected;
+            skyDome(Camera{.95,.68,.17,9.*solar::earthRadius}.view(w,h,{},{}),size);
+            landscape::stationPreview(a.station->assembly,target,chart);
+            stationCard(a,card,occupied,target);
+        }
+        if (rows[selected].station && !busy && a.station->assembly.count()+1<solar::Assembly::ports) {
+            control(A::previousPort,NSMakeRect(NSMinX(card)+5,204,30,30),nil,@"chevron.left");
+            control(A::nextPort,NSMakeRect(NSMaxX(card)-35,204,30,30),nil,@"chevron.right");
+        }
+    } else if (!mouse) locator(a,size,chart,rows,selected);
     if (!mouse) {
-        locator(a,size,chart,rows,selected);
         symbol(@"point.3.connected.trianglepath.dotted",left+14,header,25,hud::mint);
         text(@"Mission Control",left+40,header,compact?23:27,white,0,false,0,true);
         hud::surface(table,24);
@@ -164,7 +225,9 @@ Action layout(const Atlas& a,NSSize size,Action hover,const NSPoint* mouse) {
         else if (r.active) symbol(@"location.fill",left+31,y,15,c);
         else dotAt(left+31,y,4.5,c,.94);
         text(r.name,left+51,y+10,compact?15:17,label,0,false,0,true);
-        text(r.status,left+51,y-10,12,hud::muted);
+        NSString* status=r.station?[NSString stringWithFormat:@"%d of %d ports open",
+            solar::Assembly::ports-a.station->assembly.count(),solar::Assembly::ports]:r.status;
+        text(status,left+51,y-10,12,hud::muted);
         text(altitude(r.altitude),alt,y,compact?12:14,label,1,true);
         const auto kg=r.fuel<0?@"—":[NSString stringWithFormat:@"%.0f kg",r.fuel];
         text(kg,fuel,y,compact?12:14,label,1,true);
@@ -177,7 +240,7 @@ Action layout(const Atlas& a,NSSize size,Action hover,const NSPoint* mouse) {
                          left+26,y,13,hud::muted);
     }
     const auto& chosen=rows[selected];
-    if (!mouse) {
+    if (!mouse && !station) {
         text(chosen.name,cx,138,compact?20:22,white,.5,false,0,true);
         const auto hvec=lunarView::cross(chosen.state.position,chosen.state.velocity);
         NSString* detail=chosen.status;

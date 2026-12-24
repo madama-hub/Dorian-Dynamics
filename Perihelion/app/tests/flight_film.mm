@@ -1,4 +1,5 @@
 #include "mission.hpp"
+#include "station.hpp"
 #include "orbital_flight.hpp"
 #include "drawing.hpp"
 
@@ -242,8 +243,35 @@ void stationFrame(Display& d,int i) {
     } else if (a.ascent) history::advance(a,dt);
 }
 
-void record(NSURL* output,bool dynamics,bool pilot,bool docking,bool station) {
-    const int frameCount=station?32*fps:docking?20*fps:(dynamics || pilot)?dynamicsFrames:frames;
+// Six seconds of simulated approach per second on screen. Break out
+// the final four seconds for a static reading of the installed assembly.
+void assemblyFrame(Atlas& a,int i) {
+    if (!i) {
+        stationOps::practiceAssembly(a);
+        if (!a.orbitalPilot() || !a.orbital->pilot.dock.station)
+            throw std::runtime_error("Missed habitat delivery");
+        a.cinematic=true;
+        a.perform(Action::play);
+    }
+    if (i<16*fps) {
+        if (i) history::advance(a,milliseconds(250));
+        const double t=double(i)/(16*fps);
+        const double pan=t*t*(3.-2.*t);
+        a.chase={-1.10+.47*pan,-.32-.09*pan,.80-.15*pan,.01};
+    } else if (i==16*fps) {
+        if (!a.stationJoined()) throw std::runtime_error("Habitat missed the station");
+        a.perform(Action::installModule);
+        if (!a.controlOpen || !a.station || a.station->assembly.count()!=3)
+            throw std::runtime_error("Habitat installation failed");
+    }
+}
+
+int record(NSURL* output,std::string_view mode) {
+    const bool dynamics=mode=="--dynamics",pilot=mode=="--pilot",docking=mode=="--docking";
+    const bool station=mode=="--station",assembly=mode=="--assembly";
+    if (!mode.empty() && !dynamics && !pilot && !docking && !station && !assembly)
+        throw std::runtime_error("Unrecognized movie type");
+    const int frameCount=station?32*fps:(assembly || docking)?20*fps:(dynamics || pilot)?dynamicsFrames:frames;
     if ([NSFileManager.defaultManager fileExistsAtPath:output.path])
         throw std::runtime_error("Refusing to overwrite an existing movie");
     NSError* error=nil;
@@ -276,17 +304,18 @@ void record(NSURL* output,bool dynamics,bool pilot,bool docking,bool station) {
         orbitalFlight::practiceDocking(*display.atlas);
         display.perform(Action::play);
         display.perform(Action::hide);
-    } else if (!dynamics && !pilot && !station) {
+    } else if (mode.empty()) {
         display.perform(Action::orbitMission);
         display.perform(Action::hide);
     }
     auto& a=*display.atlas;
-    const int speed=(dynamics || pilot || docking || station)?1:a.ascent->rates[a.ascent->rate];
+    const int speed=mode.empty()?a.ascent->rates[a.ascent->rate]:1;
     nanoseconds previous{};
     try {
         for (int i=0;i<frameCount;++i) @autoreleasepool {
             const double screen=double(i)/fps;
-            if (station) stationFrame(display,i);
+            if (assembly) assemblyFrame(a,i);
+            else if (station) stationFrame(display,i);
             else if (docking) {
                 if (i==16*fps) {
                     if (!a.orbitalPilot() || !a.orbital->pilot.dock.joined)
@@ -331,6 +360,7 @@ void record(NSURL* output,bool dynamics,bool pilot,bool docking,bool station) {
         [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
         check(dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,60*NSEC_PER_SEC))==0 &&
               writer.status==AVAssetWriterStatusCompleted);
+        return frameCount;
     } catch (...) {
         if (writer.status==AVAssetWriterStatusWriting) [writer cancelWriting];
         throw;
@@ -340,20 +370,16 @@ void record(NSURL* output,bool dynamics,bool pilot,bool docking,bool station) {
 
 int main(int argc,char** argv) {
     @autoreleasepool {
-        const bool dynamics=argc==3 && std::string_view(argv[2])=="--dynamics";
-        const bool pilot=argc==3 && std::string_view(argv[2])=="--pilot";
-        const bool docking=argc==3 && std::string_view(argv[2])=="--docking";
-        const bool station=argc==3 && std::string_view(argv[2])=="--station";
-        if (argc!=2 && !dynamics && !pilot && !docking && !station) {
-            std::cerr << "Usage: flight_film destination.mp4 [--dynamics|--pilot|--docking|--station]\n";
+        if (argc!=2 && argc!=3) {
+            std::cerr << "Usage: flight_film destination.mp4 [--dynamics|--pilot|--docking|--station|--assembly]\n";
             return 2;
         }
         auto url=[NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]]];
         try {
             if (![url.pathExtension.lowercaseString isEqualToString:@"mp4"])
                 throw std::runtime_error("Please specify an .mp4 destination");
-            record(url,dynamics,pilot,docking,station);
-            std::cout << "Saved " << url.path.UTF8String << " (" << (station?32*fps:docking?20*fps:(dynamics || pilot)?dynamicsFrames:frames) << " frames at " << fps << " fps)\n";
+            const int count=record(url,argc==3?argv[2]:"");
+            std::cout << "Saved " << url.path.UTF8String << " (" << count << " frames at " << fps << " fps)\n";
         } catch (const std::exception& e) {
             std::cerr << e.what() << '\n';
             return 1;

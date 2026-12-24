@@ -1,5 +1,11 @@
 # Perihelion
 
+**0.43 · Modular station construction**
+
+[Deliver a lab, depot or habitat](experiments/01-solar-system/ASSEMBLY43.md). For a quick start, run `open -n Perihelion/Perihelion.app --args --assembly` from the repository root. Press **Space**, wait for capture, then choose **Install Habitat**. Mission Control shows how the station's balance changed. On your next launch, **[** and **]** cycle through open ports before **O** starts rendezvous.
+
+[Understand the inertia tensor](experiments/01-solar-system/INERTIA43.md) · [Find the implementation](../STRUCTURE.md#modular-stations-in-043)
+
 **0.42 · Mission Control**
 
 [Manage a fleet in Earth orbit](experiments/01-solar-system/FLEET42.md). From the repository root use `open -n Perihelion/Perihelion.app --args --fleet` to start with three different launches. Press **J** at Sage Flats or **Shift+J** in orbit. Double-click a ship to fly it, then press **Space**. From orbit, choose **Mission Control → Space center** to leave that vehicle coasting and build another.

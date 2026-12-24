@@ -56,20 +56,21 @@ std::optional<State> sample(const Atlas& a) {
     return s.time.displayCraft();
 }
 
-void deploy(Atlas& a) {
-    auto& o=*a.orbital;
-    if (a.station) { a.stationNotice=@"A station is already in orbit"; return; }
-    const auto ship=o.time.displayCraft();
-    if (o.time.forecast().impact || norm(ship.position)<solar::earthRadius+140000 ||
-        norm(ship.position)>solar::earthRadius+35.9e6 || norm(ship.velocity)>=12000) {
-        a.stationNotice=@"Reach a stable orbit above 140 km"; return;
+int nextFree(const solar::Assembly& assembly,int socket,int direction=1) {
+    for (int i=0;i<solar::Assembly::ports;++i) {
+        socket=(socket+direction+solar::Assembly::ports)%solar::Assembly::ports;
+        if (assembly.free(socket)) return socket;
     }
-    const auto& p=o.pilot;
-    // Zero separation speed. The carrier is retired. The station retains
-    // the actual orbit, RCS reserve and battery of the launch payload.
-    auto& s=a.station.emplace();
-    s.origin=seed(o.time,ship,p.displayOrientation(),
-                  p.jets.propellant,p.resources.power);
+    return -1;
+}
+
+// A construction flight ends at the physical handoff. Keep the fleet and
+// world clock. No past frame of the retired carrier may install it twice.
+void finishConstruction(Atlas& a) {
+    auto& o=*a.orbital;
+    auto& s=*a.station;
+    s.cached.reset();
+    s.arc.reset();
     o.time.discardFuture();
     a.time=std::move(o.time);
     a.time.removeFlight();
@@ -90,6 +91,58 @@ void deploy(Atlas& a) {
     a.stationNotice=nil;
 }
 
+void deploy(Atlas& a) {
+    auto& o=*a.orbital;
+    if (a.station) { a.stationNotice=@"A station is already in orbit"; return; }
+    const auto ship=o.time.displayCraft();
+    if (o.time.forecast().impact || norm(ship.position)<solar::earthRadius+140000 ||
+        norm(ship.position)>solar::earthRadius+35.9e6 || norm(ship.velocity)>=12000) {
+        a.stationNotice=@"Reach a stable orbit above 140 km"; return;
+    }
+    const auto& p=o.pilot;
+    // Zero separation speed. The carrier is retired. The station retains
+    // the actual orbit, RCS reserve and battery of the launch payload.
+    auto& s=a.station.emplace();
+    s.origin=seed(o.time,ship,p.displayOrientation(),
+                  p.jets.propellant,p.resources.power);
+    finishConstruction(a);
+}
+
+void install(Atlas& a) {
+    auto& o=*a.orbital;
+    const auto& p=o.pilot;
+    const auto& d=p.dock;
+    if (!a.stationJoined() || !a.station || d.release || !o.vehicle->module) return;
+    if (a.tape.play || a.tape.now<a.tape.end) {
+        a.stationNotice=@"Return to the latest flight record";
+        return;
+    }
+    auto& s=*a.station;
+    const auto state=a.stationState();
+    if (!state || d.assembly!=s.assembly || !s.assembly.free(d.socket)) return;
+    const auto& r=*o.vehicle;
+    const double dry=r.payload+solar::modules[r.module].addedMass-solar::Actuators::capacity;
+    const auto old=s.assembly.body(d.jets.propellant);
+    // Transfer only what fits in the core tank. The balance stays with
+    // the installed cylinder. Retire the carrier and its main propellant.
+    const double moved=std::min(p.jets.propellant,solar::Actuators::capacity-d.jets.propellant);
+    const double fuel=d.jets.propellant+moved;
+    if (!s.assembly.install(d.socket,r.module,dry+(p.jets.propellant-moved))) return;
+    const auto built=s.assembly.body(fuel);
+    const auto q=d.target.orientation;
+    const auto delta=built.center-old.center;
+    const auto position=state->position+q.rotate(delta);
+    const auto velocity=state->velocity+q.rotate(solar::rotation::cross(d.target.omega,delta));
+    s.origin=seed(o.time,{position,velocity},q,fuel,d.bus);
+    s.selected=nextFree(s.assembly,d.socket);
+    finishConstruction(a);
+    // Show the updated mass properties and the next open port. A new
+    // carrier can be built directly from this Mission Control view.
+    a.perform(Action::missionControl);
+    const auto list=fleet::roster(a);
+    for (int i=0;i<int(list.size());++i) if (list[i].station) a.controlSelection=i;
+}
+
 double fuelCost(const Atlas::OrbitalView& o,double dv) {
     const auto ve=o.vehicle->stageExhaustSpeed(o.active,0.);
     return -o.pilot.mass(*o.vehicle,o.active)*std::expm1(-dv/ve);
@@ -105,7 +158,7 @@ bool burn(Atlas::OrbitalView& o,Vec3 dv,bool replaying) {
     return true;
 }
 
-void approach(Atlas& a,State target) {
+void approach(Atlas& a,State target,int socket) {
     auto& o=*a.orbital;
     auto& p=o.pilot;
     const auto ship=o.time.displayCraft();
@@ -113,6 +166,8 @@ void approach(Atlas& a,State target) {
     auto& d=p.dock;
     d={};
     d.active=d.station=d.assist=true;
+    d.socket=socket;
+    d.assembly=a.station->assembly;
     d.jets.rcs=true;
     d.jets.wheels=false;
     d.anchor=ship.position;
@@ -132,6 +187,12 @@ void approach(Atlas& a,State target) {
 }
 
 void start(Atlas& a) {
+    const auto& station=*a.station;
+    const int socket=station.selected;
+    if (!station.assembly.free(socket)) {
+        a.stationNotice=@"All four ports are occupied";
+        return;
+    }
     if (fleet::docked(a)) {
         a.stationNotice=@"Station occupied · open Mission Control";
         return;
@@ -143,11 +204,15 @@ void start(Atlas& a) {
     const auto ship=o.time.displayCraft();
     if (norm(actual->position-ship.position)<120 && norm(actual->velocity-ship.velocity)<2) {
         history::edit(a);
-        return approach(a,*actual);
+        return approach(a,*actual,socket);
     }
     if (!p.resources.power.online()) { a.stationNotice=@"Restore power for rendezvous"; return; }
     const auto nose=Dock::port(p.body(*o.vehicle,o.active),o.vehicle->height(o.active));
-    const auto offset=p.attitude.orientation.rotate((-1.)*(nose+Vec3{Dock::initialGap+Dock::arm,0,0}));
+    // Plan for the selected hatch, with the station facing the incoming
+    // nose after its slew. Both propagated positions refer to mass centers.
+    const auto facing=p.attitude.orientation*Dock::faceBack*solar::Assembly::frame(socket).conjugate();
+    const auto lever=solar::Assembly::port(socket)-station.assembly.body(source(a).fuel).center;
+    const auto offset=facing.rotate(lever)-p.attitude.orientation.rotate(nose+Vec3{Dock::initialGap,0,0});
     const auto plan=solar::rendezvous(o.time,a.station->time,offset);
     const auto dv=norm(plan.departure)+norm(plan.arrival);
     if (!plan.valid) { a.stationNotice=@"No safe intercept · coast and retry"; return; }
@@ -156,6 +221,7 @@ void start(Atlas& a) {
     }
     history::edit(a);
     if (!burn(o,plan.departure,false)) { a.stationNotice=@"Departure burn unavailable"; return; }
+    p.dock.socket=socket; // freeze the choice through transfer and rewind
     p.transfer={std::uint64_t(std::llround(plan.seconds*1.e9)),plan.arrival};
     p.stick=p.jets.translation={};
     p.jets.rcs=false;
@@ -167,6 +233,15 @@ void start(Atlas& a) {
     a.flightData=a.flightSettings=a.showFuel=false;
 }
 } // namespace
+
+solar::RocketBody Atlas::stationBody() const {
+    if (!station) return {};
+    if (orbitalPilot() && orbital->pilot.dock.station)
+        return station->assembly.body(orbital->pilot.dock.jets.propellant);
+    if (const auto* ship=fleet::docked(*this))
+        return station->assembly.body(ship->flight.pilot.dock.jets.propellant);
+    return station->assembly.body(source(*this).fuel);
+}
 
 bool Atlas::stationJoined() const {
     return orbitalPilot() && orbital->pilot.dock.station && orbital->pilot.dock.joined;
@@ -223,7 +298,7 @@ void arrive(Atlas& a,bool replaying) {
     if (norm(target->position-ship.position)>150 || norm(target->velocity-ship.velocity)>1.) {
         a.stationNotice=@"Missed approach · retry rendezvous"; return;
     }
-    approach(a,*target);
+    approach(a,*target,p.dock.socket);
 }
 
 void release(Atlas::OrbitalView& o) {
@@ -235,6 +310,19 @@ void release(Atlas::OrbitalView& o) {
 }
 
 bool handle(Atlas& a,Action action) {
+    if (action==Action::previousPort || action==Action::nextPort) {
+        if (!a.station || a.transferActive() || fleet::docked(a) ||
+            (a.orbitalPilot() && a.orbital->pilot.dock.active)) return true;
+        if (a.controlOpen) {
+            const auto ships=fleet::roster(a);
+            if (a.controlSelection<0 || a.controlSelection>=int(ships.size()) ||
+                !ships[a.controlSelection].station) return true;
+        } else if (!a.orbitalPilot() || a.pilotingBooster()) return true;
+        auto& s=*a.station;
+        s.selected=nextFree(s.assembly,s.selected,action==Action::previousPort?-1:1);
+        a.stationNotice=nil;
+        return true;
+    }
     if (a.atCenter() && action==Action::mapStation && a.station) {
         a.perform(Action::orbitalMap);
         tracking::focus(a,Action::mapStation);
@@ -246,6 +334,10 @@ bool handle(Atlas& a,Action action) {
         a.stationNotice=nil;
     auto& o=*a.orbital;
     auto& p=o.pilot;
+    if (action==Action::installModule) {
+        install(a);
+        return true;
+    }
     if (a.transferActive()) {
         if (action==Action::exitGround && a.flightMap) return false;
         switch (action) {
@@ -303,6 +395,40 @@ void practice(Atlas& a,bool close) {
             a.orbital->paused=true;
             a.perform(Action::orbitalMap);
         }
+    }
+}
+
+// Build the practice flight through the same controls as the player. The
+// third visitor arrives with the two earlier flights physically installed.
+void practiceAssembly(Atlas& a) {
+    using namespace std::chrono_literals;
+    for (auto payload:{Action::stationPreset,Action::surveyModule,Action::cargoModule,Action::stationPreset}) {
+        a.perform(Action::buildRocket);
+        a.perform(payload);
+        a.perform(Action::buildLaunch);
+        a.perform(Action::groundLaunch);
+        // Coast the final delivery longer so its capture is on the day side.
+        history::advance(a,!a.station?240s:payload==Action::stationPreset?1120s:280s);
+        if (!a.orbitalPilot()) return;
+        if (!a.station) {
+            a.perform(Action::deployStation);
+            if (!a.station) return;
+            continue;
+        }
+        if (payload==Action::cargoModule) a.perform(Action::nextPort);
+        a.perform(Action::stationTransfer);
+        if (!a.transferActive()) return;
+        history::advance(a,90s);
+        if (!a.orbital->pilot.dock.station) return;
+        if (payload==Action::stationPreset) {
+            a.chase={-.84,-.35,.81,.01};
+            return;
+        }
+        a.perform(Action::play);
+        for (int i=0;i<200 && !a.stationJoined();++i) history::advance(a,1s);
+        if (!a.stationJoined()) return;
+        a.perform(Action::installModule);
+        if (!a.atCenter()) return;
     }
 }
 } // namespace stationOps

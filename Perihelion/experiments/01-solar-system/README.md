@@ -2,6 +2,10 @@
 
 **Goal** — Build an interactive Solar System that can be explored on its own and later host missions. First establish how closely a simulated orbit matches one we can solve on paper.
 
+## Perihelion 0.43 · Modular stations
+
+[Construct a station](ASSEMBLY43.md) over multiple launches, then compare the four port choices in Mission Control. The [inertia study](INERTIA43.md) checks an independent cylinder calculation, conservation at capture and time-step convergence in torque-free rotation. At the standard 0.125 s control interval, the measured angular velocity error after 30 s was 9.14 × 10⁻⁷ rad/s.
+
 ## Perihelion 0.42 · Mission Control and smooth flight
 
 [Fly three independent vehicles](FLEET42.md) by running `open -n Perihelion/Perihelion.app --args --fleet` from the repository root. Read the [fractional motion derivation](MOTION42.md) and [frame timing results](PERFORMANCE42.md). The launch camera moved on all 60 scheduled callbacks in the new test while the ascent integrator still committed eight steps.
